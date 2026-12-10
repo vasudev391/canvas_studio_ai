@@ -67,7 +67,8 @@ class LocalAdminStore implements AdminDataSource {
 
   String _iso(DateTime t) => t.toUtc().toIso8601String();
   DateTime? _at(Object? v) => v is String ? DateTime.tryParse(v) : null;
-  String _id() => '${_now().microsecondsSinceEpoch.toRadixString(36)}${_random.nextInt(1 << 32).toRadixString(36)}';
+  // 1 << 30, not 1 << 32: on the web shifts are 32-bit, so 1 << 32 is 0 and nextInt(0) throws.
+  String _id() => '${_now().microsecondsSinceEpoch.toRadixString(36)}${_random.nextInt(1 << 30).toRadixString(36)}';
 
   // ------------------------------------------------------------ passwords
 
@@ -170,7 +171,7 @@ class LocalAdminStore implements AdminDataSource {
     final me = await _me();
     final users = await _users();
     final u = users.firstWhere((u) => u['id'] == me.id);
-    if (_hash(current, u['salt'] as String) != u['hash']) throw const ApiException('Your current password is wrong.', statusCode: 401);
+    if (_hash(current, u['salt'] as String) != u['hash']) throw const ApiException('Your current password is wrong.', statusCode: 422);
     final rule = checkPasswordRule(next);
     if (rule != null) throw ApiException(rule, statusCode: 422);
     u.addAll(_newHash(next));

@@ -81,10 +81,14 @@ def test_change_password_rule_and_revokes_refresh(client, user_token):
     assert r.status_code == 422
     assert "10 characters" in r.json()["detail"]
     r = client.post("/api/auth/change-password", json={"current": "nope", "new": "Brand-new-pass1"}, headers=bearer(user_token))
-    assert r.status_code == 401
+    assert r.status_code == 422  # not 401: the app would read 401 as "session expired"
+    assert r.json()["detail"] == "Your current password is wrong."
     r = client.post("/api/auth/change-password", json={"current": USER_PW, "new": "Brand-new-pass1"}, headers=bearer(user_token))
-    assert r.status_code == 204
-    assert client.post("/api/auth/refresh", json={"refresh": refresh}).status_code == 401
+    assert r.status_code == 200
+    fresh = r.json()
+    assert fresh["user"]["must_change_password"] is False
+    assert client.post("/api/auth/refresh", json={"refresh": refresh}).status_code == 401  # old sessions end
+    assert client.post("/api/auth/refresh", json={"refresh": fresh["refresh"]}).status_code == 200  # this one goes on
     me = login(client, USER_EMAIL, "Brand-new-pass1").json()["user"]
     assert me["must_change_password"] is False
 

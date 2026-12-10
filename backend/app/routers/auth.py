@@ -35,17 +35,21 @@ def logout(body: RefreshIn, session: Session = Depends(get_session)):
     return Response(status_code=204)
 
 
-@router.post("/change-password", status_code=204)
-def change_password(body: ChangePasswordIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+@router.post("/change-password", response_model=TokensOut)
+def change_password(
+    body: ChangePasswordIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)
+):
+    # 422, not 401: a client reads 401 as "your session expired".
     if not verify_password(body.current, user.password_hash):
-        raise HTTPException(401, "Your current password is wrong.")
+        raise HTTPException(422, "Your current password is wrong.")
     if (msg := check_password_rule(body.new)) is not None:
         raise HTTPException(422, msg)
     user.password_hash = hash_password(body.new)
     user.must_change_password = False
-    auth.revoke_all(session, user.id)
+    auth.revoke_all(session, user.id)  # signs out every other session
+    refresh = auth.issue_refresh(session, user, settings, client_ip(request), request.headers.get("user-agent", ""))
     session.commit()
-    return Response(status_code=204)
+    return _tokens(user, auth.access_token(user, settings), refresh)
 
 
 @router.post("/signup", status_code=202)

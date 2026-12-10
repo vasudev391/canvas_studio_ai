@@ -150,3 +150,20 @@ def test_analyze_brd_counts_as_srs(client, session, admin_token, user_token):
     assert r.json()["screens"][0]["name"] == "Apply"
     assert session.scalars(select(UsageEvent)).one().kind == "srs"
 
+
+
+def test_model_allowlist_is_enforced(client, session, admin_token, user_token):
+    client.app.state.llm = FakeLlm()
+    allowed = _provider(client, admin_token)
+    other = client.post(
+        "/api/llm/providers", json={"name": "Other", "kind": "vllm", "base_url": "http://other/v1", "model": "m2"}, headers=bearer(admin_token)
+    ).json()["id"]
+    uid = session.scalar(select(User).where(User.email == USER_EMAIL)).id
+    r = client.put(f"/api/admin/users/{uid}/limits", json={"allowed_provider_ids": [allowed]}, headers=bearer(admin_token))
+    assert r.status_code == 200
+    chat = _chat(client, user_token)
+    r = client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "x", "provider_id": other, "files": []}, headers=bearer(user_token))
+    assert r.status_code == 403
+    assert r.json()["detail"] == "Your account can't use this AI model. Ask an admin."
+    r = client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "x", "provider_id": allowed, "files": []}, headers=bearer(user_token))
+    assert r.status_code == 200

@@ -89,4 +89,70 @@ void main() {
     await admin.setEnabled('u2', true);
     expect(paths, ['/api/admin/users/u2/approve', '/api/admin/users/u2/reject', '/api/admin/users/u2/disable', '/api/admin/users/u2/enable']);
   });
+
+  test('a wrong current password does not sign the user out', () async {
+    var refreshed = 0;
+    final tokens = TokenStore()
+      ..token = 't'
+      ..refresh = 'r';
+    final client = MockClient((req) async {
+      if (req.url.path == '/api/auth/refresh') refreshed++;
+      return json({'detail': 'Your current password is wrong.'}, 422);
+    });
+    final source = HttpStudioDataSource(ApiClient(client: client, config: config, tokens: tokens), tokens);
+    await expectLater(source.changePassword('nope', 'Brand-new-pass1'), throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Your current password is wrong.')));
+    expect(refreshed, 0);
+    expect(tokens.token, 't');
+  });
+
+  test('a 401 from an auth endpoint is not treated as an expired session', () async {
+    var refreshed = 0;
+    final tokens = TokenStore()
+      ..token = 't'
+      ..refresh = 'r';
+    final client = MockClient((req) async {
+      if (req.url.path == '/api/auth/refresh') refreshed++;
+      return json({'detail': 'Wrong email or password.'}, 401);
+    });
+    final api = ApiClient(client: client, config: config, tokens: tokens);
+    await expectLater(api.post('/api/auth/login', body: {}), throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Wrong email or password.')));
+    expect(refreshed, 0);
+    expect(tokens.refresh, 'r');
+  });
+
+  test('changing the password keeps the new session', () async {
+    final tokens = TokenStore()
+      ..token = 'old'
+      ..refresh = 'r-old';
+    final client = MockClient((req) async => json({
+          'access': 'a-new',
+          'refresh': 'r-new',
+          'user': {'id': 'u1', 'email': 'a@b.c', 'name': 'A', 'role': 'user', 'status': 'active', 'must_change_password': false},
+        }));
+    await HttpStudioDataSource(ApiClient(client: client, config: config, tokens: tokens), tokens).changePassword('Old-pass-123!', 'Brand-new-pass1');
+    expect(tokens.token, 'a-new');
+    expect(tokens.refresh, 'r-new');
+  });
+
+  test('requests that expire together refresh only once', () async {
+    final tokens = TokenStore()
+      ..token = 'old'
+      ..refresh = 'r1';
+    var refreshes = 0;
+    final client = MockClient((req) async {
+      if (req.url.path == '/api/auth/refresh') {
+        refreshes++;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        // Rotation: the same refresh token works only once.
+        if (jsonDecode(req.body)['refresh'] != 'r1') return json({'detail': 'expired'}, 401);
+        return json({'access': 'new', 'refresh': 'r2', 'user': {'id': 'u1'}});
+      }
+      return req.headers['Authorization'] == 'Bearer new' ? json({'ok': true}) : json({'detail': 'expired'}, 401);
+    });
+    final api = ApiClient(client: client, config: config, tokens: tokens);
+    final results = await Future.wait([api.get('/api/chats'), api.get('/api/me/usage'), api.get('/api/llm/providers')]);
+    expect(results, everyElement({'ok': true}));
+    expect(refreshes, 1);
+    expect(tokens.token, 'new');
+  });
 }

@@ -117,7 +117,7 @@ def _call(request: Request, settings: Settings, provider, messages, temperature)
 def generate(body: GenerateIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     chat = _own_chat(session, user, body.chat_id)
     limits.check(session, user)
-    provider = get_provider(session, body.provider_id)
+    provider = get_provider(session, body.provider_id, user)
 
     profile, project_name = None, None
     if chat.project_id:
@@ -178,7 +178,7 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
 @router.post("/analyze-brd")
 def analyze(body: AnalyzeIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     limits.check(session, user)
-    provider = get_provider(session, body.provider_id)
+    provider = get_provider(session, body.provider_id, user)
     messages = [{"role": "system", "content": SRS_SYSTEM}, {"role": "user", "content": f"--- {body.file.name} ---\n{(body.file.text or '')[:DOC_CHARS]}"}]
     start = time.perf_counter()
     try:

@@ -256,10 +256,11 @@ def set_limits(uid: str, body: LimitsIn, request: Request, actor: User = Depends
     before = {"plan_id": lim.plan_id, "monthly_override": lim.monthly_override, "daily_override": lim.daily_override}
     if body.plan_id is not None and session.get(UsagePlan, body.plan_id) is None:
         raise HTTPException(422, "That plan doesn't exist.")
-    lim.plan_id, lim.monthly_override, lim.daily_override = body.plan_id, body.monthly_override, body.daily_override
-    lim.allowed_provider_ids = body.allowed_provider_ids
+    sent = body.model_dump(exclude_unset=True)  # fields left out keep their value
+    for field, value in sent.items():
+        setattr(lim, field, value)
     lim.updated_by = actor.id
-    audit.log(session, actor, "limits.set", "user", uid, before=before, after=body.model_dump(), ip=client_ip(request))
+    audit.log(session, actor, "limits.set", "user", uid, before=before, after=sent, ip=client_ip(request))
     session.commit()
     return asdict(limits.usage_for(session, u))
 

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.deps import client_ip, current_user, get_session, get_settings, require_admin
-from app.models import LlmProviderRow, User
+from app.models import LlmProviderRow, User, UserLimit
 from app.schemas.studio import IdIn, ProviderIn
 from app.serializers import provider_json
 from app.services import audit
@@ -23,11 +23,16 @@ def _apply(p: LlmProviderRow, body: ProviderIn, settings: Settings) -> None:
         p.api_key_encrypted = encrypt(body.api_key, settings.key_encryption_key or settings.jwt_secret)
 
 
-def get_provider(session: Session, provider_id: str | None) -> LlmProviderRow:
+def get_provider(session: Session, provider_id: str | None, user: User | None = None) -> LlmProviderRow:
     p = session.get(LlmProviderRow, provider_id) if provider_id else None
     p = p or session.scalar(select(LlmProviderRow).where(LlmProviderRow.is_active.is_(True)))
     if p is None:
         raise HTTPException(422, "No AI model is set up yet. Ask an admin to add one.")
+    if user is not None:
+        limit = session.get(UserLimit, user.id)
+        allowed = limit.allowed_provider_ids if limit else None
+        if allowed and p.id not in allowed:
+            raise HTTPException(403, "Your account can't use this AI model. Ask an admin.")
     return p
 
 

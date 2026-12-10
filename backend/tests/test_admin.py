@@ -217,3 +217,15 @@ def test_prompts_date_filter_uses_ist_days(client, session, admin_token):
     session.commit()
     r = client.get("/api/admin/prompts?from=2026-12-05&to=2026-12-05", headers=bearer(admin_token)).json()
     assert r["total"] == 1
+
+
+def test_set_limits_keeps_fields_not_sent(client, session, admin_token):
+    from app.models import UserLimit
+
+    uid = _uid(session, USER_EMAIL)
+    client.put(f"/api/admin/users/{uid}/limits", json={"allowed_provider_ids": ["p1"]}, headers=bearer(admin_token))
+    client.put(f"/api/admin/users/{uid}/limits", json={"monthly_override": 50, "daily_override": None}, headers=bearer(admin_token))
+    session.expire_all()
+    lim = session.get(UserLimit, uid)
+    assert lim.allowed_provider_ids == ["p1"]
+    assert lim.monthly_override == 50
