@@ -1,7 +1,7 @@
 # NJGroup AI UI Studio — frontend
 
 One Flutter codebase for **Android, iOS, web, Windows, macOS and Linux**.
-Runs on mock data until the FastAPI backend is ready.
+Starts empty (no sample data). In **local mode** (the default) it keeps your work on this device and talks to your own model server directly, so you can test with your hosted Qwen before the backend exists.
 
 ## First run (once)
 
@@ -35,15 +35,41 @@ cd build/web && python3 -m http.server 8080
 Any static server works (nginx, the FastAPI backend, IIS). If it is hosted
 under a sub-path, build with `--base-href /studio/`. When the backend is on a
 different address, it must allow CORS from the page's origin; the same applies
-to the model server when you use **Test connection** in mock mode.
+to your model server in local mode (see below).
 
-## Talk to the real backend
+## Test with your hosted Qwen (local mode)
+
+1. Run the app (web: `flutter run -d chrome`) and enter your name.
+2. **Settings → AI model → Add provider** (or the model chip in the chat box → *Add a model server…*).
+   Pick **vLLM** or **Custom on-prem server**, enter the base URL (e.g. `http://10.0.0.5:8000/v1`),
+   API key if any, and press **Test connection**. Tap the model it lists, then **Save & use**.
+3. Start a chat: type what you need, or **Attach** images and documents, and press **Generate UI**.
+   The answer streams in, and the HTML appears in the preview.
+
+On the **web**, the browser calls your model server directly, so the server must allow CORS
+(vLLM: `--allowed-origins '["*"]'`, Ollama: `OLLAMA_ORIGINS=*`). Desktop and mobile apps don't need this.
+
+Local mode stores chats, projects and model settings in browser storage (web) or the app's
+settings file (desktop/mobile). Uploaded files are used for the request and kept for the session;
+only their names are saved.
+
+## Files: upload and download
+
+- **Upload** (chat *Attach*, welcome screen, Screenshot → UI, SRS → UI, project import):
+  images (PNG, JPG, WEBP, GIF), PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx),
+  OpenDocument, TXT/Markdown/CSV/JSON/XML/HTML and code files. Up to 25 MB each.
+  Text is read from documents on the device (scanned PDFs have no text to read).
+  Images go to the model as pictures when the provider has **Reads images** on (e.g. Qwen-VL).
+- **Download**: the current screen as `.html`, all revisions as `.zip`, and any uploaded file
+  (from the chat or the *Files* tab). Desktop/mobile show a save dialog; the web downloads the file.
+- **Preview**: web uses a sandboxed iframe; Android, iOS and macOS use a WebView;
+  Windows and Linux open the screen in your browser.
+
+## Server mode (backend)
 
 ```bash
-flutter run -d linux --dart-define=USE_MOCK=false --dart-define=API_BASE_URL=http://<server>:8000
+flutter run -d chrome --dart-define=LOCAL_MODE=false --dart-define=API_BASE_URL=http://<server>:8000
 ```
-
-Settings → Generation → Server shows which one is in use.
 
 ## AI model (Settings → AI model)
 
@@ -56,7 +82,7 @@ Each user can add any **self-hosted** model server and pick the one in use:
   questions / HTML / Flutter, reasoning effort, max output tokens, context
   window, timeout, requests at once, vision and JSON mode.
 - **Test connection** calls `GET {baseUrl}{modelsPath}`, shows latency and the
-  models the server lists (tap one to use it). In mock mode the app tests your
+  models the server lists (tap one to use it). In local mode the app tests your
   server directly; with the backend on, the backend runs the test.
 - Addresses outside localhost / private IPs / company hosts get a warning
   (hackathon rule: self-hosted only).
@@ -73,28 +99,36 @@ lib/
   app.dart                   MaterialApp.router + theme
   core/
     config/app_config.dart   USE_MOCK, API_BASE_URL (--dart-define)
-    network/api_client.dart  package:http wrapper: JSON, token, timeouts, errors
+    network/api_client.dart  package:http wrapper for the backend: JSON, token, timeouts, errors
+  services/
+    llm_client.dart          OpenAI-compatible chat with streaming (vLLM, Ollama, LM Studio, gateways)
+    document_reader.dart     text from PDF, Word, Excel, PowerPoint, text files
+    file_service.dart        upload / download on every platform (file_picker), ZIP export
+    project_scanner.dart     reads a Flutter project's Dart files into a design-system profile
+    prompts.dart             the prompts sent to the model
     di/providers.dart        all services as Riverpod providers (DI)
     router/                  go_router: routes, sign-in guard, page transitions
     theme/                   studio colours (dark default + light), Material theme
     widgets/common.dart      buttons, panels, skeletons, error panel…
   data/
     models/                  immutable models with fromJson
-    sources/                 StudioDataSource → Mock… and Http… implementations
+    sources/                 StudioDataSource → Local… (device + model) and Http… (backend)
     repositories/            Auth, Project, Chat, Input, Prototype
   features/<feature>/
     view/                    widgets only (ConsumerWidget), no business logic
     view_model/              Notifier / AsyncNotifier: state + actions
 ```
 
-Flow: **View** → **ViewModel** (Riverpod Notifier) → **Repository** → **DataSource** (mock or HTTP) → **ApiClient** (`http`).
+Flow: **View** → **ViewModel** (Riverpod Notifier) → **Repository** → **DataSource**
+(`LocalStudioDataSource`: device storage + `LlmClient` to your model, or `HttpStudioDataSource`: backend via `ApiClient`).
 
 | Need | Used |
 |---|---|
 | State management | `flutter_riverpod` 3 (Notifier, AsyncNotifier, family) |
 | Dependency injection | Riverpod providers in `core/di/providers.dart`; override in tests |
 | Routing | `go_router` (ShellRoute, redirect when signed out, deep links / web URLs) |
-| Networking | `http` via `ApiClient` |
+| Networking | `http` via `ApiClient` (backend) and `LlmClient` (model) |
+| Files | `file_picker`, `archive`; storage `shared_preferences`; preview `webview_flutter`, `url_launcher`, `web` |
 
 ### Routes
 
@@ -130,15 +164,13 @@ Decided by window width, not device type:
 flutter test
 ```
 
-`test/widget_test.dart` swaps the data source for an instant mock (DI) and
-checks generation, restore and the sign-in redirect.
+`test/widget_test.dart` swaps in memory storage and a fake model server (DI) and
+checks: empty start, streaming generation with a document, Word text reading,
+adding a custom provider, and sign-in.
 
 ## Next steps
 
 - **Real SSO**: replace `signIn()` in the data source with NJ's OAuth/OIDC flow.
-- **File picking**: `file_picker` (all platforms) needs install approval; the
-  screenshot and SRS screens send a sample until then.
-- **HTML preview (phase 1)**: show `Revision.html` with `webview_flutter`
-  (Android/iOS/macOS) and an `<iframe>` on web; on Windows/Linux open it in
-  the browser until a webview package is approved.
+- **Phase 2**: HTML → Flutter code with a `flutter analyze` fix loop (backend).
+- Keep uploaded files on the backend so they survive a reload.
 - Save settings with `shared_preferences`.

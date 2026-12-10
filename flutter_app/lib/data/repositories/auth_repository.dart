@@ -8,10 +8,13 @@ class AuthRepository {
   final StudioDataSource _source;
   final TokenStore _tokens;
 
+  bool get isLocal => _source.isLocal;
   String? get token => _tokens.token;
 
-  Future<UserProfile> signIn() async {
-    final (user, token) = await _source.signIn();
+  Future<UserProfile?> restore() => _source.restoreSession();
+
+  Future<UserProfile> signIn({String? name, String? email}) async {
+    final (user, token) = await _source.signIn(name: name, email: email);
     _tokens.token = token;
     return user;
   }

@@ -48,15 +48,33 @@ class LoginView extends StatelessWidget {
   }
 }
 
-class _SignInPanel extends ConsumerWidget {
+class _SignInPanel extends ConsumerStatefulWidget {
   const _SignInPanel({required this.padded});
   final bool padded;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SignInPanel> createState() => _SignInPanelState();
+}
+
+class _SignInPanelState extends ConsumerState<_SignInPanel> {
+  final _name = TextEditingController();
+  final _email = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    super.dispose();
+  }
+
+  void _go() => ref.read(sessionViewModelProvider.notifier).signIn(name: _name.text, email: _email.text);
+
+  @override
+  Widget build(BuildContext context) {
     final s = ref.watch(sessionViewModelProvider);
+    final local = ref.read(sessionViewModelProvider.notifier).isLocal;
     final c = StudioColors.of(context);
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: padded ? 56 : 24, vertical: padded ? 44 : 24),
+      padding: EdgeInsets.symmetric(horizontal: widget.padded ? 56 : 24, vertical: widget.padded ? 44 : 24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Row(children: [
           StudioMark(size: 20),
@@ -65,51 +83,53 @@ class _SignInPanel extends ConsumerWidget {
         ]),
         Expanded(
           child: Center(
-            child: SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const Text('Sign in with your NJGroup account', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600, height: 1.2)),
-                  const SizedBox(height: 16),
-                  Text('Studio is for NJGroup employees only. Your projects, chats and prototypes stay under your account.', style: TextStyle(color: c.text2, height: 1.6)),
-                  const SizedBox(height: 28),
-                  SizedBox(
-                    height: 48,
-                    child: StudioButton(
-                      label: s.busy ? 'Opening NJGroup SSO…' : 'Continue with NJGroup SSO',
-                      kind: BtnKind.primary,
-                      expand: true,
-                      busy: s.busy,
-                      onPressed: ref.read(sessionViewModelProvider.notifier).signIn,
+            child: s.restoring
+                ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
+                : SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Text(local ? 'Welcome to the Studio' : 'Sign in with your NJGroup account', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w600, height: 1.2)),
+                        const SizedBox(height: 16),
+                        Text(
+                          local
+                              ? 'Local mode: your chats, projects and model settings stay on this device, and the app talks to your own model server.'
+                              : 'Studio is for NJGroup employees only. Your projects, chats and prototypes stay under your account.',
+                          style: TextStyle(color: c.text2, height: 1.6),
+                        ),
+                        const SizedBox(height: 24),
+                        if (local) ...[
+                          TextField(controller: _name, autofocus: true, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Your name')),
+                          const SizedBox(height: 12),
+                          TextField(controller: _email, keyboardType: TextInputType.emailAddress, onSubmitted: (_) => _go(), decoration: const InputDecoration(labelText: 'Work email (optional)')),
+                          const SizedBox(height: 20),
+                        ],
+                        SizedBox(
+                          height: 48,
+                          child: StudioButton(
+                            label: local ? 'Continue' : (s.busy ? 'Opening NJGroup SSO…' : 'Continue with NJGroup SSO'),
+                            kind: BtnKind.primary,
+                            expand: true,
+                            busy: s.busy,
+                            onPressed: _go,
+                          ),
+                        ),
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 200),
+                          child: s.error == null
+                              ? const SizedBox(width: double.infinity)
+                              : Padding(padding: const EdgeInsets.only(top: 12), child: Text(s.error!, style: TextStyle(color: c.accent, fontSize: 12))),
+                        ),
+                        if (!local) ...[
+                          const SizedBox(height: 24),
+                          Text('Only company accounts can sign in. Personal email and public sign-up are not available.', style: TextStyle(fontSize: 12, color: c.text2, height: 1.5)),
+                        ],
+                      ]),
                     ),
                   ),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 200),
-                    child: s.error == null
-                        ? const SizedBox(width: double.infinity)
-                        : Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: Text(s.error!, style: TextStyle(color: c.accent, fontSize: 12)),
-                          ),
-                  ),
-                  const SizedBox(height: 24),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(6)),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const MonoLabel('Access'),
-                      const SizedBox(height: 8),
-                      Text('Only company accounts can sign in. Personal email and public sign-up are not available.', style: TextStyle(fontSize: 12, color: c.text2, height: 1.5)),
-                      const SizedBox(height: 6),
-                      Text('First sign-in creates your profile from the company directory.', style: TextStyle(fontSize: 12, color: c.text2, height: 1.5)),
-                    ]),
-                  ),
-                ]),
-              ),
-            ),
           ),
         ),
-        Text('v0.1 · Android · iOS · Web · Windows · macOS · Linux', style: mono(context, size: 11, color: c.text3)),
+        Text(local ? 'Local mode · Web · Windows · macOS · Linux · Android · iOS' : 'Server mode · Web · Windows · macOS · Linux · Android · iOS', style: mono(context, size: 11, color: c.text3)),
       ]),
     );
   }

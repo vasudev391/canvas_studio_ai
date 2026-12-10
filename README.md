@@ -64,7 +64,7 @@ flutter run -d linux           # or windows / macos / a phone
 ```
 
 Web build: `flutter build web --release`, then host `flutter_app/build/web/`.
-It starts on mock data; pass `--dart-define=USE_MOCK=false --dart-define=API_BASE_URL=http://<server>:8000` to use the backend.
+It starts empty in local mode and talks to your own model server (Settings → AI model). Pass `--dart-define=LOCAL_MODE=false --dart-define=API_BASE_URL=http://<server>:8000` to use the backend.
 
 ## Backend (planned)
 

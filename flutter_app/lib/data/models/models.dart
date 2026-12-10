@@ -1,20 +1,19 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/painting.dart';
 
 /// Immutable data classes. ViewModels replace objects with `copyWith`
 /// instead of changing them, so Riverpod always sees the change.
 ///
-/// `fromJson` matches what the FastAPI backend should send (snake_case keys).
+/// `fromJson` / `toJson` are used both for the backend (snake_case keys) and
+/// for saving on this device.
 
 enum AnalysisStatus { analysed, analysing, stale }
 
 enum InputKind { prompt, screenshot, srs }
 
 enum Sender { user, ai }
-
-enum Access { private, organisation, people }
-
-/// How the sample generated screen lays out its summary section.
-enum SummaryLayout { rows, gradientCard, splitCard }
 
 T _enum<T extends Enum>(List<T> values, Object? name, T fallback) =>
     values.firstWhere((v) => v.name == name, orElse: () => fallback);
@@ -32,13 +31,57 @@ class UserProfile {
   final String department;
   final String role;
 
-  String get initials => name.split(' ').where((p) => p.isNotEmpty).map((p) => p[0]).take(2).join().toUpperCase();
+  String get initials {
+    final i = name.split(' ').where((p) => p.isNotEmpty).map((p) => p[0]).take(2).join().toUpperCase();
+    return i.isEmpty ? '?' : i;
+  }
+
+  Map<String, dynamic> toJson() => {'name': name, 'email': email, 'department': department, 'role': role};
 
   factory UserProfile.fromJson(Map<String, dynamic> j) => UserProfile(
         name: j['name'] as String? ?? '',
         email: j['email'] as String? ?? '',
         department: j['department'] as String? ?? '',
         role: j['role'] as String? ?? '',
+      );
+}
+
+// ------------------------------------------------------------ Attachments
+
+enum AttachmentKind { image, document, other }
+
+/// A file the user uploaded (image, PDF, Word, Excel, text, code…).
+/// [bytes] live in memory for this session; [text] is what was read out of
+/// a document and sent to the model.
+class Attachment {
+  const Attachment({required this.id, required this.name, required this.mime, required this.size, this.bytes, this.text, this.note});
+  final String id;
+  final String name;
+  final String mime;
+  final int size;
+  final Uint8List? bytes;
+  final String? text; // extracted document text (may be cut to fit the model)
+  final String? note; // e.g. "Text could not be read from this PDF"
+
+  AttachmentKind get kind => mime.startsWith('image/')
+      ? AttachmentKind.image
+      : text != null
+          ? AttachmentKind.document
+          : AttachmentKind.other;
+
+  String get extension => name.contains('.') ? name.split('.').last.toLowerCase() : '';
+  String get sizeLabel => size < 1024 ? '$size B' : size < 1048576 ? '${(size / 1024).toStringAsFixed(0)} KB' : '${(size / 1048576).toStringAsFixed(1)} MB';
+  String? get dataUrl => bytes == null ? null : 'data:$mime;base64,${base64Encode(bytes!)}';
+
+  /// Saved without the file itself (too large for device storage).
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'mime': mime, 'size': size, if (note != null) 'note': note};
+
+  factory Attachment.fromJson(Map<String, dynamic> j) => Attachment(
+        id: j['id'].toString(),
+        name: j['name'] as String? ?? 'file',
+        mime: j['mime'] as String? ?? 'application/octet-stream',
+        size: (j['size'] as num?)?.toInt() ?? 0,
+        note: j['note'] as String?,
       );
 }
 
@@ -67,17 +110,29 @@ class ReferenceProject {
   final AnalysisStatus status;
   final double progress; // 0..1 while analysing
 
-  ReferenceProject copyWith({AnalysisStatus? status, double? progress, int? widgetCount, String? flutterVersion, String? stateManagement}) => ReferenceProject(
+  ReferenceProject copyWith({AnalysisStatus? status, double? progress, int? widgetCount, int? chatCount, String? flutterVersion, String? stateManagement}) => ReferenceProject(
         id: id,
         name: name,
         path: path,
         flutterVersion: flutterVersion ?? this.flutterVersion,
         stateManagement: stateManagement ?? this.stateManagement,
         widgetCount: widgetCount ?? this.widgetCount,
-        chatCount: chatCount,
+        chatCount: chatCount ?? this.chatCount,
         status: status ?? this.status,
         progress: progress ?? this.progress,
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'path': path,
+        'flutter_version': flutterVersion,
+        'state_management': stateManagement,
+        'widget_count': widgetCount,
+        'chat_count': chatCount,
+        'status': status.name,
+        'progress': progress,
+      };
 
   factory ReferenceProject.fromJson(Map<String, dynamic> j) => ReferenceProject(
         id: j['id'].toString(),
@@ -99,6 +154,7 @@ class ColorToken {
   Color get color => Color(0xFF000000 | rgb);
   String get hex => '#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
+  Map<String, dynamic> toJson() => {'name': name, 'hex': hex};
   factory ColorToken.fromJson(Map<String, dynamic> j) =>
       ColorToken(j['name'] as String? ?? '', int.tryParse((j['hex'] as String? ?? '000000').replaceAll('#', ''), radix: 16) ?? 0);
 }
@@ -111,6 +167,7 @@ class TypeToken {
   final double lineHeight;
   final int weight;
 
+  Map<String, dynamic> toJson() => {'name': name, 'sample': sample, 'size': size, 'line_height': lineHeight, 'weight': weight};
   factory TypeToken.fromJson(Map<String, dynamic> j) => TypeToken(
         j['name'] as String? ?? '',
         j['sample'] as String? ?? 'Sample text',
@@ -129,6 +186,7 @@ class CommonWidget {
 
   CommonWidget copyWith({bool? reuse}) => CommonWidget(name, kind, uses, reuse: reuse ?? this.reuse);
 
+  Map<String, dynamic> toJson() => {'name': name, 'kind': kind, 'uses': uses, 'reuse': reuse};
   factory CommonWidget.fromJson(Map<String, dynamic> j) => CommonWidget(
         j['name'] as String? ?? '',
         j['kind'] as String? ?? '',
@@ -162,6 +220,8 @@ class DesignProfile {
   final List<CommonWidget> widgets;
   final int scannedFiles;
 
+  static const empty = DesignProfile(colors: [], type: [], spacing: [], radii: [], fontFamily: '', folders: '', conventions: {}, hardCodedColours: 0, widgets: [], scannedFiles: 0);
+
   DesignProfile copyWith({List<CommonWidget>? widgets}) => DesignProfile(
         colors: colors,
         type: type,
@@ -174,6 +234,34 @@ class DesignProfile {
         widgets: widgets ?? this.widgets,
         scannedFiles: scannedFiles,
       );
+
+  /// Short text the model gets with every request.
+  String toPrompt() {
+    final b = StringBuffer();
+    if (colors.isNotEmpty) b.writeln('Colours (use only these): ${colors.map((c) => '${c.name} ${c.hex}').join(', ')}');
+    if (fontFamily.isNotEmpty) b.writeln('Font: $fontFamily');
+    if (type.isNotEmpty) b.writeln('Text styles: ${type.map((t) => '${t.name} ${t.size.round()}px/${t.weight}').join(', ')}');
+    if (spacing.isNotEmpty) b.writeln('Spacing scale: ${spacing.join(', ')} px');
+    if (radii.isNotEmpty) b.writeln('Corner radius: ${radii.join(', ')} px');
+    final reuse = widgets.where((w) => w.reuse).map((w) => '${w.name} (${w.kind})');
+    if (reuse.isNotEmpty) b.writeln('Existing widgets to imitate: ${reuse.join(', ')}');
+    final avoid = widgets.where((w) => !w.reuse).map((w) => w.name);
+    if (avoid.isNotEmpty) b.writeln('Do not use: ${avoid.join(', ')}');
+    return b.toString();
+  }
+
+  Map<String, dynamic> toJson() => {
+        'colors': [for (final c in colors) c.toJson()],
+        'type': [for (final t in type) t.toJson()],
+        'spacing': spacing,
+        'radii': radii,
+        'font_family': fontFamily,
+        'folders': folders,
+        'conventions': conventions,
+        'hard_coded_colours': hardCodedColours,
+        'widgets': [for (final w in widgets) w.toJson()],
+        'scanned_files': scannedFiles,
+      };
 
   factory DesignProfile.fromJson(Map<String, dynamic> j) => DesignProfile(
         colors: [for (final c in (j['colors'] as List? ?? const [])) ColorToken.fromJson(c as Map<String, dynamic>)],
@@ -203,66 +291,79 @@ class ChatMessage {
     required this.sender,
     required this.text,
     this.revision,
-    this.reused = const [],
-    this.created = const [],
+    this.attachments = const [],
     this.steps = const [],
     this.pending = false,
+    this.error = false,
   });
   final Sender sender;
   final String text;
   final String? revision;
-  final List<String> reused;
-  final List<String> created;
+  final List<Attachment> attachments;
   final List<GenStep> steps;
   final bool pending;
+  final bool error;
 
-  ChatMessage copyWith({String? text, String? revision, List<String>? reused, List<GenStep>? steps, bool? pending}) => ChatMessage(
+  ChatMessage copyWith({String? text, String? revision, List<GenStep>? steps, bool? pending, bool? error}) => ChatMessage(
         sender: sender,
         text: text ?? this.text,
         revision: revision ?? this.revision,
-        reused: reused ?? this.reused,
-        created: created,
+        attachments: attachments,
         steps: steps ?? this.steps,
         pending: pending ?? this.pending,
+        error: error ?? this.error,
       );
+
+  Map<String, dynamic> toJson() => {
+        'sender': sender.name,
+        'text': text,
+        if (revision != null) 'revision': revision,
+        'attachments': [for (final a in attachments) a.toJson()],
+        'steps': [for (final s in steps) s.label],
+        if (error) 'error': true,
+      };
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
         sender: _enum(Sender.values, j['sender'], Sender.ai),
         text: j['text'] as String? ?? '',
         revision: j['revision'] as String?,
-        reused: _strings(j['reused']),
-        created: _strings(j['created']),
+        attachments: [for (final a in (j['attachments'] as List? ?? const [])) Attachment.fromJson(a as Map<String, dynamic>)],
         steps: [for (final s in _strings(j['steps'])) GenStep(s, done: true)],
+        error: j['error'] as bool? ?? false,
       );
 }
 
 /// One saved generation. Never overwritten; restoring makes a new one.
 class Revision {
-  const Revision({
-    required this.id,
-    required this.note,
-    required this.time,
-    required this.layout,
-    this.diff = '',
-    this.alternative = false,
-    this.html,
-  });
+  const Revision({required this.id, required this.note, required this.time, required this.html, this.model = '', this.seconds, this.alternative = false});
   final String id;
   final String note;
   final DateTime time;
-  final SummaryLayout layout; // drives the sample preview until real HTML/Dart arrives
-  final String diff;
+  final String html; // the generated prototype
+  final String model; // which model made it
+  final double? seconds; // how long the model took
   final bool alternative;
-  final String? html; // phase 1 output from the backend
+
+  String get diff => '${(html.length / 1024).toStringAsFixed(1)} KB${seconds == null ? '' : ' · ${seconds!.toStringAsFixed(0)} s'}${model.isEmpty ? '' : ' · $model'}';
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'note': note,
+        'created_at': time.toIso8601String(),
+        'html': html,
+        'model': model,
+        if (seconds != null) 'seconds': seconds,
+        'alternative': alternative,
+      };
 
   factory Revision.fromJson(Map<String, dynamic> j) => Revision(
         id: j['id'].toString(),
         note: j['note'] as String? ?? '',
         time: _date(j['created_at']),
-        layout: _enum(SummaryLayout.values, j['layout'], SummaryLayout.gradientCard),
-        diff: j['diff'] as String? ?? '',
+        html: j['html'] as String? ?? '',
+        model: j['model'] as String? ?? '',
+        seconds: (j['seconds'] as num?)?.toDouble(),
         alternative: j['alternative'] as bool? ?? false,
-        html: j['html'] as String?,
       );
 }
 
@@ -279,7 +380,7 @@ class Chat {
   });
   final String id;
   final String title;
-  final String projectId;
+  final String? projectId; // null = no reference project
   final InputKind input;
   final DateTime updated;
   final List<ChatMessage> messages;
@@ -300,64 +401,26 @@ class Chat {
         archived: archived ?? this.archived,
       );
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'project_id': projectId,
+        'input': input.name,
+        'updated_at': updated.toIso8601String(),
+        'messages': [for (final m in messages) m.toJson()],
+        'revisions': [for (final r in revisions) r.toJson()],
+        'archived': archived,
+      };
+
   factory Chat.fromJson(Map<String, dynamic> j) => Chat(
         id: j['id'].toString(),
         title: j['title'] as String? ?? 'Untitled',
-        projectId: j['project_id'].toString(),
+        projectId: j['project_id']?.toString(),
         input: _enum(InputKind.values, j['input'], InputKind.prompt),
         updated: _date(j['updated_at']),
         messages: [for (final m in (j['messages'] as List? ?? const [])) ChatMessage.fromJson(m as Map<String, dynamic>)],
         revisions: [for (final r in (j['revisions'] as List? ?? const [])) Revision.fromJson(r as Map<String, dynamic>)],
         archived: j['archived'] as bool? ?? false,
-      );
-}
-
-// ------------------------------------------------------------- Prototypes
-
-class Prototype {
-  const Prototype({
-    required this.id,
-    required this.name,
-    required this.projectId,
-    required this.screens,
-    required this.revision,
-    required this.access,
-    required this.updated,
-    this.people = const [],
-    this.link = '',
-  });
-  final String id;
-  final String name;
-  final String projectId;
-  final int screens;
-  final String revision;
-  final Access access;
-  final DateTime updated;
-  final List<String> people;
-  final String link;
-
-  Prototype copyWith({Access? access, List<String>? people}) => Prototype(
-        id: id,
-        name: name,
-        projectId: projectId,
-        screens: screens,
-        revision: revision,
-        access: access ?? this.access,
-        updated: updated,
-        people: people ?? this.people,
-        link: link,
-      );
-
-  factory Prototype.fromJson(Map<String, dynamic> j) => Prototype(
-        id: j['id'].toString(),
-        name: j['name'] as String? ?? '',
-        projectId: j['project_id'].toString(),
-        screens: (j['screens'] as num?)?.toInt() ?? 0,
-        revision: j['revision'] as String? ?? '',
-        access: _enum(Access.values, j['access'], Access.private),
-        updated: _date(j['updated_at']),
-        people: _strings(j['people']),
-        link: j['link'] as String? ?? '',
       );
 }
 
@@ -373,45 +436,16 @@ class SrsScreen {
   SrsScreen toggled() => SrsScreen(code, name, summary, refs, selected: !selected);
 }
 
-class SrsParagraph {
-  const SrsParagraph(this.screen, this.text);
-  final String? screen; // which extracted screen this requirement feeds
-  final String text;
-}
-
+/// What the model found in an SRS / BRD document.
 class SrsAnalysis {
-  const SrsAnalysis({required this.fileName, required this.pages, required this.paragraphs, required this.screens, required this.question});
-  final String fileName;
-  final int pages;
-  final List<SrsParagraph> paragraphs;
+  const SrsAnalysis({required this.document, required this.screens, required this.questions, required this.summary});
+  final Attachment document;
   final List<SrsScreen> screens;
-  final String? question; // something the SRS doesn't say
+  final List<String> questions; // things the document doesn't say
+  final String summary;
 
   SrsAnalysis copyWith({List<SrsScreen>? screens}) =>
-      SrsAnalysis(fileName: fileName, pages: pages, paragraphs: paragraphs, screens: screens ?? this.screens, question: question);
-}
-
-class DetectedPart {
-  const DetectedPart(this.label, this.widget, this.match, this.rect);
-  final String label;
-  final String? widget; // null = no match in project
-  final int match;
-  final Rect rect; // relative 0..1 in the screenshot
-}
-
-class ColourMatch {
-  const ColourMatch(this.found, this.token, this.tokenName);
-  final int found;
-  final int token;
-  final String tokenName;
-}
-
-class ScreenshotAnalysis {
-  const ScreenshotAnalysis({required this.fileName, required this.parts, required this.colours, required this.spacingNote});
-  final String fileName;
-  final List<DetectedPart> parts;
-  final List<ColourMatch> colours;
-  final String spacingNote;
+      SrsAnalysis(document: document, screens: screens ?? this.screens, questions: questions, summary: summary);
 }
 
 /// Progress events while the AI generates a screen.
@@ -419,13 +453,21 @@ class GenerationEvent {
   const GenerationEvent.step(this.step)
       : revision = null,
         reply = null,
-        reused = const [];
-  const GenerationEvent.done({required Revision this.revision, required String this.reply, this.reused = const []}) : step = null;
+        received = null;
+  const GenerationEvent.progress(int this.received)
+      : step = null,
+        revision = null,
+        reply = null;
+  /// [revision] is null when the model answered without new HTML
+  /// (e.g. a question about the screen).
+  const GenerationEvent.done({this.revision, required String this.reply})
+      : step = null,
+        received = null;
   final String? step;
+  final int? received; // characters streamed so far
   final Revision? revision;
   final String? reply;
-  final List<String> reused;
-  bool get isDone => revision != null;
+  bool get isDone => reply != null;
 }
 
 // -------------------------------------------------------- AI model provider
@@ -571,7 +613,11 @@ class LlmProvider {
   static const _keep = Object();
 
   /// Sent to the backend. The key goes only when the user typed one.
-  Map<String, dynamic> toJson() => {
+  /// [includeId] is for saving on this device.
+  Map<String, dynamic> toJson({bool includeId = false}) => {
+        if (includeId) 'id': id,
+        if (includeId) 'has_api_key': hasApiKey,
+        if (includeId && lastTest != null) 'last_test': lastTest!.toJson(),
         'name': name,
         'kind': kind.name,
         'base_url': baseUrl,
@@ -629,6 +675,8 @@ class LlmTestResult {
   final List<String> models; // what the server says it serves
   final bool modelFound;
   final DateTime at;
+
+  Map<String, dynamic> toJson() => {'ok': ok, 'message': message, 'latency_ms': latencyMs, 'models': models, 'model_found': modelFound, 'at': at.toIso8601String()};
 
   factory LlmTestResult.fromJson(Map<String, dynamic> j) => LlmTestResult(
         ok: j['ok'] as bool? ?? false,

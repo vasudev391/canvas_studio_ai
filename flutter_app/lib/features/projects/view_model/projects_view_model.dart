@@ -3,69 +3,47 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/di/providers.dart';
 import '../../../data/models/models.dart';
 
-/// The reference projects list, plus import and re-scan with progress.
+/// Reference projects. Starts empty; the user imports their own.
 class ProjectsViewModel extends AsyncNotifier<List<ReferenceProject>> {
   @override
   Future<List<ReferenceProject>> build() => ref.read(projectRepositoryProvider).projects();
 
-  Future<void> import(String path) async {
-    final clean = path.trim();
-    if (clean.isEmpty) return;
-    final name = clean.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).last;
-    final temp = ReferenceProject(id: 'importing:$clean', name: name, path: clean, flutterVersion: '—', stateManagement: 'detecting…', widgetCount: 0, chatCount: 0, status: AnalysisStatus.analysing, progress: 0);
-    state = AsyncData([...?state.value, temp]);
-    try {
-      await for (final p in ref.read(projectRepositoryProvider).importProject(clean)) {
-        if (!ref.mounted) return;
-        _replace(temp.id, (x) => x.copyWith(progress: p));
-      }
-      if (!ref.mounted) return;
-      state = AsyncData(await ref.read(projectRepositoryProvider).projects());
-    } catch (e, st) {
-      if (ref.mounted) state = AsyncError(e, st);
-    }
+  /// Reads the project's Dart files and saves its design-system profile.
+  Future<ReferenceProject> import({required String name, required List<Attachment> files}) async {
+    final p = await ref.read(projectRepositoryProvider).importProject(name: name.trim().isEmpty ? 'my_project' : name.trim(), files: files);
+    if (ref.mounted) state = AsyncData([...?state.value, p]);
+    return p;
   }
 
-  /// Shows a re-scan running. (Backend: POST /api/projects/{id}/rescan.)
-  Future<void> rescan(String id) async {
-    _replace(id, (p) => p.copyWith(status: AnalysisStatus.analysing, progress: 0));
-    for (var i = 1; i <= 10; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-      if (!ref.mounted) return;
-      _replace(id, (p) => p.copyWith(progress: i / 10, status: i == 10 ? AnalysisStatus.analysed : null));
-    }
-  }
-
-  void _replace(String id, ReferenceProject Function(ReferenceProject) f) {
-    final list = state.value;
-    if (list == null) return;
-    state = AsyncData([for (final p in list) p.id == id ? f(p) : p]);
+  Future<void> delete(String id) async {
+    await ref.read(projectRepositoryProvider).delete(id);
+    if (!ref.mounted) return;
+    state = AsyncData([for (final p in state.value ?? const <ReferenceProject>[]) if (p.id != id) p]);
+    if (ref.read(activeProjectIdProvider) == id) ref.read(activeProjectIdProvider.notifier).set(null);
   }
 }
 
 final projectsViewModelProvider = AsyncNotifierProvider<ProjectsViewModel, List<ReferenceProject>>(ProjectsViewModel.new);
 
-/// The project every new generation uses as its reference.
+/// The project new chats use as their reference (null = none).
 class ActiveProjectViewModel extends Notifier<String?> {
   @override
-  String? build() => null; // null = first project
-  void set(String id) => state = id;
+  String? build() => null;
+  void set(String? id) => state = id;
 }
 
 final activeProjectIdProvider = NotifierProvider<ActiveProjectViewModel, String?>(ActiveProjectViewModel.new);
 
-/// Resolved active project (null while the list loads).
 final activeProjectProvider = Provider<ReferenceProject?>((ref) {
-  final list = ref.watch(projectsViewModelProvider).value;
-  if (list == null || list.isEmpty) return null;
   final id = ref.watch(activeProjectIdProvider);
-  return list.firstWhere((p) => p.id == id, orElse: () => list.first);
+  if (id == null) return null;
+  return (ref.watch(projectsViewModelProvider).value ?? const <ReferenceProject>[]).where((p) => p.id == id).firstOrNull;
 });
 
-/// Looks up a project's name by id (for chats, prototypes, breadcrumbs).
-final projectNameProvider = Provider.family<String, String>((ref, id) {
-  final list = ref.watch(projectsViewModelProvider).value ?? const [];
-  for (final p in list) {
+/// A project's name by id ('No reference project' for null).
+final projectNameProvider = Provider.family<String, String?>((ref, id) {
+  if (id == null) return 'No reference project';
+  for (final p in ref.watch(projectsViewModelProvider).value ?? const <ReferenceProject>[]) {
     if (p.id == id) return p.name;
   }
   return '…';

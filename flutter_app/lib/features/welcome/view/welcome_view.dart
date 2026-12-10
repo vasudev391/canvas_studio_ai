@@ -5,14 +5,16 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
+import '../../../core/widgets/attachment_chip.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
+import '../../ai_model/view/model_picker.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/welcome_view_model.dart';
 
-/// New chat: describe a screen, or go to screenshot / SRS input.
+/// New chat: describe a screen, attach files, or go to screenshot / SRS.
 class WelcomeView extends ConsumerStatefulWidget {
   const WelcomeView({super.key});
   @override
@@ -23,6 +25,12 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
   final _prompt = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _prompt.addListener(() => setState(() {}));
+  }
+
+  @override
   void dispose() {
     _prompt.dispose();
     super.dispose();
@@ -30,7 +38,10 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
 
   Future<void> _start() async {
     final id = await ref.read(welcomeViewModelProvider.notifier).start(_prompt.text);
-    if (id != null && mounted) context.go(Routes.chat(id));
+    if (id != null && mounted) {
+      _prompt.clear();
+      context.go(Routes.chat(id));
+    }
   }
 
   String _greeting() {
@@ -42,14 +53,16 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
     final vm = ref.watch(welcomeViewModelProvider);
+    final notifier = ref.read(welcomeViewModelProvider.notifier);
     final user = ref.watch(sessionViewModelProvider.select((s) => s.user));
     final projects = ref.watch(projectsViewModelProvider);
     final active = ref.watch(activeProjectProvider);
     final chats = [...?ref.watch(chatsViewModelProvider).value]..sort((a, b) => b.updated.compareTo(a.updated));
+    final canStart = _prompt.text.trim().isNotEmpty || vm.attachments.isNotEmpty;
 
     return PageBody(maxWidth: 780, children: [
       SizedBox(height: MediaQuery.sizeOf(context).height > 800 ? 40 : 8),
-      MonoLabel('${_greeting()}, ${user?.name.split(' ').first ?? ''}'),
+      MonoLabel('${_greeting()}${user == null ? '' : ', ${user.name.split(' ').first}'}'),
       const SizedBox(height: 8),
       const Text('What screen do you need?', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
       const SizedBox(height: 18),
@@ -62,12 +75,12 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(children: [
-              for (final m in InputKind.values)
-                _ModeTab(
-                  label: switch (m) { InputKind.prompt => 'Describe', InputKind.screenshot => 'Screenshot', InputKind.srs => 'SRS document' },
-                  on: vm.mode == m,
-                  onTap: () => ref.read(welcomeViewModelProvider.notifier).setMode(m),
-                ),
+                for (final m in InputKind.values)
+                  _ModeTab(
+                    label: switch (m) { InputKind.prompt => 'Describe', InputKind.screenshot => 'Screenshot', InputKind.srs => 'SRS document' },
+                    on: vm.mode == m,
+                    onTap: () => notifier.setMode(m),
+                  ),
               ]),
             ),
           ),
@@ -76,48 +89,56 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
             child: switch (vm.mode) {
               InputKind.prompt => Padding(
                   key: const ValueKey('p'),
-                  padding: const EdgeInsets.all(16),
-                  child: CallbackShortcuts(
-                    bindings: {
-                      const SingleActivator(LogicalKeyboardKey.enter, control: true): _start,
-                      const SingleActivator(LogicalKeyboardKey.enter, meta: true): _start,
-                    },
-                    child: TextField(
-                      controller: _prompt,
-                      autofocus: true,
-                      minLines: 4,
-                      maxLines: 8,
-                      style: const TextStyle(fontSize: 15, height: 1.6),
-                      decoration: InputDecoration(
-                        labelText: 'Describe the screen',
-                        alignLabelWithHint: true,
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        hintText: 'A mutual fund details screen with fund information, NAV, invested amount, current value, returns and an Invest button.',
-                        hintMaxLines: 3,
-                        hintStyle: TextStyle(color: c.text3, fontSize: 15),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    CallbackShortcuts(
+                      bindings: {
+                        const SingleActivator(LogicalKeyboardKey.enter, control: true): _start,
+                        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _start,
+                      },
+                      child: TextField(
+                        controller: _prompt,
+                        autofocus: true,
+                        minLines: 4,
+                        maxLines: 8,
+                        style: const TextStyle(fontSize: 15, height: 1.6),
+                        decoration: InputDecoration(
+                          labelText: 'Describe the screen',
+                          alignLabelWithHint: true,
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          hintText: 'e.g. A mutual fund details screen with fund information, NAV, invested amount, current value, returns and an Invest button.',
+                          hintMaxLines: 3,
+                          hintStyle: TextStyle(color: c.text3, fontSize: 15),
+                        ),
                       ),
                     ),
-                  ),
+                    if (vm.attachments.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Wrap(spacing: 8, runSpacing: 8, children: [
+                          for (final a in vm.attachments) AttachmentChip(file: a, onRemove: () => notifier.removeAttachment(a.id)),
+                        ]),
+                      ),
+                  ]),
                 ),
-              InputKind.screenshot => _DropZone(key: const ValueKey('s'), title: 'Upload a screenshot or design reference', sub: 'PNG, JPG · the AI maps it onto your widgets', onTap: () => context.go(Routes.screenshot)),
-              InputKind.srs => _DropZone(key: const ValueKey('r'), title: 'Upload an SRS / BRD document', sub: 'PDF, DOCX, TXT · screens are extracted for you to pick', onTap: () => context.go(Routes.srs)),
+              InputKind.screenshot => _DropZone(key: const ValueKey('s'), icon: Icons.add_photo_alternate_outlined, title: 'Upload a screenshot or design reference', sub: 'PNG, JPG, WEBP · the AI rebuilds it', onTap: () => context.go(Routes.screenshot)),
+              InputKind.srs => _DropZone(key: const ValueKey('r'), icon: Icons.description_outlined, title: 'Upload an SRS / BRD document', sub: 'PDF, Word, Excel, PowerPoint, TXT · screens are found for you', onTap: () => context.go(Routes.srs)),
             },
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
             child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                _ProjectPicker(),
-                const SizedBox(width: 10),
-                if (active != null)
-                  Flexible(child: Text('${active.widgetCount} widgets · ${active.stateManagement}', overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.text3))),
+              Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                if (vm.mode == InputKind.prompt) StudioButton(label: 'Attach', icon: Icons.attach_file, dense: true, kind: BtnKind.ghost, onPressed: notifier.pickFiles, tooltip: 'Images, PDF, Word, Excel, PowerPoint, text…'),
+                const _ProjectPicker(),
+                const ModelPickerChip(),
               ]),
               if (vm.mode == InputKind.prompt)
-                StudioButton(label: 'Generate UI', kind: BtnKind.primary, busy: vm.starting, onPressed: projects.hasValue ? _start : null, tooltip: 'Ctrl/⌘ + Enter'),
+                StudioButton(label: 'Generate UI', kind: BtnKind.primary, busy: vm.starting, onPressed: canStart ? _start : null, tooltip: 'Ctrl/⌘ + Enter'),
             ]),
           ),
         ]),
@@ -131,7 +152,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
             side: BorderSide(color: c.line),
             shape: const StadiumBorder(),
             onPressed: () {
-              ref.read(welcomeViewModelProvider.notifier).setMode(InputKind.prompt);
+              notifier.setMode(InputKind.prompt);
               _prompt.text = 'Create a $s screen';
             },
           ),
@@ -139,29 +160,27 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
       const SizedBox(height: 40),
       LayoutBuilder(builder: (context, box) {
         final recentProjects = _RecentList(
-          title: 'Recent projects',
-          action: ('Manage', () => context.go(Routes.projects)),
+          title: 'Reference projects',
+          action: ('Import', () => context.go(Routes.projects)),
+          empty: 'None yet. Import your Flutter project so new screens use its colours and widgets.',
           rows: [
             for (final p in projects.value ?? const <ReferenceProject>[])
-              (Diamond(active: p.id == active?.id), p.name, '${p.widgetCount} w', () => context.go(Routes.analysis(p.id))),
+              (Diamond(active: p.id == active?.id), p.name, '${p.widgetCount} widgets', () => context.go(Routes.analysis(p.id))),
           ],
           loading: projects.isLoading,
         );
         final recentChats = _RecentList(
           title: 'Recent chats',
           action: ('All', () => context.go(Routes.history)),
+          empty: 'Your chats will appear here.',
           rows: [
-            for (final ch in chats.where((c) => !c.archived).take(4))
-              (null, ch.title, ch.current == null ? '—' : 'REV ${ch.current!.id} · ${timeAgo(ch.updated)}', () => context.go(Routes.chat(ch.id))),
+            for (final ch in chats.where((c) => !c.archived).take(5))
+              (null, ch.title, ch.current == null ? timeAgo(ch.updated) : 'REV ${ch.current!.id} · ${timeAgo(ch.updated)}', () => context.go(Routes.chat(ch.id))),
           ],
-          loading: chats.isEmpty && ref.watch(chatsViewModelProvider).isLoading,
+          loading: ref.watch(chatsViewModelProvider).isLoading,
         );
-        if (box.maxWidth < 560) return Column(children: [recentProjects, const SizedBox(height: 28), recentChats]);
-        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: recentProjects),
-          const SizedBox(width: 32),
-          Expanded(child: recentChats),
-        ]);
+        if (box.maxWidth < 560) return Column(children: [recentChats, const SizedBox(height: 28), recentProjects]);
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: recentChats), const SizedBox(width: 32), Expanded(child: recentProjects)]);
       }),
     ]);
   }
@@ -194,7 +213,8 @@ class _ModeTab extends StatelessWidget {
 }
 
 class _DropZone extends StatelessWidget {
-  const _DropZone({super.key, required this.title, required this.sub, required this.onTap});
+  const _DropZone({super.key, required this.icon, required this.title, required this.sub, required this.onTap});
+  final IconData icon;
   final String title;
   final String sub;
   final VoidCallback onTap;
@@ -210,7 +230,7 @@ class _DropZone extends StatelessWidget {
           height: 132,
           decoration: BoxDecoration(border: Border.all(color: c.lineStrong), borderRadius: BorderRadius.circular(8)),
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(Icons.upload_file_outlined, color: c.text2),
+            Icon(icon, color: c.text2),
             const SizedBox(height: 8),
             Text(title, style: TextStyle(color: c.text2)),
             const SizedBox(height: 4),
@@ -223,6 +243,7 @@ class _DropZone extends StatelessWidget {
 }
 
 class _ProjectPicker extends ConsumerWidget {
+  const _ProjectPicker();
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = StudioColors.of(context);
@@ -230,20 +251,24 @@ class _ProjectPicker extends ConsumerWidget {
     final active = ref.watch(activeProjectProvider);
     return PopupMenuButton<String>(
       tooltip: 'Reference project',
-      onSelected: (id) => ref.read(activeProjectIdProvider.notifier).set(id),
+      onSelected: (id) => id == '+' ? context.go(Routes.projects) : ref.read(activeProjectIdProvider.notifier).set(id.isEmpty ? null : id),
       itemBuilder: (_) => [
-        for (final p in list)
-          PopupMenuItem(value: p.id, child: Row(children: [Diamond(active: p.id == active?.id), const SizedBox(width: 10), Text(p.name)])),
+        PopupMenuItem(value: '', child: Row(children: [Diamond(active: active == null, reference: false), const SizedBox(width: 10), const Text('No reference project')])),
+        for (final p in list) PopupMenuItem(value: p.id, child: Row(children: [Diamond(active: p.id == active?.id), const SizedBox(width: 10), Text(p.name)])),
+        const PopupMenuDivider(),
+        const PopupMenuItem(value: '+', child: Text('Import a project…')),
       ],
       child: Container(
-        height: 34,
+        height: 30,
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(border: Border.all(color: c.reference.withAlpha(110)), borderRadius: BorderRadius.circular(6)),
+        decoration: BoxDecoration(border: Border.all(color: active == null ? c.line : c.reference.withAlpha(110)), borderRadius: BorderRadius.circular(15)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Diamond(size: 7),
+          Diamond(size: 7, active: active != null),
           const SizedBox(width: 8),
-          Text('Reference: ', style: TextStyle(fontSize: 12, color: c.reference)),
-          Text(active?.name ?? '…', style: mono(context, color: c.text)),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 170),
+            child: Text(active?.name ?? 'No reference project', overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: active == null ? c.text2 : c.reference)),
+          ),
           Icon(Icons.expand_more, size: 16, color: c.text3),
         ]),
       ),
@@ -252,10 +277,11 @@ class _ProjectPicker extends ConsumerWidget {
 }
 
 class _RecentList extends StatelessWidget {
-  const _RecentList({required this.title, required this.action, required this.rows, this.loading = false});
+  const _RecentList({required this.title, required this.action, required this.rows, required this.empty, this.loading = false});
   final String title;
   final (String, VoidCallback) action;
   final List<(Widget?, String, String, VoidCallback)> rows;
+  final String empty;
   final bool loading;
   @override
   Widget build(BuildContext context) {
@@ -269,7 +295,8 @@ class _RecentList extends StatelessWidget {
           InkWell(onTap: action.$2, child: Text(action.$1, style: TextStyle(fontSize: 12, color: c.text3))),
         ]),
       ),
-      if (loading) const SkeletonLines(count: 3),
+      if (loading) const SkeletonLines(count: 2),
+      if (!loading && rows.isEmpty) Padding(padding: const EdgeInsets.all(12), child: Text(empty, style: TextStyle(fontSize: 12, height: 1.5, color: c.text3))),
       for (final r in rows)
         InkWell(
           onTap: r.$4,

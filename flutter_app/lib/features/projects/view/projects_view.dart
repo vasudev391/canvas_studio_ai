@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/di/providers.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
+import '../../../services/file_service.dart';
 import '../view_model/projects_view_model.dart';
 
-/// Reference projects: import a local Flutter project, see analysis status.
+/// Reference projects: import your Flutter project's Dart files so new
+/// screens follow its colours, text styles and widgets.
 class ProjectsView extends ConsumerStatefulWidget {
   const ProjectsView({super.key});
   @override
@@ -16,161 +19,94 @@ class ProjectsView extends ConsumerStatefulWidget {
 }
 
 class _ProjectsViewState extends ConsumerState<ProjectsView> {
-  final _path = TextEditingController(text: r'D:\work\flutter\partner_desk_web');
+  final _name = TextEditingController();
+  List<Attachment> files = [];
+  bool busy = false;
 
   @override
   void dispose() {
-    _path.dispose();
+    _name.dispose();
     super.dispose();
+  }
+
+  Future<void> _choose() async {
+    final picked = await ref.read(fileServiceProvider).pick(kind: PickKind.any);
+    if (!mounted || picked.isEmpty) return;
+    final dart = picked.where((f) => f.extension == 'dart' || f.name == 'pubspec.yaml').toList();
+    setState(() => files = [...files, ...dart]);
+    if (dart.length < picked.length) showStudioSnack(context, '${picked.length - dart.length} file(s) skipped: only .dart and pubspec.yaml are read');
+    if (_name.text.isEmpty) {
+      final pub = dart.where((f) => f.name == 'pubspec.yaml').firstOrNull;
+      final n = pub?.text == null ? null : RegExp(r'^name:\s*(\S+)', multiLine: true).firstMatch(pub!.text!)?.group(1);
+      if (n != null) _name.text = n;
+    }
+  }
+
+  Future<void> _import() async {
+    setState(() => busy = true);
+    try {
+      final p = await ref.read(projectsViewModelProvider.notifier).import(name: _name.text, files: files);
+      if (!mounted) return;
+      setState(() {
+        files = [];
+        _name.clear();
+      });
+      showStudioSnack(context, 'Imported ${p.name}: ${p.widgetCount} widgets found');
+      context.go(Routes.analysis(p.id));
+    } catch (e) {
+      if (mounted) showStudioSnack(context, '$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
     final projects = ref.watch(projectsViewModelProvider);
-    final vm = ref.read(projectsViewModelProvider.notifier);
     final active = ref.watch(activeProjectProvider);
+    final dartCount = files.where((f) => f.extension == 'dart').length;
 
     return PageBody(children: [
       const PageHeading(
         kicker: 'Projects',
         title: 'Reference projects',
-        description: 'Every generated screen is traced over one of these. Add the Flutter projects whose widgets and theme you want reused.',
+        description: 'New screens can follow one of your Flutter projects: its colours, text styles and widgets. Import the files that define them.',
       ),
       const SizedBox(height: 28),
-      LayoutBuilder(builder: (context, box) {
-        final importPanel = Panel(
-          title: 'Import a local Flutter project',
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const MonoLabel('Project folder'),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _path,
-              style: mono(context, color: c.text),
-              decoration: const InputDecoration(hintText: r'/home/you/flutter/my_app'),
-              onSubmitted: vm.import,
-            ),
-            const SizedBox(height: 8),
-            Text('Must contain pubspec.yaml and lib/. The path is read by the Studio server.', style: TextStyle(fontSize: 12, color: c.text3)),
-            const SizedBox(height: 14),
-            StudioButton(label: 'Import & analyse', kind: BtnKind.primary, onPressed: () => vm.import(_path.text)),
+      Panel(
+        title: 'Import a Flutter project',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Choose the project’s theme, colour and shared-widget files (for example lib/theme/*.dart, lib/widgets/*.dart) and pubspec.yaml. You can choose many files at once.',
+              style: TextStyle(fontSize: 12, height: 1.5, color: c.text2)),
+          const SizedBox(height: 14),
+          Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            SizedBox(width: 280, child: TextField(controller: _name, decoration: const InputDecoration(labelText: 'Project name', hintText: 'e.g. partner_desk_mobile'))),
+            StudioButton(label: files.isEmpty ? 'Choose Dart files' : 'Add more files', icon: Icons.upload_file_outlined, onPressed: _choose),
+            if (files.isNotEmpty) Text('$dartCount .dart file${dartCount == 1 ? '' : 's'}${files.any((f) => f.name == 'pubspec.yaml') ? ' + pubspec.yaml' : ''}', style: mono(context, color: c.text)),
+            if (files.isNotEmpty) StudioButton(label: 'Clear', dense: true, kind: BtnKind.ghost, onPressed: () => setState(() => files = [])),
           ]),
-        );
-        final registryPanel = Panel(
-          dashed: true,
-          title: 'Add a registered NJGroup project',
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const MonoLabel('Search the company registry'),
-            const SizedBox(height: 6),
-            const TextField(decoration: InputDecoration(hintText: 'e.g. investor_app')),
-            const SizedBox(height: 8),
-            Text('Projects already analysed by a teammate open with their design-system profile.', style: TextStyle(fontSize: 12, color: c.text3)),
-          ]),
-        );
-        if (box.maxWidth < 760) return Column(children: [importPanel, const SizedBox(height: 16), registryPanel]);
-        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: importPanel),
-          const SizedBox(width: 16),
-          Expanded(child: registryPanel),
-        ]);
-      }),
+          const SizedBox(height: 14),
+          Align(alignment: Alignment.centerLeft, child: StudioButton(label: 'Import & analyse', kind: BtnKind.primary, busy: busy, onPressed: files.isEmpty ? null : _import)),
+        ]),
+      ),
       const SizedBox(height: 28),
       projects.when(
-        loading: () => const SkeletonLines(count: 4, height: 22),
+        loading: () => const SkeletonLines(count: 3, height: 22),
         error: (e, _) => ErrorPanel(error: e, onRetry: () => ref.invalidate(projectsViewModelProvider)),
-        data: (list) => LayoutBuilder(
-          builder: (context, box) => box.maxWidth < 760
-              ? Column(children: [for (final p in list) _ProjectCard(project: p, active: p.id == active?.id)])
-              : _ProjectTable(projects: list, activeId: active?.id),
-        ),
+        data: (list) => list.isEmpty
+            ? Padding(padding: const EdgeInsets.all(12), child: Text('No projects yet. Screens are generated in a clean, neutral style until you import one.', style: TextStyle(color: c.text3, height: 1.5)))
+            : Column(children: [for (final p in list) _ProjectCard(project: p, active: p.id == active?.id)]),
       ),
     ]);
   }
 }
 
-Widget _status(BuildContext context, ReferenceProject p) {
-  final c = StudioColors.of(context);
-  return switch (p.status) {
-    AnalysisStatus.analysed => StatusText('Analysed', c.success),
-    AnalysisStatus.stale => StatusText('Changed since scan', c.warning),
-    AnalysisStatus.analysing => Row(children: [
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(end: p.progress),
-              duration: const Duration(milliseconds: 250),
-              builder: (_, v, __) => LinearProgressIndicator(value: v, minHeight: 4, color: c.accent, backgroundColor: c.line),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text('${(p.progress * 100).round()}%', style: mono(context, size: 11)),
-      ]),
-  };
-}
-
-class _ProjectTable extends ConsumerWidget {
-  const _ProjectTable({required this.projects, required this.activeId});
-  final List<ReferenceProject> projects;
-  final String? activeId;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final c = StudioColors.of(context);
-    final vm = ref.read(projectsViewModelProvider.notifier);
-    TableRow header() => TableRow(
-          decoration: BoxDecoration(color: c.bg1, border: Border(bottom: BorderSide(color: c.line))),
-          children: [for (final h in const ['Project', 'Flutter', 'Widgets', 'Analysis', 'Chats', '']) Padding(padding: const EdgeInsets.all(12), child: MonoLabel(h.isEmpty ? ' ' : h))],
-        );
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(8)),
-      clipBehavior: Clip.antiAlias,
-      child: Table(
-        columnWidths: const {0: FlexColumnWidth(2.6), 1: FlexColumnWidth(1.4), 2: FlexColumnWidth(1), 3: FlexColumnWidth(2), 4: FlexColumnWidth(0.8), 5: FlexColumnWidth(1.2)},
-        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-        children: [
-          header(),
-          for (final p in projects)
-            TableRow(
-              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line.withAlpha(120)))),
-              children: [
-                InkWell(
-                  onTap: p.status == AnalysisStatus.analysing ? null : () => context.go(Routes.analysis(p.id)),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(children: [
-                      Diamond(active: p.id == activeId),
-                      const SizedBox(width: 12),
-                      Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500))),
-                    ]),
-                  ),
-                ),
-                Padding(padding: const EdgeInsets.all(12), child: Text('${p.flutterVersion} · ${p.stateManagement}', style: mono(context))),
-                Padding(padding: const EdgeInsets.all(12), child: Text('${p.widgetCount}', style: mono(context, color: c.text))),
-                Padding(padding: const EdgeInsets.all(12), child: _status(context, p)),
-                Padding(padding: const EdgeInsets.all(12), child: Text('${p.chatCount}', style: mono(context, color: c.text))),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: p.id == activeId
-                      ? Text('ACTIVE', style: mono(context, size: 11, color: c.reference))
-                      : p.status == AnalysisStatus.stale
-                          ? StudioButton(label: 'Re-scan', dense: true, kind: BtnKind.ghost, onPressed: () => vm.rescan(p.id))
-                          : StudioButton(label: 'Set active', dense: true, kind: BtnKind.ghost, onPressed: p.status == AnalysisStatus.analysing ? null : () => ref.read(activeProjectIdProvider.notifier).set(p.id)),
-                ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Phone/tablet version of a table row.
 class _ProjectCard extends ConsumerWidget {
   const _ProjectCard({required this.project, required this.active});
   final ReferenceProject project;
   final bool active;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = StudioColors.of(context);
@@ -178,26 +114,45 @@ class _ProjectCard extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: InkWell(
-        onTap: p.status == AnalysisStatus.analysing ? null : () => context.go(Routes.analysis(p.id)),
+        onTap: () => context.go(Routes.analysis(p.id)),
         borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: c.bg1, border: Border.all(color: active ? c.reference.withAlpha(120) : c.line), borderRadius: BorderRadius.circular(8)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Diamond(active: active),
-              const SizedBox(width: 10),
-              Expanded(child: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis)),
-              if (active) Text('ACTIVE', style: mono(context, size: 10, color: c.reference)),
-            ]),
-            const SizedBox(height: 8),
-            Text('${p.flutterVersion} · ${p.stateManagement} · ${p.widgetCount} widgets · ${p.chatCount} chats', style: mono(context, size: 11)),
-            const SizedBox(height: 10),
-            _status(context, p),
-            if (!active && p.status != AnalysisStatus.analysing) ...[
-              const SizedBox(height: 10),
-              StudioButton(label: 'Set active', dense: true, onPressed: () => ref.read(activeProjectIdProvider.notifier).set(p.id)),
-            ],
+          decoration: BoxDecoration(color: active ? c.accentTint : c.bg1, border: Border.all(color: active ? c.reference.withAlpha(140) : c.line), borderRadius: BorderRadius.circular(8)),
+          child: Row(children: [
+            Diamond(active: active),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(p.name, style: const TextStyle(fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 4),
+                Text('${p.widgetCount} widgets · ${p.stateManagement} · ${p.path} · ${p.chatCount} chats', style: mono(context, size: 11), overflow: TextOverflow.ellipsis),
+              ]),
+            ),
+            if (active)
+              Text('ACTIVE', style: mono(context, size: 11, color: c.reference))
+            else
+              StudioButton(label: 'Use', dense: true, onPressed: () => ref.read(activeProjectIdProvider.notifier).set(p.id)),
+            const SizedBox(width: 4),
+            StudioIconButton(
+              icon: Icons.delete_outline,
+              tooltip: 'Remove project',
+              size: 32,
+              onPressed: () async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: Text('Remove ${p.name}?'),
+                    content: const Text('Its design-system profile is deleted. Chats made with it stay.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                      FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+                    ],
+                  ),
+                );
+                if (ok == true) await ref.read(projectsViewModelProvider.notifier).delete(p.id);
+              },
+            ),
           ]),
         ),
       ),

@@ -54,11 +54,16 @@ class SettingsView extends ConsumerWidget {
           ),
         ]),
         const SizedBox(height: 12),
-        row('Department', Text(user?.department ?? '')),
+        if (!config.localMode) row('Department', Text(user?.department ?? '')),
         row('Role', Text(user?.role ?? '')),
-        row('Signed in with', Text('NJGroup SSO', style: TextStyle(color: c.reference)), last: true),
+        row('Signed in with', Text(config.localMode ? 'Local mode (this device)' : 'NJGroup SSO', style: TextStyle(color: c.reference)), last: true),
         const SizedBox(height: 8),
-        Text('Name, email, department and role come from the company directory and can’t be edited here.', style: TextStyle(fontSize: 12, height: 1.5, color: c.text3)),
+        Text(
+          config.localMode
+              ? 'Local mode keeps your chats, projects and model settings in this browser or app. Signing out keeps them; clearing browser data removes them.'
+              : 'Name, email, department and role come from the company directory and can’t be edited here.',
+          style: TextStyle(fontSize: 12, height: 1.5, color: c.text3),
+        ),
         const SizedBox(height: 16),
         Align(
           alignment: Alignment.centerLeft,
@@ -156,7 +161,7 @@ class SettingsView extends ConsumerWidget {
         ),
         row('Ask before creating a new widget', Switch(value: s.askBeforeNewWidget, onChanged: (_) => vm.toggleAskBeforeNewWidget())),
         row('Reuse existing widgets', Text('always · set by project', style: mono(context, color: c.reference))),
-        row('Server', Text(config.useMock ? 'Mock data (offline)' : config.apiBaseUrl, style: mono(context, color: config.useMock ? c.warning : c.text2)), last: true),
+        row('Data', Text(config.localMode ? 'On this device · model called directly' : 'Studio server ${config.apiBaseUrl}', overflow: TextOverflow.ellipsis, style: mono(context, color: c.text2)), last: true),
       ]),
     );
 

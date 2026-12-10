@@ -4,7 +4,7 @@ import '../../../core/di/providers.dart';
 import '../../../data/models/models.dart';
 
 /// All chats of the signed-in user. Shared by the sidebar, history,
-/// welcome and workspace screens so they always agree.
+/// welcome, prototypes and workspace screens so they always agree.
 class ChatsViewModel extends AsyncNotifier<List<Chat>> {
   @override
   Future<List<Chat>> build() => ref.read(chatRepositoryProvider).chats();
@@ -16,7 +16,7 @@ class ChatsViewModel extends AsyncNotifier<List<Chat>> {
     return null;
   }
 
-  Future<Chat> create({required String prompt, required String projectId, required InputKind input}) async {
+  Future<Chat> create({required String prompt, String? projectId, required InputKind input}) async {
     final chat = await ref.read(chatRepositoryProvider).create(prompt: prompt, projectId: projectId, input: input);
     state = AsyncData([chat, ...?state.value]);
     return chat;
@@ -29,17 +29,21 @@ class ChatsViewModel extends AsyncNotifier<List<Chat>> {
     state = AsyncData([for (final c in list) c.id == id ? change(c) : c]);
   }
 
+  /// Saves one chat (after a generation, rename, archive…).
+  Future<void> persist(String id) async {
+    final c = byId(id);
+    if (c != null) await ref.read(chatRepositoryProvider).save(c);
+  }
+
   Future<void> rename(String id, String title) async {
     if (title.trim().isEmpty) return;
     modify(id, (c) => c.copyWith(title: title.trim()));
-    await ref.read(chatRepositoryProvider).rename(id, title.trim());
+    await persist(id);
   }
 
   Future<void> toggleArchived(String id) async {
-    final c = byId(id);
-    if (c == null) return;
     modify(id, (c) => c.copyWith(archived: !c.archived));
-    await ref.read(chatRepositoryProvider).setArchived(id, !c.archived);
+    await persist(id);
   }
 
   Future<void> delete(String id) async {
@@ -50,10 +54,14 @@ class ChatsViewModel extends AsyncNotifier<List<Chat>> {
 
 final chatsViewModelProvider = AsyncNotifierProvider<ChatsViewModel, List<Chat>>(ChatsViewModel.new);
 
-/// One chat by id, or null if it isn't loaded / doesn't exist.
 final chatByIdProvider = Provider.family<Chat?, String>((ref, id) {
   for (final c in ref.watch(chatsViewModelProvider).value ?? const <Chat>[]) {
     if (c.id == id) return c;
   }
   return null;
 });
+
+/// Chats that have a generated screen: these are the prototypes.
+final prototypesProvider = Provider<AsyncValue<List<Chat>>>((ref) => ref
+    .watch(chatsViewModelProvider)
+    .whenData((list) => [for (final c in list) if (c.revisions.isNotEmpty && !c.archived) c]..sort((a, b) => b.updated.compareTo(a.updated))));

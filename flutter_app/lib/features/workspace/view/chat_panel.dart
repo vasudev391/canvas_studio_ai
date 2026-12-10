@@ -3,18 +3,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/di/providers.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
+import '../../../core/widgets/attachment_chip.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
+import '../../../services/file_service.dart';
+import '../../ai_model/view/model_picker.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/workspace_view_model.dart';
 
-enum _Tab { chat, properties, code }
+enum _Tab { chat, code, files }
 
-/// Right panel: AI chat, properties of the selected component, and code.
+/// Right panel: AI chat (with files and the model picker), the HTML code,
+/// and every file in this chat.
 class ChatPanel extends ConsumerStatefulWidget {
   const ChatPanel({super.key, required this.chatId, this.onSent});
   final String chatId;
@@ -37,7 +42,8 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
           padding: const EdgeInsets.only(left: 8, right: 6),
           decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
           child: Row(children: [
-            for (final t in _Tab.values) _TabButton(label: switch (t) { _Tab.chat => 'Chat', _Tab.properties => 'Properties', _Tab.code => 'Code' }, on: tab == t, onTap: () => setState(() => tab = t)),
+            for (final t in _Tab.values)
+              _TabButton(label: switch (t) { _Tab.chat => 'Chat', _Tab.code => 'Code', _Tab.files => 'Files' }, on: tab == t, onTap: () => setState(() => tab = t)),
             const Spacer(),
             if (widget.onSent == null) StudioIconButton(icon: Icons.keyboard_double_arrow_right, tooltip: 'Collapse chat panel', size: 30, onPressed: ref.read(previewSettingsProvider.notifier).toggleChatPanel),
           ]),
@@ -47,8 +53,8 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
             duration: const Duration(milliseconds: 180),
             child: switch (tab) {
               _Tab.chat => _ChatTab(key: const ValueKey('chat'), chatId: widget.chatId, onSent: widget.onSent),
-              _Tab.properties => _PropertiesTab(key: const ValueKey('props'), chatId: widget.chatId),
               _Tab.code => _CodeTab(key: const ValueKey('code'), chatId: widget.chatId),
+              _Tab.files => _FilesTab(key: const ValueKey('files'), chatId: widget.chatId),
             },
           ),
         ),
@@ -83,6 +89,15 @@ class _TabButton extends StatelessWidget {
   }
 }
 
+Future<void> _download(BuildContext context, WidgetRef ref, Attachment a) async {
+  if (a.bytes == null) {
+    showStudioSnack(context, 'This file was attached in an earlier session and isn’t kept on the device.');
+    return;
+  }
+  final ok = await ref.read(fileServiceProvider).save(fileName: a.name, bytes: a.bytes!, mime: a.mime);
+  if (ok && context.mounted) showStudioSnack(context, 'Saved ${a.name}');
+}
+
 // ---------------------------------------------------------------- Chat tab
 
 class _ChatTab extends ConsumerStatefulWidget {
@@ -96,28 +111,31 @@ class _ChatTab extends ConsumerStatefulWidget {
 class _ChatTabState extends ConsumerState<_ChatTab> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
-  final _focus = FocusNode();
   int _lastCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _input.addListener(() => setState(() {}));
+  }
 
   @override
   void dispose() {
     _input.dispose();
     _scroll.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
   void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
-      }
+      if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
     });
   }
 
   void _send() {
+    final ws = ref.read(workspaceViewModelProvider(widget.chatId));
+    if ((_input.text.trim().isEmpty && ws.attachments.isEmpty) || ws.generating) return;
     final text = _input.text;
-    if (text.trim().isEmpty || ref.read(workspaceViewModelProvider(widget.chatId)).generating) return;
     _input.clear();
     ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text);
     widget.onSent?.call();
@@ -129,24 +147,26 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
     final chat = ref.watch(chatByIdProvider(widget.chatId));
     final ws = ref.watch(workspaceViewModelProvider(widget.chatId));
     final vm = ref.read(workspaceViewModelProvider(widget.chatId).notifier);
+    final llm = ref.watch(activeLlmProvider);
     if (chat == null) return const SizedBox.shrink();
     final msgs = chat.messages;
-    final steps = msgs.fold<int>(0, (n, m) => n + m.steps.length);
-    if (msgs.length + steps != _lastCount) {
-      _lastCount = msgs.length + steps;
+    final count = msgs.length + msgs.fold<int>(0, (n, m) => n + m.steps.length);
+    if (count != _lastCount) {
+      _lastCount = count;
       _scrollToEnd();
     }
+    final hasImages = ws.attachments.any((a) => a.kind == AttachmentKind.image);
 
     return Column(children: [
       Expanded(
         child: msgs.isEmpty
-            ? Center(child: Text('Describe a screen to start.', style: TextStyle(color: c.text3)))
+            ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('Describe a screen, or attach a screenshot or document.', textAlign: TextAlign.center, style: TextStyle(color: c.text3, height: 1.5))))
             : ListView.separated(
                 controller: _scroll,
                 padding: const EdgeInsets.all(16),
                 itemCount: msgs.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 16),
-                itemBuilder: (context, i) => _MessageView(chatId: widget.chatId, msg: msgs[i]),
+                itemBuilder: (context, i) => _MessageView(chatId: widget.chatId, msg: msgs[i], received: i == msgs.length - 1 ? ws.received : 0),
               ),
       ),
       Container(
@@ -155,17 +175,18 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           AnimatedSize(
             duration: const Duration(milliseconds: 180),
-            child: ws.selected == null
+            alignment: Alignment.topCenter,
+            child: ws.attachments.isEmpty
                 ? const SizedBox(width: double.infinity)
                 : Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(children: [
-                      Container(width: 6, height: 6, color: c.accent),
-                      const SizedBox(width: 8),
-                      Text('Editing ', style: TextStyle(fontSize: 12, color: c.text3)),
-                      Flexible(child: Text(ws.selected!, overflow: TextOverflow.ellipsis, style: mono(context, color: c.text))),
-                      const Spacer(),
-                      StudioIconButton(icon: Icons.close, tooltip: 'Clear selection', size: 24, onPressed: () => vm.select(null)),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Wrap(spacing: 6, runSpacing: 6, children: [for (final a in ws.attachments) AttachmentChip(file: a, dense: true, onRemove: () => vm.removeAttachment(a.id))]),
+                      if (hasImages && llm != null && !llm.vision)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text('${llm.name} is not set to read images. Turn on “Reads images” in its settings if the model supports it.', style: TextStyle(fontSize: 11, color: c.warning)),
+                        ),
                     ]),
                   ),
           ),
@@ -177,34 +198,54 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
             },
             child: TextField(
               controller: _input,
-              focusNode: _focus,
               minLines: 2,
               maxLines: 6,
               textInputAction: TextInputAction.newline,
               style: const TextStyle(fontSize: 13, height: 1.45),
               decoration: InputDecoration(
-                labelText: 'Ask for a change',
-                hintText: ws.selected == null ? 'e.g. Add a filter for fund category' : 'e.g. Show returns as a percentage next to the amount',
+                labelText: chat.revisions.isEmpty ? 'Describe the screen' : 'Ask for a change',
+                hintText: chat.revisions.isEmpty ? 'e.g. A login screen with mobile number and OTP' : 'e.g. Make the summary a card with a gradient',
                 alignLabelWithHint: true,
               ),
             ),
           ),
           const SizedBox(height: 8),
-          Row(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Expanded(
-              child: Wrap(spacing: 6, runSpacing: 6, children: [
-                _Chip(label: 'Screenshot', icon: Icons.image_outlined, onTap: () => context.go(Routes.screenshot)),
-                _Chip(label: 'SRS', icon: Icons.description_outlined, onTap: () => context.go(Routes.srs)),
-                _Chip(label: ref.watch(projectNameProvider(chat.projectId)), reference: true, onTap: () => context.go(Routes.analysis(chat.projectId))),
-                _Chip(
-                  label: ref.watch(activeLlmProvider)?.name ?? 'Set up AI model',
-                  icon: Icons.memory,
-                  onTap: () => context.go(Routes.aiModels),
+              child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                PopupMenuButton<PickKind>(
+                  tooltip: 'Attach files',
+                  enabled: !ws.picking,
+                  onSelected: (k) => vm.pickFiles(kind: k),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: PickKind.images, child: Row(children: [Icon(Icons.image_outlined, size: 16), SizedBox(width: 10), Text('Image or screenshot')])),
+                    PopupMenuItem(value: PickKind.documents, child: Row(children: [Icon(Icons.description_outlined, size: 16), SizedBox(width: 10), Text('Document (PDF, Word, Excel…)')])),
+                    PopupMenuItem(value: PickKind.any, child: Row(children: [Icon(Icons.attach_file, size: 16), SizedBox(width: 10), Text('Any file')])),
+                  ],
+                  child: Container(
+                    height: 30,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(15)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      ws.picking ? SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: c.accent)) : Icon(Icons.attach_file, size: 14, color: c.text2),
+                      const SizedBox(width: 4),
+                      Text('Attach', style: TextStyle(fontSize: 12, color: c.text2)),
+                    ]),
+                  ),
                 ),
+                const ModelPickerChip(),
+                _Chip(label: ref.watch(projectNameProvider(chat.projectId)), reference: chat.projectId != null, onTap: () => chat.projectId == null ? context.go(Routes.projects) : context.go(Routes.analysis(chat.projectId!))),
               ]),
             ),
             const SizedBox(width: 8),
-            StudioButton(label: 'Send', kind: BtnKind.primary, dense: true, busy: ws.generating, onPressed: _send, tooltip: 'Enter to send · Shift+Enter for a new line'),
+            StudioButton(
+              label: 'Send',
+              kind: BtnKind.primary,
+              dense: true,
+              busy: ws.generating,
+              onPressed: _input.text.trim().isEmpty && ws.attachments.isEmpty ? null : _send,
+              tooltip: 'Enter to send · Shift+Enter for a new line',
+            ),
           ]),
         ]),
       ),
@@ -226,9 +267,9 @@ class _Chip extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: Container(
-        height: 28,
+        height: 30,
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(border: Border.all(color: reference ? c.reference.withAlpha(90) : c.line), borderRadius: BorderRadius.circular(14)),
+        decoration: BoxDecoration(border: Border.all(color: reference ? c.reference.withAlpha(90) : c.line), borderRadius: BorderRadius.circular(15)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (reference) ...[const Diamond(size: 6), const SizedBox(width: 6)],
           if (icon != null) ...[Icon(icon, size: 14, color: col), const SizedBox(width: 5)],
@@ -240,24 +281,33 @@ class _Chip extends StatelessWidget {
 }
 
 class _MessageView extends ConsumerWidget {
-  const _MessageView({required this.chatId, required this.msg});
+  const _MessageView({required this.chatId, required this.msg, required this.received});
   final String chatId;
   final ChatMessage msg;
+  final int received;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = StudioColors.of(context);
     final vm = ref.read(workspaceViewModelProvider(chatId).notifier);
-    final projectName = ref.watch(projectNameProvider(ref.watch(chatByIdProvider(chatId))?.projectId ?? ''));
     if (msg.sender == Sender.user) {
       return Align(
         alignment: Alignment.centerRight,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 300),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(color: c.bg2, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(8)),
-            child: SelectableText(msg.text, style: const TextStyle(height: 1.5)),
-          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            if (msg.attachments.isNotEmpty) ...[
+              Wrap(alignment: WrapAlignment.end, spacing: 6, runSpacing: 6, children: [
+                for (final a in msg.attachments) AttachmentChip(file: a, dense: true, onDownload: () => _download(context, ref, a)),
+              ]),
+              const SizedBox(height: 6),
+            ],
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(color: c.bg2, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(8)),
+              child: SelectableText(msg.text, style: const TextStyle(height: 1.5)),
+            ),
+          ]),
         ),
       );
     }
@@ -266,31 +316,11 @@ class _MessageView extends ConsumerWidget {
       duration: const Duration(milliseconds: 260),
       builder: (context, t, child) => Opacity(opacity: t, child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (msg.revision != null) MonoLabel('REV ${msg.revision} · $projectName', color: c.reference),
-        if (msg.pending) MonoLabel('Generating', color: c.accent),
+        if (msg.revision != null) MonoLabel('REV ${msg.revision}', color: c.reference),
+        if (msg.pending) MonoLabel(received == 0 ? 'Working' : 'Receiving · ${(received / 1024).toStringAsFixed(1)} KB', color: c.accent),
+        if (msg.error) MonoLabel('Error', color: c.accent),
         const SizedBox(height: 6),
-        if (!msg.pending) SelectableText(msg.text, style: const TextStyle(height: 1.5)),
-        if (msg.reused.isNotEmpty || msg.created.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(6)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (msg.reused.isNotEmpty) Text.rich(TextSpan(children: [
-                TextSpan(text: '◆ reused  ', style: mono(context, size: 11, color: c.reference)),
-                TextSpan(text: msg.reused.join(', '), style: mono(context, size: 11)),
-              ])),
-              if (msg.created.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text.rich(TextSpan(children: [
-                  TextSpan(text: '◇ new     ', style: mono(context, size: 11, color: c.accent)),
-                  TextSpan(text: '${msg.created.join(', ')} → lib/widgets/', style: mono(context, size: 11)),
-                ])),
-              ],
-            ]),
-          ),
-        ],
+        if (!msg.pending && msg.text.isNotEmpty) SelectableText(msg.text, style: TextStyle(height: 1.5, color: msg.error ? c.accent : null)),
         if (msg.steps.isNotEmpty) ...[
           const SizedBox(height: 8),
           for (final st in msg.steps)
@@ -299,9 +329,7 @@ class _MessageView extends ConsumerWidget {
               child: Row(children: [
                 SizedBox(
                   width: 16,
-                  child: st.done
-                      ? Icon(Icons.check, size: 14, color: c.success)
-                      : SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: c.accent)),
+                  child: st.done ? Icon(Icons.check, size: 14, color: c.success) : SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: c.accent)),
                 ),
                 const SizedBox(width: 8),
                 Expanded(child: Text(st.label, style: TextStyle(fontSize: 12, color: c.text2))),
@@ -311,160 +339,19 @@ class _MessageView extends ConsumerWidget {
         if (!msg.pending && msg.revision != null) ...[
           const SizedBox(height: 10),
           Wrap(spacing: 6, runSpacing: 6, children: [
+            _Chip(label: 'View REV ${msg.revision}', onTap: () => vm.viewRevision(msg.revision)),
             _Chip(label: 'Compare', onTap: () => context.go(Routes.versions(chatId))),
-            _Chip(label: 'Explain structure', onTap: () => vm.send('Explain the widget structure of this screen')),
-            _Chip(label: '2 alternatives', onTap: () => vm.send('Give me 2 alternative layouts')),
+            _Chip(label: 'Full screen', onTap: () => context.go(Routes.preview(chatId))),
+          ]),
+        ],
+        if (msg.error) ...[
+          const SizedBox(height: 10),
+          Wrap(spacing: 6, children: [
+            _Chip(label: 'Check model settings', icon: Icons.tune, onTap: () => context.go(Routes.aiModels)),
           ]),
         ],
       ]),
     );
-  }
-}
-
-// ---------------------------------------------------------- Properties tab
-
-class _PropertiesTab extends ConsumerStatefulWidget {
-  const _PropertiesTab({super.key, required this.chatId});
-  final String chatId;
-  @override
-  ConsumerState<_PropertiesTab> createState() => _PropertiesTabState();
-}
-
-class _PropertiesTabState extends ConsumerState<_PropertiesTab> {
-  final Map<String, String> values = {
-    'Background': 'primary → primaryDark',
-    'Padding': 'AppSpacing.md · 14',
-    'Radius': '12',
-    'Title style': 'AppTextStyles.h1',
-  };
-  static const options = {
-    'Background': ['primary → primaryDark', 'primary', 'surface'],
-    'Padding': ['AppSpacing.md · 14', 'AppSpacing.lg · 16'],
-    'Radius': ['12', '8'],
-    'Title style': ['AppTextStyles.h1', 'AppTextStyles.title'],
-  };
-  int alt = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = StudioColors.of(context);
-    final ws = ref.watch(workspaceViewModelProvider(widget.chatId));
-    final vm = ref.read(workspaceViewModelProvider(widget.chatId).notifier);
-    final sel = ws.selected;
-    if (sel == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text('Click a part of the preview to see and change its properties.', textAlign: TextAlign.center, style: TextStyle(color: c.text3, height: 1.5)),
-        ),
-      );
-    }
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      Text(sel, style: mono(context, size: 14, color: c.text)),
-      const SizedBox(height: 4),
-      Row(children: [
-        const Diamond(size: 6),
-        const SizedBox(width: 6),
-        Expanded(child: Text('wraps NJCard · lib/widgets/nj_card.dart', style: TextStyle(fontSize: 12, color: c.reference))),
-      ]),
-      const SizedBox(height: 20),
-      const MonoLabel('Style · theme tokens only'),
-      const SizedBox(height: 8),
-      for (final k in options.keys)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(children: [
-            Expanded(child: Text(k, style: TextStyle(fontSize: 12, color: c.text2))),
-            Container(
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(color: c.bg2, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(5)),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: values[k],
-                  isDense: true,
-                  dropdownColor: c.bg2,
-                  style: mono(context, color: c.text),
-                  items: [for (final o in options[k]!) DropdownMenuItem(value: o, child: Text(o))],
-                  onChanged: (v) => setState(() => values[k] = v!),
-                ),
-              ),
-            ),
-          ]),
-        ),
-      const SizedBox(height: 20),
-      const MonoLabel('Replace with a project widget'),
-      const SizedBox(height: 8),
-      for (final w in const [('SummaryTile', 12), ('StatCard', 8)])
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: InkWell(
-            onTap: () => vm.send('Replace $sel with ${w.$1}'),
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(6)),
-              child: Row(children: [
-                const Diamond(size: 6),
-                const SizedBox(width: 8),
-                Text(w.$1, style: mono(context, color: c.reference)),
-                const Spacer(),
-                Text('used ${w.$2}×', style: TextStyle(fontSize: 12, color: c.text3)),
-              ]),
-            ),
-          ),
-        ),
-      const SizedBox(height: 20),
-      Row(children: [
-        const Expanded(child: MonoLabel('Alternatives')),
-        StudioButton(label: 'More', icon: Icons.refresh, dense: true, kind: BtnKind.ghost, onPressed: () => vm.send('More alternatives for $sel')),
-      ]),
-      const SizedBox(height: 8),
-      Row(children: [
-        for (var i = 0; i < 3; i++) ...[
-          Expanded(
-            child: Semantics(
-              button: true,
-              selected: alt == i,
-              label: 'Alternative ${i + 1}',
-              child: InkWell(
-                onTap: () => setState(() => alt = i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  height: 64,
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: c.bg2, border: Border.all(color: alt == i ? c.accent : c.line), borderRadius: BorderRadius.circular(6)),
-                  child: _AltSketch(i),
-                ),
-              ),
-            ),
-          ),
-          if (i < 2) const SizedBox(width: 8),
-        ],
-      ]),
-      const SizedBox(height: 20),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        StudioButton(label: 'Apply', kind: BtnKind.primary, dense: true, busy: ws.generating, onPressed: () => vm.send('Apply property changes to $sel: ${values.entries.map((e) => '${e.key}=${e.value}').join(', ')}')),
-        StudioButton(label: 'Compare', dense: true, onPressed: () => context.go(Routes.versions(widget.chatId))),
-        StudioButton(label: 'Revert', icon: Icons.undo, dense: true, kind: BtnKind.ghost, onPressed: vm.undo),
-      ]),
-    ]);
-  }
-}
-
-class _AltSketch extends StatelessWidget {
-  const _AltSketch(this.i);
-  final int i;
-  @override
-  Widget build(BuildContext context) {
-    final c = StudioColors.of(context);
-    Widget bar(double w, Color col, {double h = 8}) => FractionallySizedBox(widthFactor: w, child: Container(height: h, color: col));
-    return switch (i) {
-      0 => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [bar(0.6, const Color(0xFF1F4FB8), h: 10), bar(0.9, c.lineStrong), bar(0.8, c.lineStrong)]),
-      1 => Row(children: [Expanded(child: Container(color: const Color(0xFF1F4FB8))), const SizedBox(width: 4), Expanded(child: Column(children: [Expanded(child: Container(color: c.lineStrong)), const SizedBox(height: 4), Expanded(child: Container(color: c.lineStrong))]))]),
-      _ => Row(children: [Container(width: 18, height: 18, decoration: const BoxDecoration(color: Color(0xFF3FA7A0), shape: BoxShape.circle)), const SizedBox(width: 6), Expanded(child: Container(height: 10, color: c.lineStrong))]),
-    };
   }
 }
 
@@ -474,50 +361,38 @@ class _CodeTab extends ConsumerWidget {
   const _CodeTab({super.key, required this.chatId});
   final String chatId;
 
-  String _code(String title, String rev, String project) => '''// $title · REV $rev
-// Reference: $project
-import 'package:flutter/material.dart';
-import '../../theme/app_colors.dart';
-import '../../widgets/app_scaffold.dart';
-import '../../widgets/nj_card.dart';
-import '../../widgets/amount_text.dart';
-
-class PortfolioSummaryScreen extends StatelessWidget {
-  const PortfolioSummaryScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return AppScaffold(
-      title: 'Portfolio',
-      body: ListView(
-        padding: const EdgeInsets.all(AppSpacing.md),
-        children: const [
-          InvestmentSummaryCard(),
-          SizedBox(height: AppSpacing.sm),
-          DistributionCard(),
-          SizedBox(height: AppSpacing.sm),
-          FundList(),
-        ],
-      ),
-    );
-  }
-}''';
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = StudioColors.of(context);
     final chat = ref.watch(chatByIdProvider(chatId));
     final rev = ref.watch(shownRevisionProvider(chatId));
-    final code = _code(chat?.title ?? '', rev?.id ?? '—', ref.watch(projectNameProvider(chat?.projectId ?? '')));
+    if (chat == null || rev == null) {
+      return Center(child: Text('No code yet.', style: TextStyle(color: c.text3)));
+    }
+    final name = '${FileService.safeName(chat.title)}_rev_${rev.id}.html';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 12, 0),
         child: Row(children: [
-          Expanded(child: Text('portfolio_summary_screen.dart', style: mono(context, color: c.text), overflow: TextOverflow.ellipsis)),
-          StudioButton(label: 'Copy', icon: Icons.copy, dense: true, kind: BtnKind.ghost, onPressed: () {
-            Clipboard.setData(ClipboardData(text: code));
-            showStudioSnack(context, 'Code copied');
-          }),
+          Expanded(child: Text(name, style: mono(context, color: c.text), overflow: TextOverflow.ellipsis)),
+          StudioIconButton(
+            icon: Icons.copy,
+            tooltip: 'Copy',
+            size: 30,
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: rev.html));
+              showStudioSnack(context, 'HTML copied');
+            },
+          ),
+          StudioIconButton(
+            icon: Icons.download_outlined,
+            tooltip: 'Download .html',
+            size: 30,
+            onPressed: () async {
+              final ok = await ref.read(fileServiceProvider).saveText(fileName: name, text: rev.html, mime: 'text/html');
+              if (ok && context.mounted) showStudioSnack(context, 'Saved $name');
+            },
+          ),
         ]),
       ),
       Expanded(
@@ -528,11 +403,55 @@ class PortfolioSummaryScreen extends StatelessWidget {
           child: SingleChildScrollView(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: SelectableText(code, style: mono(context, size: 12, color: c.text2).copyWith(height: 1.6)),
+              child: SelectableText(rev.html, style: mono(context, size: 12, color: c.text2).copyWith(height: 1.6)),
             ),
           ),
         ),
       ),
+    ]);
+  }
+}
+
+// --------------------------------------------------------------- Files tab
+
+class _FilesTab extends ConsumerWidget {
+  const _FilesTab({super.key, required this.chatId});
+  final String chatId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = StudioColors.of(context);
+    final chat = ref.watch(chatByIdProvider(chatId));
+    if (chat == null) return const SizedBox.shrink();
+    final uploads = [for (final m in chat.messages) ...m.attachments];
+    final files = ref.read(fileServiceProvider);
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      const MonoLabel('Generated screens'),
+      const SizedBox(height: 8),
+      if (chat.revisions.isEmpty) Text('Nothing generated yet.', style: TextStyle(fontSize: 12, color: c.text3)),
+      for (final r in chat.revisions.reversed)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: Icon(Icons.code, color: c.text2),
+          title: Text('REV ${r.id} · ${r.note}', overflow: TextOverflow.ellipsis),
+          subtitle: Text(r.diff, style: mono(context, size: 11, color: c.text3)),
+          trailing: StudioIconButton(
+            icon: Icons.download_outlined,
+            tooltip: 'Download REV ${r.id}',
+            size: 30,
+            onPressed: () => files.saveText(fileName: '${FileService.safeName(chat.title)}_rev_${r.id}.html', text: r.html, mime: 'text/html'),
+          ),
+        ),
+      if (chat.revisions.length > 1) ...[
+        const SizedBox(height: 6),
+        Align(alignment: Alignment.centerLeft, child: StudioButton(label: 'Download all as .zip', icon: Icons.folder_zip_outlined, dense: true, onPressed: () => files.saveChatZip(chat))),
+      ],
+      const SizedBox(height: 22),
+      const MonoLabel('Uploaded files'),
+      const SizedBox(height: 8),
+      if (uploads.isEmpty) Text('No files attached in this chat.', style: TextStyle(fontSize: 12, color: c.text3)),
+      Wrap(spacing: 8, runSpacing: 8, children: [for (final a in uploads) AttachmentChip(file: a, onDownload: () => _download(context, ref, a))]),
     ]);
   }
 }
