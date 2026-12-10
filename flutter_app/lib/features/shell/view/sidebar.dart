@@ -9,7 +9,6 @@ import '../../../data/models/models.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
-import '../../prototypes/view_model/prototypes_view_model.dart';
 
 /// Left sidebar: new chat, search, reference projects, chats, prototypes.
 class Sidebar extends ConsumerStatefulWidget {
@@ -35,9 +34,9 @@ class _SidebarState extends ConsumerState<Sidebar> {
     final projects = ref.watch(projectsViewModelProvider);
     final active = ref.watch(activeProjectProvider);
     final user = ref.watch(sessionViewModelProvider.select((s) => s.user));
-    final protoCount = ref.watch(prototypesViewModelProvider).value?.length;
+    final protoCount = ref.watch(prototypesProvider).value?.length;
     final chats = (ref.watch(chatsViewModelProvider).value ?? const <Chat>[])
-        .where((ch) => !ch.archived && ch.projectId == active?.id)
+        .where((ch) => !ch.archived && (active == null || ch.projectId == active.id))
         .where((ch) => query.isEmpty || ch.title.toLowerCase().contains(query.toLowerCase()))
         .toList();
 
@@ -62,8 +61,14 @@ class _SidebarState extends ConsumerState<Sidebar> {
                   StudioIconButton(icon: Icons.add, tooltip: 'Import project', size: 26, onPressed: () => _go(Routes.projects)),
                 ]),
                 const SizedBox(height: 4),
+                NavRow(
+                  leading: Diamond(active: active == null, reference: false),
+                  label: 'No reference project',
+                  selected: active == null,
+                  onTap: () => ref.read(activeProjectIdProvider.notifier).set(null),
+                ),
                 ...projects.when(
-                  loading: () => [const SkeletonLines(count: 3)],
+                  loading: () => [const SkeletonLines(count: 2)],
                   error: (e, _) => [Padding(padding: const EdgeInsets.all(8), child: Text('Couldn’t load projects', style: TextStyle(color: c.text3, fontSize: 12)))],
                   data: (list) => [
                     for (final p in list)
@@ -71,11 +76,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                         leading: Diamond(active: p.id == active?.id),
                         label: p.name,
                         tooltip: 'Click to make active · right-click or long-press to open its analysis',
-                        trailing: p.id == active?.id
-                            ? Text('ACTIVE', style: mono(context, size: 10, color: c.reference))
-                            : p.status == AnalysisStatus.analysing
-                                ? Text('${(p.progress * 100).round()}%', style: mono(context, size: 10, color: c.text3))
-                                : null,
+                        trailing: p.id == active?.id ? Text('ACTIVE', style: mono(context, size: 10, color: c.reference)) : null,
                         selected: p.id == active?.id,
                         onTap: () => ref.read(activeProjectIdProvider.notifier).set(p.id),
                         onSecondary: () => _go(Routes.analysis(p.id)),
@@ -83,12 +84,12 @@ class _SidebarState extends ConsumerState<Sidebar> {
                   ],
                 ),
                 const SizedBox(height: 18),
-                MonoLabel('Chats · ${active?.name ?? '…'}'),
+                MonoLabel(active == null ? 'All chats' : 'Chats · ${active.name}'),
                 const SizedBox(height: 6),
                 if (chats.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-                    child: Text(query.isEmpty ? 'No chats yet for this project.' : 'No match.', style: TextStyle(color: c.text3, fontSize: 12)),
+                    child: Text(query.isEmpty ? 'No chats yet. Start one with New chat.' : 'No match.', style: TextStyle(color: c.text3, fontSize: 12)),
                   ),
                 for (final ch in chats)
                   NavRow(label: ch.title, marker: widget.location.startsWith(Routes.chat(ch.id)), onTap: () => _go(Routes.chat(ch.id))),
@@ -97,7 +98,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                 const MonoLabel('Prototypes'),
                 const SizedBox(height: 6),
                 NavRow(
-                  label: 'Saved & shared',
+                  label: 'Generated screens',
                   trailing: protoCount == null ? null : Text('$protoCount', style: mono(context, size: 11, color: c.text3)),
                   onTap: () => _go(Routes.prototypes),
                 ),

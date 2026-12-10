@@ -33,9 +33,9 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
         kicker: '◆ Blueprint · design-system profile',
         kickerColor: c.reference,
         title: project?.name ?? '…',
-        description: project == null ? null : '${project.path} · ${profile.value?.scannedFiles ?? '…'} Dart files scanned',
+        description: project == null ? null : '${profile.value?.scannedFiles ?? '…'} files read · ${project.stateManagement}',
         actions: [
-          StudioButton(label: 'Re-scan', onPressed: project == null ? null : () => ref.read(projectsViewModelProvider.notifier).rescan(project.id)),
+          StudioButton(label: 'Import again', onPressed: () => context.go(Routes.projects)),
           StudioButton(
             label: isActive ? 'Active reference' : 'Use as reference',
             kind: isActive ? BtnKind.outline : BtnKind.primary,
@@ -86,8 +86,10 @@ class _Colours extends StatelessWidget {
     final c = StudioColors.of(context);
     return Panel(
       title: 'Colours',
-      trailing: Text('app_colors.dart', style: mono(context, size: 11, color: c.text3)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      trailing: Text('${p.colors.length} found', style: mono(context, size: 11, color: c.text3)),
+      child: p.colors.isEmpty
+          ? Text('No named colours found. Include the file with your Color(0xFF…) constants.', style: TextStyle(fontSize: 12, color: c.text3))
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         GridView.extent(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -125,8 +127,10 @@ class _Type extends StatelessWidget {
     final c = StudioColors.of(context);
     return Panel(
       title: 'Typography',
-      trailing: Text(p.fontFamily, style: mono(context, size: 11, color: c.text3)),
-      child: Container(
+      trailing: Text(p.fontFamily.isEmpty ? 'default font' : p.fontFamily, style: mono(context, size: 11, color: c.text3)),
+      child: p.type.isEmpty
+          ? Text('No font sizes found.', style: TextStyle(fontSize: 12, color: c.text3))
+          : Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(color: const Color(0xFFF4F6FA), borderRadius: BorderRadius.circular(6)),
         child: Column(children: [
@@ -156,8 +160,10 @@ class _Spacing extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
     return Panel(
-      title: 'Spacing, radius & shadow',
-      child: Wrap(spacing: 16, runSpacing: 16, crossAxisAlignment: WrapCrossAlignment.end, children: [
+      title: 'Spacing & radius',
+      child: p.spacing.isEmpty && p.radii.isEmpty
+          ? Text('No spacing or radius values found.', style: TextStyle(fontSize: 12, color: c.text3))
+          : Wrap(spacing: 16, runSpacing: 16, crossAxisAlignment: WrapCrossAlignment.end, children: [
         for (final s in p.spacing)
           Column(mainAxisSize: MainAxisSize.min, children: [
             Container(width: s.toDouble(), height: s.toDouble(), color: c.reference),

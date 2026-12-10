@@ -1,40 +1,38 @@
 import '../models/models.dart';
 
-/// Where the data comes from. Two implementations:
-///  * [MockStudioDataSource] — in memory, for the demo and tests.
-///  * [HttpStudioDataSource] — the FastAPI backend over REST.
+/// Where data lives and who talks to the model. Two implementations:
+///  * [LocalStudioDataSource] — saves on this device and calls your model
+///    server directly. For testing now, before the backend exists.
+///  * [HttpStudioDataSource] — the FastAPI backend (which calls the model).
 /// Chosen in core/di/providers.dart from AppConfig.useMock.
 abstract interface class StudioDataSource {
+  bool get isLocal;
+
   // Auth
-  Future<(UserProfile, String token)> signIn();
+  Future<UserProfile?> restoreSession();
+  Future<(UserProfile, String token)> signIn({String? name, String? email});
   Future<void> signOut();
 
-  // Projects
+  // Reference projects
   Future<List<ReferenceProject>> projects();
-  Stream<double> importProject(String path); // analysis progress 0..1
-  Future<ReferenceProject> project(String id);
+  Future<ReferenceProject> importProject({required String name, required List<Attachment> files});
   Future<DesignProfile> designProfile(String projectId);
   Future<void> setWidgetReuse(String projectId, String widget, bool reuse);
+  Future<void> deleteProject(String id);
 
   // Chats
   Future<List<Chat>> chats();
-  Future<Chat> createChat({required String title, required String projectId, required InputKind input});
-  Future<void> updateChat(String id, {String? title, bool? archived});
+  Future<Chat> createChat({required String title, String? projectId, required InputKind input});
+  Future<void> saveChat(Chat chat);
   Future<void> deleteChat(String id);
 
-  /// Streams progress steps, then a final event with the new revision.
-  Stream<GenerationEvent> generate({required String chatId, required String prompt, String? selectedComponent, SummaryLayout? currentLayout, String? providerId});
-  Future<Revision> restoreRevision(String chatId, String revisionId);
+  /// Streams progress, then a final event with the reply and new revision.
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider});
 
-  // Inputs
-  Future<ScreenshotAnalysis> analyseScreenshot({required String projectId, required List<int> bytes, required String fileName});
-  Future<SrsAnalysis> analyseSrs({required String projectId, required List<int> bytes, required String fileName});
+  /// Reads an SRS / BRD and lists the screens it needs.
+  Future<SrsAnalysis> analyseSrs({required Attachment document, required LlmProvider provider});
 
-  // Prototypes
-  Future<List<Prototype>> prototypes();
-  Future<Prototype> setAccess(String prototypeId, Access access, {List<String>? people});
-
-  // AI model providers (stored by the backend; the API key never comes back)
+  // AI model providers (the API key is never returned)
   Future<LlmSettings> llmSettings();
   Future<LlmProvider> saveLlmProvider(LlmProvider p);
   Future<void> deleteLlmProvider(String id);

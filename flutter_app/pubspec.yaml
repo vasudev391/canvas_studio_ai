@@ -11,7 +11,13 @@ dependencies:
     sdk: flutter
   flutter_riverpod: ^3.0.0 # state management + dependency injection
   go_router: ^16.0.0 # routing, deep links, web URLs
-  http: ^1.2.0 # REST calls to the FastAPI backend
+  http: ^1.2.0 # REST calls to the backend and the model server
+  file_picker: ^13.0.0 # upload images and documents, save downloads (all platforms)
+  shared_preferences: ^2.3.0 # keeps chats, projects and model settings on this device
+  archive: ^4.0.0 # reads .docx/.xlsx/.pptx/.pdf text, builds ZIP downloads
+  webview_flutter: ^4.10.0 # HTML preview on Android, iOS, macOS
+  url_launcher: ^6.3.0 # opens the HTML preview in the browser on Windows/Linux
+  web: ^1.1.0 # HTML preview iframe and downloads on the web
 
 dev_dependencies:
   flutter_test:

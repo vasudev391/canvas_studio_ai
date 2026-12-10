@@ -1,0 +1,290 @@
+import 'dart:convert';
+
+import '../../core/network/api_client.dart' show ApiException;
+import '../../services/llm_client.dart';
+import '../../services/project_scanner.dart';
+import '../../services/prompts.dart';
+import '../models/models.dart';
+import 'key_value_store.dart';
+import 'llm_probe.dart';
+import 'studio_data_source.dart';
+
+/// Keeps everything on this device (shared_preferences: browser storage on
+/// the web, a settings file on desktop/mobile) and calls the model server
+/// directly. Starts empty: no sample data.
+///
+/// Uploaded files themselves are not saved (too large); their names are.
+class LocalStudioDataSource implements StudioDataSource {
+  LocalStudioDataSource({required this.llm, required this.probe, KeyValueStore? store}) : _prefs = store ?? PrefsStore();
+
+  final LlmClient llm;
+  final LlmProbe probe;
+  final KeyValueStore _prefs;
+  int _ids = 0;
+
+  static const _kUser = 'nj.user', _kProjects = 'nj.projects', _kChats = 'nj.chats';
+  static const _kLlms = 'nj.llm.providers', _kActive = 'nj.llm.active', _kKeys = 'nj.llm.keys';
+  static String _kProfile(String id) => 'nj.profile.$id';
+
+  @override
+  bool get isLocal => true;
+
+  String _id(String prefix) => '$prefix${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}${_ids++}';
+
+  Future<List<Map<String, dynamic>>> _readList(String key) async {
+    final s = await _prefs.getString(key);
+    if (s == null) return [];
+    try {
+      return [for (final e in jsonDecode(s) as List) e as Map<String, dynamic>];
+    } on FormatException {
+      return [];
+    }
+  }
+
+  Future<void> _writeList(String key, List<Map<String, dynamic>> list) => _prefs.setString(key, jsonEncode(list));
+
+  // --------------------------------------------------------------- Auth
+  @override
+  Future<UserProfile?> restoreSession() async {
+    final s = await _prefs.getString(_kUser);
+    return s == null ? null : UserProfile.fromJson(jsonDecode(s) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<(UserProfile, String)> signIn({String? name, String? email}) async {
+    final user = UserProfile(name: (name ?? '').trim().isEmpty ? 'NJGroup user' : name!.trim(), email: email?.trim() ?? '', department: '', role: 'Local mode');
+    await _prefs.setString(_kUser, jsonEncode(user.toJson()));
+    return (user, 'local');
+  }
+
+  @override
+  Future<void> signOut() => _prefs.remove(_kUser);
+
+  // ----------------------------------------------------------- Projects
+  @override
+  Future<List<ReferenceProject>> projects() async {
+    final chats = await this.chats();
+    return [
+      for (final j in await _readList(_kProjects))
+        ReferenceProject.fromJson(j).copyWith(chatCount: chats.where((c) => c.projectId == j['id']).length),
+    ];
+  }
+
+  @override
+  Future<ReferenceProject> importProject({required String name, required List<Attachment> files}) async {
+    final dartFiles = files.where((f) => f.extension == 'dart' || f.name == 'pubspec.yaml').toList();
+    if (dartFiles.isEmpty) throw const ApiException('Pick the project’s .dart files (theme, colours, widgets) and pubspec.yaml.');
+    final (profile, project) = ProjectScanner.scan(id: _id('p'), name: name, files: dartFiles);
+    await _prefs.setString(_kProfile(project.id), jsonEncode(profile.toJson()));
+    await _writeList(_kProjects, [...await _readList(_kProjects), project.toJson()]);
+    return project;
+  }
+
+  @override
+  Future<DesignProfile> designProfile(String projectId) async {
+    final s = await _prefs.getString(_kProfile(projectId));
+    return s == null ? DesignProfile.empty : DesignProfile.fromJson(jsonDecode(s) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<void> setWidgetReuse(String projectId, String widget, bool reuse) async {
+    final p = await designProfile(projectId);
+    final next = p.copyWith(widgets: [for (final w in p.widgets) w.name == widget ? w.copyWith(reuse: reuse) : w]);
+    await _prefs.setString(_kProfile(projectId), jsonEncode(next.toJson()));
+  }
+
+  @override
+  Future<void> deleteProject(String id) async {
+    await _writeList(_kProjects, [for (final j in await _readList(_kProjects)) if (j['id'] != id) j]);
+    await _prefs.remove(_kProfile(id));
+  }
+
+  // -------------------------------------------------------------- Chats
+  @override
+  Future<List<Chat>> chats() async => [for (final j in await _readList(_kChats)) Chat.fromJson(j)];
+
+  @override
+  Future<Chat> createChat({required String title, String? projectId, required InputKind input}) async {
+    final c = Chat(id: _id('c'), title: title, projectId: projectId, input: input, updated: DateTime.now(), messages: const [], revisions: const []);
+    await saveChat(c);
+    return c;
+  }
+
+  @override
+  Future<void> saveChat(Chat chat) async {
+    final list = await _readList(_kChats);
+    final i = list.indexWhere((j) => j['id'] == chat.id);
+    // Don't store half-written answers.
+    final clean = chat.copyWith(messages: [for (final m in chat.messages) if (!m.pending) m]);
+    if (i < 0) {
+      list.insert(0, clean.toJson());
+    } else {
+      list[i] = clean.toJson();
+    }
+    await _writeList(_kChats, list);
+  }
+
+  @override
+  Future<void> deleteChat(String id) async => _writeList(_kChats, [for (final j in await _readList(_kChats)) if (j['id'] != id) j]);
+
+  @override
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async* {
+    final key = await _key(provider.id);
+    final profile = chat.projectId == null ? null : await designProfile(chat.projectId!);
+    final projectName = chat.projectId == null ? null : (await projects()).where((p) => p.id == chat.projectId).firstOrNull?.name;
+
+    final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).toList();
+    final docs = attachments.where((a) => a.text != null).toList();
+    if (attachments.isNotEmpty) yield GenerationEvent.step('Read ${attachments.length} file${attachments.length == 1 ? '' : 's'}');
+    if (images.isNotEmpty && !provider.vision) {
+      yield const GenerationEvent.step('Images skipped: this model is not set to read images');
+    }
+
+    // Conversation so far: earlier requests, and the current HTML to edit.
+    final current = chat.current;
+    final earlier = chat.messages.where((m) => m.sender == Sender.user && !m.pending).map((m) => '- ${m.text}').toList();
+    final userText = StringBuffer()
+      ..writeln(current == null ? 'Create this screen:' : 'Change the current screen as asked. Keep everything else the same.')
+      ..writeln(prompt);
+    if (earlier.length > 1) {
+      userText
+        ..writeln('\nEarlier requests in this chat (for context):')
+        ..writeln(earlier.take(earlier.length - 1).toList().reversed.take(6).toList().reversed.join('\n'));
+    }
+    for (final d in docs) {
+      userText
+        ..writeln('\n--- Attached document: ${d.name} ---')
+        ..writeln(d.text)
+        ..writeln('--- end of ${d.name} ---');
+    }
+    final messages = <Map<String, dynamic>>[
+      {'role': 'system', 'content': Prompts.system(profile: profile, projectName: projectName, mobileFirst: true)},
+      if (current != null) {'role': 'assistant', 'content': 'Current screen (REV ${current.id}):\n```html\n${current.html}\n```'},
+      {
+        'role': 'user',
+        'content': provider.vision && images.isNotEmpty
+            ? [
+                {'type': 'text', 'text': userText.toString()},
+                for (final img in images) {'type': 'image_url', 'image_url': {'url': img.dataUrl}},
+              ]
+            : userText.toString(),
+      },
+    ];
+
+    yield GenerationEvent.step('Sent to ${provider.name} · ${provider.model}');
+    final started = DateTime.now();
+    final answer = StringBuffer();
+    var lastReport = 0;
+    await for (final piece in llm.chat(provider: provider, apiKey: key, messages: messages, temperature: provider.tempHtml)) {
+      answer.write(piece);
+      if (answer.length - lastReport > 400) {
+        lastReport = answer.length;
+        yield GenerationEvent.progress(answer.length);
+      }
+    }
+    final text = stripThinking(answer.toString());
+    final (:html, :note) = extractHtml(text);
+    final seconds = DateTime.now().difference(started).inMilliseconds / 1000;
+
+    if (html == null) {
+      // The model answered in words (e.g. "explain the structure").
+      yield GenerationEvent.done(reply: text.isEmpty ? 'The model sent an empty answer.' : text);
+      return;
+    }
+    yield const GenerationEvent.step('Checked the HTML');
+    final rev = Revision(id: _nextRevisionId(chat), note: _short(prompt), time: DateTime.now(), html: html, model: provider.model, seconds: seconds);
+    yield GenerationEvent.done(revision: rev, reply: note.isEmpty ? 'Done.' : note);
+  }
+
+  @override
+  Future<SrsAnalysis> analyseSrs({required Attachment document, required LlmProvider provider}) async {
+    if (document.text == null) throw ApiException(document.note ?? 'No text could be read from ${document.name}.');
+    final answer = await llm.complete(
+      provider: provider,
+      apiKey: await _key(provider.id),
+      temperature: provider.tempQuestions,
+      json: true,
+      messages: [
+        {'role': 'system', 'content': Prompts.srsSystem},
+        {'role': 'user', 'content': 'Document: ${document.name}\n\n${document.text}'},
+      ],
+    );
+    final j = extractJson(answer);
+    if (j == null) throw ApiException('The model didn’t return a screen list. Answer started with: ${answer.length > 160 ? answer.substring(0, 160) : answer}');
+    return SrsAnalysis(
+      document: document,
+      summary: j['summary']?.toString() ?? '',
+      questions: [for (final q in (j['questions'] as List? ?? const [])) q.toString()],
+      screens: [
+        for (final (i, s) in (j['screens'] as List? ?? const []).indexed)
+          if (s is Map) SrsScreen(s['code']?.toString() ?? 'S${i + 1}', s['name']?.toString() ?? 'Screen ${i + 1}', s['summary']?.toString() ?? '', s['refs']?.toString() ?? ''),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------- AI providers
+  Future<Map<String, String>> _keys() async {
+    final s = await _prefs.getString(_kKeys);
+    return s == null ? {} : Map<String, String>.from(jsonDecode(s) as Map);
+  }
+
+  Future<String?> _key(String id) async => (await _keys())[id];
+
+  @override
+  Future<LlmSettings> llmSettings() async {
+    final keys = await _keys();
+    final list = [for (final j in await _readList(_kLlms)) LlmProvider.fromJson(j)];
+    return LlmSettings(providers: [for (final p in list) p.copyWith(hasApiKey: keys.containsKey(p.id))], activeId: await _prefs.getString(_kActive));
+  }
+
+  @override
+  Future<LlmProvider> saveLlmProvider(LlmProvider p) async {
+    final id = p.isNew ? _id('m') : p.id;
+    if (p.apiKey != null) {
+      final keys = await _keys();
+      p.apiKey!.isEmpty ? keys.remove(id) : keys[id] = p.apiKey!;
+      await _prefs.setString(_kKeys, jsonEncode(keys));
+    }
+    final saved = p.copyWith(id: id, apiKey: null, hasApiKey: (await _keys()).containsKey(id));
+    final list = await _readList(_kLlms);
+    final i = list.indexWhere((j) => j['id'] == id);
+    final json = saved.toJson(includeId: true);
+    if (i < 0) {
+      list.add(json);
+    } else {
+      list[i] = json;
+    }
+    await _writeList(_kLlms, list);
+    if (await _prefs.getString(_kActive) == null) await _prefs.setString(_kActive, id);
+    return saved;
+  }
+
+  @override
+  Future<void> deleteLlmProvider(String id) async {
+    final list = [for (final j in await _readList(_kLlms)) if (j['id'] != id) j];
+    await _writeList(_kLlms, list);
+    final keys = await _keys()..remove(id);
+    await _prefs.setString(_kKeys, jsonEncode(keys));
+    if (await _prefs.getString(_kActive) == id) {
+      list.isEmpty ? await _prefs.remove(_kActive) : await _prefs.setString(_kActive, list.first['id'].toString());
+    }
+  }
+
+  @override
+  Future<void> setActiveLlm(String id) => _prefs.setString(_kActive, id);
+
+  @override
+  Future<LlmTestResult> testLlm(LlmProvider p) async => probe.test(p, apiKey: p.apiKey ?? (p.isNew ? null : await _key(p.id)));
+
+  // ------------------------------------------------------------ helpers
+  String _nextRevisionId(Chat c) {
+    final used = c.revisions.where((r) => r.id.length == 1).map((r) => r.id.codeUnitAt(0));
+    final last = used.isEmpty ? 64 : used.reduce((a, b) => a > b ? a : b);
+    return last >= 90 ? 'R${c.revisions.length + 1}' : String.fromCharCode(last + 1);
+  }
+
+  String _short(String s) {
+    final w = s.trim().split(RegExp(r'\s+'));
+    return w.length > 6 ? '${w.take(6).join(' ')}…' : s.trim();
+  }
+}

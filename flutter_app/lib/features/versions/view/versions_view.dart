@@ -7,7 +7,7 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../chat/view_model/chats_view_model.dart';
-import '../../workspace/view/generated_screen.dart';
+import '../../../core/widgets/html_preview.dart';
 import '../../workspace/view_model/workspace_view_model.dart';
 
 /// Revision table and side-by-side compare. Restoring adds a new revision.
@@ -27,8 +27,9 @@ class _VersionsViewState extends ConsumerState<VersionsView> {
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
     final chat = ref.watch(chatByIdProvider(widget.chatId));
-    if (chat == null || chat.revisions.isEmpty) {
-      return const Center(child: SizedBox(width: 280, child: SkeletonLines(count: 5)));
+    if (chat == null) return const Center(child: SizedBox(width: 280, child: SkeletonLines(count: 5)));
+    if (chat.revisions.isEmpty) {
+      return Center(child: StudioButton(label: 'Nothing generated yet — back to the chat', onPressed: () => context.go(Routes.chat(widget.chatId))));
     }
     final revs = chat.revisions;
     final main = revs.where((r) => !r.alternative).toList();
@@ -103,7 +104,7 @@ class _VersionsViewState extends ConsumerState<VersionsView> {
                       decoration: BoxDecoration(border: Border.all(color: const Color(0xFF23272D), width: 6), borderRadius: BorderRadius.circular(24)),
                       clipBehavior: Clip.antiAlias,
                       child: FittedBox(
-                        child: SizedBox(width: 360, height: 720, child: GeneratedPortfolioScreen(layout: x.layout, showTags: false)),
+                        child: SizedBox(width: 360, height: 720, child: HtmlPreview(html: x.html)),
                       ),
                     ),
                   ]),

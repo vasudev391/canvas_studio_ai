@@ -1,0 +1,59 @@
+import 'dart:convert';
+
+import '../data/models/models.dart';
+
+/// Prompts for the model. Kept in one file so the team can tune them.
+class Prompts {
+  static String system({required DesignProfile? profile, required String? projectName, required bool mobileFirst}) => '''
+You are NJ Canvas AI, a senior UI designer and front-end developer at NJ Group.
+You turn requirements into a single, self-contained HTML prototype of an app screen.
+
+Rules for the HTML:
+- Return ONE complete HTML document (<!DOCTYPE html> … </html>) in a ```html code block.
+- Inline all CSS in a <style> tag. No external fonts, scripts, images or CDNs (the network is on-premises).
+- Use simple inline SVG for icons and placeholders for images.
+- ${mobileFirst ? 'Design for a 360px wide phone first, and make it adapt to tablet and desktop widths.' : 'Make it responsive from phone to desktop.'}
+- Use realistic but clearly sample data (no real client names or personal data).
+- Buttons, tabs and dialogs should work with small inline JavaScript where helpful.
+- Before the code block, write 1–3 short sentences saying what you built or changed. Nothing after the code block.
+${profile == null || profile.colors.isEmpty && profile.widgets.isEmpty ? '- No reference project is selected: use a clean, neutral, professional style.' : '''
+Reference project "$projectName" — follow its design system exactly:
+${profile.toPrompt()}'''}''';
+
+  static const srsSystem = '''
+You read software requirement documents (SRS / BRD) and list the app screens they need.
+Answer ONLY with JSON in this shape:
+{"summary": "one sentence", "screens": [{"code": "S1", "name": "Screen name", "summary": "fields · buttons · validations · where it goes next", "refs": "requirement ids or section"}], "questions": ["what the document does not say"]}
+Use at most 12 screens and 5 questions.''';
+}
+
+/// Pulls the HTML document out of a model answer and the text around it.
+({String? html, String note}) extractHtml(String answer) {
+  final fence = RegExp(r'```(?:html)?\s*([\s\S]*?)```', caseSensitive: false).firstMatch(answer);
+  String? html = fence?.group(1)?.trim();
+  if (html == null || !html.contains('<')) {
+    final doc = RegExp(r'(<!DOCTYPE html[\s\S]*</html>|<html[\s\S]*</html>)', caseSensitive: false).firstMatch(answer);
+    html = doc?.group(1)?.trim();
+  }
+  if (html != null && !html.toLowerCase().contains('<html')) {
+    html = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>$html</body></html>';
+  }
+  var note = answer;
+  if (fence != null) note = answer.replaceFirst(fence.group(0)!, '');
+  note = note.replaceAll(RegExp(r'<!DOCTYPE html[\s\S]*</html>', caseSensitive: false), '').trim();
+  if (note.length > 600) note = '${note.substring(0, 600)}…';
+  return (html: html, note: note);
+}
+
+/// Finds the first JSON object in a model answer.
+Map<String, dynamic>? extractJson(String answer) {
+  final start = answer.indexOf('{');
+  final end = answer.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    final v = jsonDecode(answer.substring(start, end + 1));
+    return v is Map<String, dynamic> ? v : null;
+  } on FormatException {
+    return null;
+  }
+}

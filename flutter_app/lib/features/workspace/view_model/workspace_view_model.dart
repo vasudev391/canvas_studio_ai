@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
 import '../../../data/models/models.dart';
+import '../../../services/file_service.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 
@@ -46,23 +47,27 @@ final previewSettingsProvider = NotifierProvider<PreviewSettingsViewModel, Previ
 // ------------------------------------------------------- Workspace (chat)
 
 class WorkspaceState {
-  const WorkspaceState({this.selected, this.viewingRevisionId, this.generating = false, this.error});
-  final String? selected; // component picked in the preview
+  const WorkspaceState({this.viewingRevisionId, this.generating = false, this.received = 0, this.attachments = const [], this.picking = false, this.error});
   final String? viewingRevisionId; // null = latest
   final bool generating;
+  final int received; // characters streamed in so far
+  final List<Attachment> attachments; // waiting to be sent with the next message
+  final bool picking;
   final String? error;
 
-  WorkspaceState copyWith({Object? selected = _keep, Object? viewingRevisionId = _keep, bool? generating, Object? error = _keep}) => WorkspaceState(
-        selected: selected == _keep ? this.selected : selected as String?,
+  WorkspaceState copyWith({Object? viewingRevisionId = _keep, bool? generating, int? received, List<Attachment>? attachments, bool? picking, Object? error = _keep}) => WorkspaceState(
         viewingRevisionId: viewingRevisionId == _keep ? this.viewingRevisionId : viewingRevisionId as String?,
         generating: generating ?? this.generating,
+        received: received ?? this.received,
+        attachments: attachments ?? this.attachments,
+        picking: picking ?? this.picking,
         error: error == _keep ? this.error : error as String?,
       );
   static const _keep = Object();
 }
 
-/// Everything the workspace does for one chat: send prompts, stream the
-/// generation in, pick components, view/restore revisions.
+/// Everything the workspace does for one chat: attach files, send prompts,
+/// stream the model's answer in, view/restore revisions.
 class WorkspaceViewModel extends Notifier<WorkspaceState> {
   WorkspaceViewModel(this.chatId);
   final String chatId;
@@ -73,51 +78,58 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
   ChatsViewModel get _chats => ref.read(chatsViewModelProvider.notifier);
   Chat? get _chat => _chats.byId(chatId);
 
-  void select(String? component) => state = state.copyWith(selected: component);
   void viewRevision(String? id) => state = state.copyWith(viewingRevisionId: id);
   void clearError() => state = state.copyWith(error: null);
 
+  /// Opens the file chooser; picked files wait in the composer.
+  Future<void> pickFiles({PickKind kind = PickKind.any}) async {
+    if (state.picking) return;
+    state = state.copyWith(picking: true);
+    try {
+      final files = await ref.read(fileServiceProvider).pick(kind: kind);
+      if (ref.mounted) state = state.copyWith(attachments: [...state.attachments, ...files], picking: false);
+    } catch (e) {
+      if (ref.mounted) state = state.copyWith(picking: false, error: 'Couldn’t open the file: $e');
+    }
+  }
+
+  void addAttachments(List<Attachment> files) => state = state.copyWith(attachments: [...state.attachments, ...files]);
+  void removeAttachment(String id) => state = state.copyWith(attachments: [for (final a in state.attachments) if (a.id != id) a]);
+
   Future<void> send(String prompt) async {
-    final text = prompt.trim();
+    var text = prompt.trim();
+    final files = state.attachments.where((a) => a.bytes != null).toList();
     final chat = _chat;
-    if (text.isEmpty || state.generating || chat == null) return;
-    // Make sure the provider list has loaded, then use the active model.
+    if ((text.isEmpty && files.isEmpty) || state.generating || chat == null) return;
+    if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Build the screen described in the attached file';
+
     final llm = (await ref.read(aiModelsViewModelProvider.future)).active;
     if (!ref.mounted) return;
     if (llm == null) {
       state = state.copyWith(error: 'No AI model is set up. Add one in Settings → AI model.');
       return;
     }
-    final target = state.selected;
+
     const pending = ChatMessage(sender: Sender.ai, text: '', pending: true);
-    _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.user, text: text), pending]));
-    state = state.copyWith(generating: true, error: null);
+    _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.user, text: text, attachments: files), pending]));
+    state = state.copyWith(generating: true, received: 0, attachments: const [], error: null);
 
     void setLast(ChatMessage Function(ChatMessage) f) =>
         _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages.take(c.messages.length - 1), f(c.messages.last)]));
 
     try {
-      final stream = ref.read(chatRepositoryProvider).generate(
-            chatId: chatId,
-            prompt: text,
-            selectedComponent: target,
-            currentLayout: chat.current?.layout,
-            providerId: llm.id,
-          );
+      final stream = ref.read(chatRepositoryProvider).generate(chat: chat, prompt: text, attachments: files, provider: llm);
       await for (final e in stream) {
         if (!ref.mounted) return;
-        if (!e.isDone) {
+        if (e.received != null) {
+          state = state.copyWith(received: e.received);
+        } else if (!e.isDone) {
           setLast((m) => m.copyWith(steps: [...m.steps.map((s) => s.finished()), GenStep(e.step!)]));
         } else {
-          setLast((m) => m.copyWith(
-                text: e.reply,
-                revision: e.revision!.id,
-                reused: e.reused,
-                steps: m.steps.map((s) => s.finished()).toList(),
-                pending: false,
-              ));
+          final rev = e.revision;
+          setLast((m) => m.copyWith(text: e.reply, revision: rev?.id, steps: m.steps.map((s) => s.finished()).toList(), pending: false));
           _chats.modify(chatId, (c) => c.copyWith(
-                revisions: c.revisions.any((r) => r.id == e.revision!.id) ? c.revisions : [...c.revisions, e.revision!],
+                revisions: rev == null || c.revisions.any((r) => r.id == rev.id) ? c.revisions : [...c.revisions, rev],
                 updated: DateTime.now(),
               ));
           state = state.copyWith(viewingRevisionId: null);
@@ -125,19 +137,28 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
       }
     } catch (e) {
       if (!ref.mounted) return;
-      setLast((m) => m.copyWith(text: 'That didn’t work: $e', pending: false));
+      setLast((m) => m.copyWith(text: 'That didn’t work: $e', pending: false, error: true, steps: m.steps.map((s) => s.finished()).toList()));
       state = state.copyWith(error: e.toString());
     } finally {
-      if (ref.mounted) state = state.copyWith(generating: false);
+      if (ref.mounted) {
+        state = state.copyWith(generating: false);
+        await _chats.persist(chatId);
+      }
     }
   }
 
-  /// Restoring never overwrites: the server adds a new revision.
+  /// Restoring never overwrites: it adds a new revision copied from the old one.
   Future<void> restore(String revisionId) async {
-    final rev = await ref.read(chatRepositoryProvider).restore(chatId, revisionId);
-    if (!ref.mounted) return;
-    _chats.modify(chatId, (c) => c.copyWith(revisions: c.revisions.any((r) => r.id == rev.id) ? c.revisions : [...c.revisions, rev]));
+    final c = _chat;
+    if (c == null) return;
+    final from = c.revisions.firstWhere((r) => r.id == revisionId);
+    final used = c.revisions.where((r) => r.id.length == 1).map((r) => r.id.codeUnitAt(0));
+    final last = used.isEmpty ? 64 : used.reduce((a, b) => a > b ? a : b);
+    final id = last >= 90 ? 'R${c.revisions.length + 1}' : String.fromCharCode(last + 1);
+    final rev = Revision(id: id, note: 'Restored REV ${from.id}', time: DateTime.now(), html: from.html, model: from.model);
+    _chats.modify(chatId, (c) => c.copyWith(revisions: [...c.revisions, rev], updated: DateTime.now()));
     state = state.copyWith(viewingRevisionId: null);
+    await _chats.persist(chatId);
   }
 
   Future<void> undo() async {
@@ -146,7 +167,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     await restore(main[main.length - 2].id);
   }
 
-  Future<void> regenerate() => send('Regenerate the last change with a different layout');
+  Future<void> regenerate() => send('Make a different version of the last change');
 }
 
 final workspaceViewModelProvider = NotifierProvider.family<WorkspaceViewModel, WorkspaceState, String>(WorkspaceViewModel.new);
