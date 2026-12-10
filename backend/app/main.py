@@ -1,0 +1,65 @@
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.engine import Engine
+
+from app.config import Settings, get_settings
+from app.db import Base, make_engine, make_sessionmaker
+from app.routers import auth, me
+
+
+def _readable(exc: RequestValidationError) -> str:
+    first = exc.errors()[0] if exc.errors() else {}
+    field = ".".join(str(p) for p in first.get("loc", [])[1:]) or "input"
+    return f"Check {field}: {first.get('msg', 'invalid value')}."
+
+
+def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    if not settings.jwt_secret or settings.jwt_secret == "CHANGE_ME":
+        raise RuntimeError("Set JWT_SECRET in backend/.env (see .env.example).")
+    engine = engine or make_engine(settings.database_url)
+
+    app = FastAPI(title="NJ Canvas AI backend", version="0.1.0")
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.sessionmaker = make_sessionmaker(engine)
+
+    app.add_middleware(
+        CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=False, allow_methods=["*"], allow_headers=["*"]
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(_: Request, exc: RequestValidationError):
+        return JSONResponse(status_code=422, content={"detail": _readable(exc)})
+
+    for r in (auth.router, me.router):
+        app.include_router(r)
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True}
+
+    return app
+
+
+def _bootstrap() -> FastAPI:
+    """Entry point for `uvicorn app.main:app`: creates tables if missing and seeds."""
+    import app.models  # noqa: F401
+    from app.seed import run
+
+    settings = get_settings()
+    engine = make_engine(settings.database_url)
+    if settings.database_url.startswith("sqlite"):
+        Base.metadata.create_all(engine)
+    with make_sessionmaker(engine)() as s:
+        run(s, settings)
+    return create_app(settings, engine)
+
+
+def __getattr__(name: str):
+    # Lazy so importing app.main in tests doesn't need a .env.
+    if name == "app":
+        return _bootstrap()
+    raise AttributeError(name)
