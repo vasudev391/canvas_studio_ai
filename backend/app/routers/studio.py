@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.db import utcnow
 from app.deps import current_user, get_session, get_settings
-from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, Revision, User
+from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, Revision, Style, User
 from app.routers.llm import get_provider
 from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, ProjectIn, WidgetPatch
 from app.serializers import chat_json, project_json, revision_json
@@ -51,7 +51,11 @@ def list_chats(user: User = Depends(current_user), session: Session = Depends(ge
 def create_chat(body: ChatIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
     if body.project_id:
         _own_project(session, user, body.project_id)
-    c = Chat(user_id=user.id, project_id=body.project_id, title=body.title.strip() or "Untitled", input_kind=body.input)
+    if body.style_id:
+        from app.routers.collab import visible_style
+
+        visible_style(session, user, body.style_id)
+    c = Chat(user_id=user.id, project_id=body.project_id, style_id=body.style_id, title=body.title.strip() or "Untitled", input_kind=body.input)
     session.add(c)
     session.commit()
     return chat_json(session, c)
@@ -120,7 +124,11 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
     provider = get_provider(session, body.provider_id, user)
 
     profile, project_name = None, None
-    if chat.project_id:
+    if chat.style_id:
+        st = session.get(Style, chat.style_id)
+        if st is not None and st.deleted_at is None:
+            profile, project_name = st.profile_json, f"{st.name} (shared style)"
+    elif chat.project_id:
         row = session.get(DesignProfileRow, chat.project_id)
         profile = row.profile_json if row else None
         proj = session.get(Project, chat.project_id)

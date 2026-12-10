@@ -13,6 +13,7 @@ class FileIn(BaseModel):
 class ChatIn(BaseModel):
     title: str = Field(default="Untitled", max_length=200)
     project_id: str | None = None
+    style_id: str | None = None
     input: str = "prompt"
 
 
@@ -55,3 +56,39 @@ class ProviderIn(BaseModel):
 
 class IdIn(BaseModel):
     id: str
+
+
+class StyleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    source_project_id: str | None = None
+    profile: dict[str, Any] | None = None
+    visibility: str = Field(default="private", pattern="^(private|everyone)$")
+
+
+class StylePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    profile: dict[str, Any] | None = None
+    visibility: str | None = Field(default=None, pattern="^(private|everyone)$")
+
+
+class OfficialIn(BaseModel):
+    official: bool
+
+
+class ShareIn(BaseModel):
+    email: str = Field(max_length=254)
+    permission: str = Field(default="view", pattern="^(view|comment)$")
+
+
+class ForkIn(BaseModel):
+    revision: str | None = Field(default=None, max_length=4)
+
+
+class CommentIn(BaseModel):
+    body: str = Field(max_length=4000)
+    revision: str | None = Field(default=None, max_length=4)
+    parent_id: str | None = None
+    x: float | None = Field(default=None, ge=0, le=1)
+    y: float | None = Field(default=None, ge=0, le=1)

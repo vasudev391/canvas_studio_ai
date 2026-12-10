@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import AttachmentRow, Chat, LlmProviderRow, Message, Project, Revision
+from app.models import AttachmentRow, Chat, LlmProviderRow, Message, Project, Revision, Style
 
 
 def iso(dt):
@@ -35,7 +35,12 @@ def chat_json(session: Session, c: Chat, full: bool = True) -> dict:
         "updated_at": iso(c.updated_at),
         "archived": c.archived,
         "user_id": c.user_id,
+        "style_id": c.style_id,
     }
+    if c.style_id:
+        st = session.get(Style, c.style_id)
+        out["style_removed"] = st is None or st.deleted_at is not None
+        out["style_name"] = st.name if st else ""
     if not full:
         return out
     msgs = session.scalars(select(Message).where(Message.chat_id == c.id).order_by(Message.created_at, Message.id)).all()
@@ -73,3 +78,12 @@ PROVIDER_FIELDS = ("name", "kind", "base_url", "model")
 
 def provider_json(p: LlmProviderRow) -> dict:
     return {**(p.settings_json or {}), "id": p.id, "name": p.name, "kind": p.kind, "base_url": p.base_url, "model": p.model, "has_api_key": bool(p.api_key_encrypted)}
+
+
+def style_json(s: Style, owner_name: str, use_count: int) -> dict:
+    return {
+        "id": s.id, "name": s.name, "description": s.description, "owner_id": s.owner_id, "owner_name": owner_name,
+        "source_project_id": s.source_project_id, "profile": s.profile_json or {}, "version": s.version,
+        "visibility": s.visibility, "is_official": s.is_official, "use_count": use_count,
+        "created_at": iso(s.created_at), "updated_at": iso(s.updated_at),
+    }

@@ -6,7 +6,7 @@ from sqlalchemy.engine import Engine
 
 from app.config import Settings, get_settings
 from app.db import Base, make_engine, make_sessionmaker
-from app.routers import admin, auth, llm, me, studio
+from app.routers import admin, auth, collab, llm, me, studio
 from app.services import llm_client
 
 
@@ -39,7 +39,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.llm = lambda provider, messages, temperature: llm_client.complete(provider, messages, temperature, key_secret=key)
     app.state.llm_probe = llm_client.probe
 
-    for r in (auth.router, me.router, studio.router, llm.router, admin.router):
+    for r in (auth.router, me.router, studio.router, llm.router, admin.router, collab.router):
         app.include_router(r)
 
     @app.get("/api/health")
