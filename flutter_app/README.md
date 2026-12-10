@@ -65,11 +65,35 @@ only their names are saved.
 - **Preview**: web uses a sandboxed iframe; Android, iOS and macOS use a WebView;
   Windows and Linux open the screen in your browser.
 
+## Sign in and the admin panel
+
+The login screen has two tabs: **User login** and **Admin login**. The Admin tab only
+accepts admin accounts and opens the admin panel (approve people, enable/disable,
+usage limits, prompts, designs, audit log).
+
+Default accounts: `johndeo@gmail.com` (super admin) and `catdeo@gmail.com` (user).
+Their passwords are **never in the repository** (it is public). Put them in a local
+file that git ignores:
+
+```bash
+cp dev_accounts.example.json dev_accounts.json   # then type the two passwords in it
+flutter run -d chrome --dart-define-from-file=dev_accounts.json
+```
+
+In local mode this is a **demo**: accounts, usage and the audit log are saved in this
+browser only (the admin panel shows a DEMO badge). Both accounts must change their
+password at first sign-in. For the whole team, use server mode.
+
 ## Server mode (backend)
+
+Start the backend first (`backend/README.md`), then:
 
 ```bash
 flutter run -d chrome --dart-define=LOCAL_MODE=false --dart-define=API_BASE_URL=http://<server>:8000
 ```
+
+Accounts, limits and history then live on the server; the default accounts come
+from the server's `.env`. Sign-in tokens are kept in memory, so closing the tab signs out.
 
 ## AI model (Settings → AI model)
 
@@ -134,7 +158,11 @@ Flow: **View** → **ViewModel** (Riverpod Notifier) → **Repository** → **Da
 
 | Path | Screen |
 |---|---|
-| `/login` | NJGroup SSO sign-in |
+| `/login` | Sign in: User / Admin tabs |
+| `/account/password` | Change password |
+| `/admin`, `/admin/users`, `/admin/users/:id` | Admin: overview, people, one person |
+| `/admin/prompts`, `/admin/projects`, `/admin/designs` | Admin: everything people made |
+| `/admin/limits`, `/admin/audit`, `/admin/settings` | Admin: usage plan, audit log, sign-up settings |
 | `/new` | Welcome / new chat |
 | `/new/screenshot`, `/new/srs` | Screenshot → UI, SRS → UI |
 | `/chat/:id` | Workspace (preview + chat) |
@@ -146,9 +174,9 @@ Flow: **View** → **ViewModel** (Riverpod Notifier) → **Repository** → **Da
 
 ### Backend endpoints expected
 
-See `lib/data/sources/http_studio_data_source.dart`. Phase 1 needs
-`POST /api/analyze-brd` and `POST /api/generate-ui`; the rest come in the
-hackathon build. Change paths in that one file only.
+Implemented in `backend/` (FastAPI). The app's side is in
+`lib/data/sources/http_studio_data_source.dart` and `http_admin_data_source.dart`;
+the contract is in `docs/superpowers/specs/2026-12-10-admin-panel-design.md` §10.
 
 ## Adaptive layout
 
@@ -164,13 +192,18 @@ Decided by window width, not device type:
 flutter test
 ```
 
-`test/widget_test.dart` swaps in memory storage and a fake model server (DI) and
-checks: empty start, streaming generation with a document, Word text reading,
-adding a custom provider, and sign-in.
+The tests swap in memory storage and a fake model server (DI):
+
+- `widget_test.dart` — generation with a document, Word reading, custom provider, usage limit and meter
+- `admin_local_test.dart` — demo accounts: lockout, admin tab, last super admin, limits in IST, audit
+- `login_admin_test.dart` — login tabs and admin routing
+- `admin_views_test.dart` — approve, disable, top-up, phone width
+- `http_admin_test.dart` — token refresh, 429, admin API calls
 
 ## Next steps
 
-- **Real SSO**: replace `signIn()` in the data source with NJ's OAuth/OIDC flow.
+- **NJ SSO**: add it next to email/password once NJ's provider is known.
+- **Self sign-up form** in the app (the backend's `/api/auth/signup` is ready).
 - **Phase 2**: HTML → Flutter code with a `flutter analyze` fix loop (backend).
 - Keep uploaded files on the backend so they survive a reload.
 - Save settings with `shared_preferences`.

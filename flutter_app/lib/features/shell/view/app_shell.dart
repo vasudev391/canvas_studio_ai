@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
+import '../../auth/view/change_password_view.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
@@ -43,7 +44,7 @@ class AppShell extends ConsumerWidget {
           backgroundColor: c.bg0,
           drawer: Drawer(backgroundColor: c.bg1, child: Sidebar(location: location)),
           appBar: PreferredSize(preferredSize: const Size.fromHeight(52), child: _TopBar(location: location, compact: true, showMenu: true)),
-          body: child,
+          body: Column(children: [const PasswordBanner(), Expanded(child: child)]),
           bottomNavigationBar: _BottomTabs(area: area),
         );
       }
@@ -62,7 +63,7 @@ class AppShell extends ConsumerWidget {
                 alignment: Alignment.centerLeft,
                 child: showSidebar ? SizedBox(width: 264, child: Sidebar(location: location)) : const SizedBox(width: 0, height: double.infinity),
               ),
-              Expanded(child: ClipRect(child: child)),
+              Expanded(child: ClipRect(child: Column(children: [const PasswordBanner(), Expanded(child: child)]))),
             ]),
           ),
         ]),
@@ -155,6 +156,11 @@ class _ActivityRail extends ConsumerWidget {
         item(Icons.folder_outlined, 'Projects', _Area.projects, Routes.projects),
         item(Icons.smartphone_outlined, 'Prototypes', _Area.prototypes, Routes.prototypes),
         item(Icons.history, 'Chat history', _Area.history, Routes.history),
+        if (user != null && user.isAdmin)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: StudioIconButton(icon: Icons.admin_panel_settings_outlined, tooltip: 'Admin panel', leftMarker: true, onPressed: () => context.go(Routes.admin)),
+          ),
         const Spacer(),
         item(Icons.settings_outlined, 'Settings', _Area.settings, Routes.settings),
         const SizedBox(height: 4),

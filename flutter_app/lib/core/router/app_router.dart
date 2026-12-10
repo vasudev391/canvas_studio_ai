@@ -3,8 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/ai_model/view/ai_model_editor_view.dart';
+import '../../features/admin/view/admin_lists_views.dart';
+import '../../features/admin/view/admin_overview_view.dart';
+import '../../features/admin/view/admin_settings_views.dart';
+import '../../features/admin/view/admin_shell.dart';
+import '../../features/admin/view/admin_user_detail_view.dart';
+import '../../features/admin/view/admin_users_view.dart';
 import '../../features/ai_model/view/ai_models_view.dart';
 import '../../features/analysis/view/analysis_view.dart';
+import '../../features/auth/view/change_password_view.dart';
 import '../../features/auth/view/login_view.dart';
 import '../../features/auth/view_model/session_view_model.dart';
 import '../../features/history/view/history_view.dart';
@@ -38,23 +45,42 @@ CustomTransitionPage<void> _page(GoRouterState state, Widget child) => CustomTra
 final routerProvider = Provider<GoRouter>((ref) {
   // Re-run redirects whenever sign-in state changes.
   final refresh = ValueNotifier<bool>(false);
-  ref.listen(sessionViewModelProvider.select((s) => s.signedIn), (_, v) => refresh.value = v);
+  ref.listen(sessionViewModelProvider.select((s) => (s.signedIn, s.isAdmin)), (_, v) => refresh.value = !refresh.value);
   ref.onDispose(refresh.dispose);
 
   final router = GoRouter(
     initialLocation: Routes.newChat,
     refreshListenable: refresh,
     redirect: (context, state) {
-      final signedIn = ref.read(sessionViewModelProvider).signedIn;
+      final session = ref.read(sessionViewModelProvider);
       final atLogin = state.matchedLocation == Routes.login;
-      if (!signedIn) return atLogin ? null : '${Routes.login}?from=${Uri.encodeComponent(state.uri.toString())}';
-      if (atLogin) return state.uri.queryParameters['from'] ?? Routes.newChat;
+      if (!session.signedIn) return atLogin ? null : '${Routes.login}?from=${Uri.encodeComponent(state.uri.toString())}';
+      final from = state.uri.queryParameters['from'];
+      if (atLogin) return session.openAdmin ? Routes.admin : (from ?? Routes.newChat);
+      final adminPage = state.matchedLocation == Routes.admin || state.matchedLocation.startsWith('${Routes.admin}/');
+      if (adminPage && !session.isAdmin) return Routes.newChat;
       return null;
     },
     errorBuilder: (context, state) => _NotFound(path: state.uri.toString()),
     routes: [
       GoRoute(path: Routes.login, pageBuilder: (c, s) => _page(s, const LoginView())),
       GoRoute(path: '/', redirect: (_, __) => Routes.newChat),
+      GoRoute(path: Routes.changePassword, pageBuilder: (c, s) => _page(s, const ChangePasswordView())),
+      ShellRoute(
+        builder: (context, state, child) => AdminShell(location: state.uri.path, child: child),
+        routes: [
+          GoRoute(path: Routes.admin, pageBuilder: (c, s) => _page(s, const AdminOverviewView())),
+          GoRoute(path: Routes.adminUsers, pageBuilder: (c, s) => _page(s, const AdminUsersView()), routes: [
+            GoRoute(path: ':userId', pageBuilder: (c, s) => _page(s, AdminUserDetailView(userId: s.pathParameters['userId']!))),
+          ]),
+          GoRoute(path: Routes.adminPrompts, pageBuilder: (c, s) => _page(s, const AdminPromptsView())),
+          GoRoute(path: Routes.adminProjects, pageBuilder: (c, s) => _page(s, const AdminProjectsView())),
+          GoRoute(path: Routes.adminDesigns, pageBuilder: (c, s) => _page(s, const AdminDesignsView())),
+          GoRoute(path: Routes.adminLimits, pageBuilder: (c, s) => _page(s, const AdminLimitsView())),
+          GoRoute(path: Routes.adminAudit, pageBuilder: (c, s) => _page(s, const AdminAuditView())),
+          GoRoute(path: Routes.adminSettings, pageBuilder: (c, s) => _page(s, const AdminSettingsView())),
+        ],
+      ),
       // Full-screen prototype: outside the shell, no side panels.
       GoRoute(path: '/chat/:id/preview', pageBuilder: (c, s) => _page(s, PreviewView(chatId: s.pathParameters['id']!))),
       ShellRoute(

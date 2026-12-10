@@ -10,8 +10,14 @@ abstract interface class StudioDataSource {
 
   // Auth
   Future<UserProfile?> restoreSession();
-  Future<(UserProfile, String token)> signIn({String? name, String? email});
+
+  /// [asAdmin]: the Admin login tab — refused for accounts that aren't admins.
+  Future<(UserProfile, String token)> signIn({required String email, required String password, required bool asAdmin});
   Future<void> signOut();
+  Future<void> changePassword(String current, String next);
+
+  /// The signed-in person's generations used and allowed.
+  Future<UsageSummary> myUsage();
 
   // Reference projects
   Future<List<ReferenceProject>> projects();

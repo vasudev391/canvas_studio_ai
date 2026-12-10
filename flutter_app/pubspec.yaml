@@ -15,6 +15,7 @@ dependencies:
   file_picker: ^13.0.0 # upload images and documents, save downloads (all platforms)
   shared_preferences: ^2.3.0 # keeps chats, projects and model settings on this device
   archive: ^4.0.0 # reads .docx/.xlsx/.pptx/.pdf text, builds ZIP downloads
+  crypto: ^3.0.6 # password hashing for the local demo accounts
   webview_flutter: ^4.10.0 # HTML preview on Android, iOS, macOS
   url_launcher: ^6.3.0 # opens the HTML preview in the browser on Windows/Linux
   web: ^1.1.0 # HTML preview iframe and downloads on the web

@@ -3,6 +3,10 @@ import 'dart:typed_data';
 
 import 'package:flutter/painting.dart';
 
+import 'admin_models.dart';
+
+export 'admin_models.dart';
+
 /// Immutable data classes. ViewModels replace objects with `copyWith`
 /// instead of changing them, so Riverpod always sees the change.
 ///
@@ -25,24 +29,59 @@ List<String> _strings(Object? v) => v is List ? v.map((e) => e.toString()).toLis
 // ---------------------------------------------------------------- Account
 
 class UserProfile {
-  const UserProfile({required this.name, required this.email, required this.department, required this.role});
+  const UserProfile({
+    this.id = '',
+    required this.name,
+    required this.email,
+    this.department = '',
+    this.role = Role.user,
+    this.status = AccountStatus.active,
+    this.mustChangePassword = false,
+  });
+  final String id;
   final String name;
   final String email;
   final String department;
-  final String role;
+  final Role role;
+  final AccountStatus status;
+  final bool mustChangePassword;
+
+  bool get isAdmin => role.isAdmin;
+  bool get isSuperAdmin => role == Role.superAdmin;
 
   String get initials {
     final i = name.split(' ').where((p) => p.isNotEmpty).map((p) => p[0]).take(2).join().toUpperCase();
     return i.isEmpty ? '?' : i;
   }
 
-  Map<String, dynamic> toJson() => {'name': name, 'email': email, 'department': department, 'role': role};
+  UserProfile copyWith({String? name, String? department, Role? role, AccountStatus? status, bool? mustChangePassword}) => UserProfile(
+        id: id,
+        name: name ?? this.name,
+        email: email,
+        department: department ?? this.department,
+        role: role ?? this.role,
+        status: status ?? this.status,
+        mustChangePassword: mustChangePassword ?? this.mustChangePassword,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'email': email,
+        'department': department,
+        'role': role.json,
+        'status': status.name,
+        'must_change_password': mustChangePassword,
+      };
 
   factory UserProfile.fromJson(Map<String, dynamic> j) => UserProfile(
+        id: j['id']?.toString() ?? '',
         name: j['name'] as String? ?? '',
         email: j['email'] as String? ?? '',
         department: j['department'] as String? ?? '',
-        role: j['role'] as String? ?? '',
+        role: Role.parse(j['role']),
+        status: AccountStatus.parse(j['status']),
+        mustChangePassword: j['must_change_password'] as bool? ?? false,
       );
 }
 

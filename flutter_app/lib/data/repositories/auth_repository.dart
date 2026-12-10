@@ -13,17 +13,23 @@ class AuthRepository {
 
   Future<UserProfile?> restore() => _source.restoreSession();
 
-  Future<UserProfile> signIn({String? name, String? email}) async {
-    final (user, token) = await _source.signIn(name: name, email: email);
+  Future<UserProfile> signIn({required String email, required String password, required bool asAdmin}) async {
+    final (user, token) = await _source.signIn(email: email, password: password, asAdmin: asAdmin);
     _tokens.token = token;
     return user;
   }
+
+  Future<void> changePassword(String current, String next) => _source.changePassword(current, next);
+
+  Future<UsageSummary> myUsage() => _source.myUsage();
 
   Future<void> signOut() async {
     try {
       await _source.signOut();
     } finally {
-      _tokens.token = null;
+      _tokens
+        ..token = null
+        ..refresh = null;
     }
   }
 }
