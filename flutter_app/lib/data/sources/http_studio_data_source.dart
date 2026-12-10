@@ -45,7 +45,13 @@ class HttpStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<void> changePassword(String current, String next) => _api.post('/api/auth/change-password', body: {'current': current, 'new': next});
+  Future<void> changePassword(String current, String next) async {
+    // The server ends every other session and returns a fresh pair for this one.
+    final body = await _api.post('/api/auth/change-password', body: {'current': current, 'new': next}) as Map<String, dynamic>;
+    _tokens
+      ..token = body['access'] as String?
+      ..refresh = body['refresh'] as String?;
+  }
 
   @override
   Future<UsageSummary> myUsage() async => UsageSummary.fromJson(await _api.get('/api/me/usage') as Map<String, dynamic>);

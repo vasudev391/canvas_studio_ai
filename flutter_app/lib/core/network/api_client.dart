@@ -49,22 +49,22 @@ class ApiClient {
   }
 
   Future<dynamic> get(String path, {Map<String, String>? query}) =>
-      _send(() => _client.get(_uri(path, query), headers: _headers));
+      _send(path, () => _client.get(_uri(path, query), headers: _headers));
 
   Future<dynamic> post(String path, {Object? body}) =>
-      _send(() => _client.post(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})));
+      _send(path, () => _client.post(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})));
 
   Future<dynamic> patch(String path, {Object? body}) =>
-      _send(() => _client.patch(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})));
+      _send(path, () => _client.patch(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})));
 
   Future<dynamic> put(String path, {Object? body}) =>
-      _send(() => _client.put(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})));
+      _send(path, () => _client.put(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})));
 
-  Future<dynamic> delete(String path) => _send(() => _client.delete(_uri(path), headers: _headers));
+  Future<dynamic> delete(String path) => _send(path, () => _client.delete(_uri(path), headers: _headers));
 
   /// Uploads a file (screenshot or SRS) as multipart/form-data.
   Future<dynamic> upload(String path, {required String field, required List<int> bytes, required String fileName, Map<String, String> fields = const {}}) {
-    return _send(() async {
+    return _send(path, () async {
       final req = http.MultipartRequest('POST', _uri(path))
         ..headers.addAll({..._headers}..remove('Content-Type'))
         ..fields.addAll(fields)
@@ -73,7 +73,8 @@ class ApiClient {
     });
   }
 
-  Future<dynamic> _send(Future<http.Response> Function() call, {bool retried = false}) async {
+  Future<dynamic> _send(String path, Future<http.Response> Function() call, {bool retried = false}) async {
+    final sentWith = _tokens.token;
     final http.Response res;
     try {
       res = await call().timeout(_config.timeout);
@@ -85,9 +86,16 @@ class ApiClient {
     final body = res.body.isEmpty ? null : _decode(res.body);
     if (res.statusCode >= 200 && res.statusCode < 300) return body;
     final detail = body is Map && body['detail'] != null ? body['detail'].toString() : 'Request failed';
-    if (res.statusCode == 401 && !retried && _tokens.refresh != null && await _refresh()) {
-      return _send(call, retried: true); // the request builds its headers again with the new token
+    // A 401 from /api/auth/* (wrong password…) is an answer, not an expired session.
+    final authCall = path.startsWith('/api/auth/');
+    if (res.statusCode == 401 && !retried && !authCall) {
+      // Another request may already have refreshed while this one was out.
+      final renewed = _tokens.token != null && _tokens.token != sentWith;
+      if (renewed || (_tokens.refresh != null && await _refreshOnce())) {
+        return _send(path, call, retried: true); // headers are built again with the new token
+      }
     }
+    if (res.statusCode == 401 && authCall) throw ApiException(detail, statusCode: 401);
     if (res.statusCode == 401) {
       if (_tokens.token != null || _tokens.refresh != null) {
         _tokens
@@ -100,6 +108,12 @@ class ApiClient {
     if (res.statusCode == 429) throw LimitReached(detail);
     throw ApiException(detail, statusCode: res.statusCode);
   }
+
+  Future<bool>? _refreshing;
+
+  /// One refresh at a time: requests that expire together share it, because
+  /// the refresh token rotates and works only once.
+  Future<bool> _refreshOnce() => _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
 
   /// Swaps the refresh token for a new pair (it rotates). False if refused.
   Future<bool> _refresh() async {

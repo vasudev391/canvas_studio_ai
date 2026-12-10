@@ -49,7 +49,7 @@ void main() {
     await settle(tester);
     expect(find.text('People and access'), findsOneWidget);
 
-    await tester.tap(find.textContaining('Pending'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Pending 1'));
     await settle(tester);
     expect(find.text('Meera Iyer'), findsOneWidget);
     expect(find.text('Cat Deo'), findsNothing);

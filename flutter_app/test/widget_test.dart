@@ -152,6 +152,8 @@ void main() {
     await container.read(aiModelsViewModelProvider.notifier).save(qwen, makeActive: true);
     final chat = await container.read(chatsViewModelProvider.notifier).create(prompt: 'Login', input: InputKind.prompt);
     await container.read(workspaceViewModelProvider(chat.id).notifier).send('Create the login screen');
+    final sub = container.listen(myUsageProvider, (_, __) {}); // keeps the autoDispose provider alive
+    addTearDown(sub.close);
     final usage = await container.read(myUsageProvider.future);
     expect(usage!.meter, '1 / 100 this month · 1 / 20 today');
   });
