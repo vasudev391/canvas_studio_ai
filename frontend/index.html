@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NJ Canvas AI Studio</title>
+<meta name="claude:search" content="A chat-style agent workspace for turning a business requirement document into a mobile screen prototype. You chat with the agent, paste or attach a BRD, answer its questions inline, and see the generated screen in a phone frame beside the chat, with HTML, validator checks, Flutter code and run history tabs. Similar to v0 or Google Stitch.">
+<!--
+  NJ Canvas AI Studio - frontend (Phase 1: BRD -> HTML prototype)
+  ----------------------------------------------------------------
+  Layout: LEFT = chat with the agent, RIGHT = output (preview, code, checks, Flutter, history).
+  One file, no build step, no CDN, no internet needed (on-prem rule).
+
+  How the chat works (3 stages):
+    1. "brd"     : the first message (text and/or attached file) is the BRD  -> POST /api/analyze-brd
+    2. "answers" : the agent shows its questions as a small form in the chat -> POST /api/generate-ui
+    3. "built"   : every new message is a change request (new version)      -> POST /api/generate-ui (refinement)
+  "Convert to Flutter" on a version card                                     -> POST /api/to-flutter
+  History tab                                                                 -> GET  /api/logs
+
+  "Demo mode" (switch in the header) uses fake answers from this file,
+  so the screen can be shown before the backend and Qwen are ready.
+-->
+<style>
+  /* ===== Design tokens. Replace with the colours from knowledge_base/design_system.md ===== */
+  :root {
+    --nj-navy: #0b2e59;  --nj-blue: #1565c0;  --nj-accent: #f28c28;
+    --nj-green: #1b7f4b; --nj-red: #c62828;   --nj-amber: #9a6700;
+    --bg: #f3f5f9; --panel: #fff; --line: #d9dee7; --text: #1d2433; --muted: #5b6475;
+    --font: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+    --mono: Consolas, "SFMono-Regular", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: var(--font); font-size: 14px; color: var(--text); background: var(--bg); line-height: 1.45; display: flex; flex-direction: column; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--nj-blue); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ===== Header ===== */
+  header.top { background: var(--nj-navy); color: #fff; padding: 8px 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; flex: none; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .logo { width: 32px; height: 32px; border-radius: 8px; background: var(--nj-accent); display: grid; place-items: center; font-weight: 700; color: var(--nj-navy); flex: none; }
+  .brand h1 { font-size: 16px; margin: 0; }
+  .top-tools { margin-left: auto; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+  .switch { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .switch input { width: 18px; height: 18px; accent-color: var(--nj-accent); }
+  .api-url { display: flex; align-items: center; gap: 6px; }
+  .api-url input[type=text] { width: 180px; padding: 4px 8px; border-radius: 6px; border: 1px solid #ffffff55; background: #ffffff1a; color: #fff; }
+  .api-url input:disabled { opacity: .6; -webkit-text-fill-color: #fff; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: #ffffff22; white-space: nowrap; }
+  .pill.ok { background: var(--nj-green); } .pill.bad { background: var(--nj-red); }
+  .hbtn { background: #ffffff1a; border: 1px solid #ffffff55; color: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+
+  /* ===== Two panes ===== */
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340px, 440px) minmax(0, 1fr); }
+  @media (max-width: 900px) {
+    body { height: auto; display: block; }
+    main { display: block; }
+    .chat { height: 80vh; }
+  }
+
+  /* ===== Chat pane ===== */
+  .chat { display: flex; flex-direction: column; min-height: 0; background: #eef1f6; border-right: 1px solid var(--line); }
+  .chat-head { display: flex; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  .chat-head label { font-size: 11px; color: var(--muted); display: block; }
+  .chat-head > div { flex: 1 1 100px; min-width: 0; }
+  .chat-head input, .chat-head select { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 13px; }
+  .msgs { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { display: flex; gap: 8px; align-items: flex-start; max-width: 100%; }
+  .msg.user { flex-direction: row-reverse; }
+  .avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+  .msg.agent .avatar { background: var(--nj-accent); color: var(--nj-navy); }
+  .msg.user .avatar { background: #c9d3e3; color: var(--nj-navy); }
+  .bubble { padding: 10px 12px; border-radius: 12px; min-width: 0; max-width: calc(100% - 40px); overflow-wrap: anywhere; }
+  .msg.agent .bubble { background: #fff; border: 1px solid var(--line); border-top-left-radius: 4px; flex: 1; }
+  .msg.user .bubble { background: var(--nj-navy); color: #fff; border-top-right-radius: 4px; white-space: pre-wrap; }
+  .msg.user .bubble.long { max-height: 180px; overflow-y: auto; }
+  .bubble p { margin: 0 0 6px; } .bubble p:last-child { margin-bottom: 0; }
+  .bubble .who { font-size: 11px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+  .file-chip { display: inline-flex; gap: 6px; align-items: center; background: #ffffff22; border-radius: 6px; padding: 3px 8px; font-size: 12px; margin-bottom: 6px; }
+  .msg.agent.error .bubble { border-color: #f5c2c0; background: #fdecea; color: #7f1d1d; }
+
+  .suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { background: #fff; border: 1px solid var(--line); border-radius: 99px; padding: 5px 12px; font-size: 12px; cursor: pointer; color: var(--nj-navy); }
+  .chip:hover { border-color: var(--nj-blue); background: #eaf2fc; }
+
+  /* questions form inside a chat bubble */
+  .summary { background: #f6f8fb; border-left: 3px solid var(--nj-accent); padding: 8px 10px; border-radius: 6px; font-size: 13px; margin: 6px 0 10px; }
+  .q { margin-top: 10px; }
+  .q label { font-weight: 600; font-size: 13px; display: block; margin-bottom: 4px; }
+  .bubble input[type=text] { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 13px; }
+  .q .sugs { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+  .q .sugs .chip { padding: 2px 8px; font-size: 11px; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  fieldset[disabled] { opacity: .7; }
+
+  /* version card inside a chat bubble */
+  .vcard { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 8px; background: #f9fafc; }
+  .vcard .vt { font-weight: 700; display: flex; justify-content: space-between; gap: 8px; }
+  .vcard .vm { font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--nj-navy); background: var(--nj-navy); color: #fff; font-weight: 600; cursor: pointer; min-height: 34px; font-size: 13px; }
+  .btn:hover { filter: brightness(1.15); }
+  .btn.secondary { background: #fff; color: var(--nj-navy); }
+  .btn.small { padding: 4px 10px; min-height: 28px; font-size: 12px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+
+  /* "agent is working" bubble */
+  .typing { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .dots { display: inline-flex; gap: 3px; }
+  .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--nj-accent); animation: blink 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .7; } }
+
+  /* composer */
+  .composer { padding: 10px 12px 12px; background: var(--panel); border-top: 1px solid var(--line); flex: none; }
+  .composer form { border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 6px; }
+  .composer form:focus-within { border-color: var(--nj-blue); }
+  .composer.over form { border-color: var(--nj-blue); background: #eaf2fc; }
+  .composer textarea { width: 100%; border: 0; resize: none; padding: 6px 8px; min-height: 44px; max-height: 200px; outline: none; background: transparent; }
+  .composer .bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .iconbtn { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; display: grid; place-items: center; flex: none; color: var(--nj-navy); }
+  .iconbtn:hover { background: #f3f5f9; }
+  #attached { min-width: 0; }
+  .send { margin-left: auto; width: 34px; height: 34px; border-radius: 8px; border: 0; background: var(--nj-navy); color: #fff; cursor: pointer; display: grid; place-items: center; flex: none; }
+  .send.stop { background: var(--nj-red); }
+  /* live agent steps */
+  .typing .secs { margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; }
+  ol.plan { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  ol.plan li { padding-left: 20px; position: relative; }
+  ol.plan li::before { content: "○"; position: absolute; left: 2px; }
+  ol.plan li.active { color: var(--text); font-weight: 600; }
+  ol.plan li.active::before { content: "◐"; color: var(--nj-accent); }
+  ol.plan li.done::before { content: "✓"; color: var(--nj-green); font-weight: 700; }
+  .msg.worked .bubble { background: transparent; border: 1px dashed var(--line); padding: 6px 10px; font-size: 12px; color: var(--muted); }
+  .msg.worked summary { cursor: pointer; }
+  .msg.worked .who { display: none; }
+  /* version card extras */
+  .vcard.is-approved { border-color: var(--nj-green); box-shadow: 0 0 0 1px var(--nj-green) inset; }
+  .approved-tag { font-size: 11px; color: var(--nj-green); margin-left: 6px; }
+  .badge.warn { background: #fff1d6; color: var(--nj-amber); }
+  .issues { background: #fff8eb; border: 1px solid #f6dfb3; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; font-size: 12px; }
+  .issues ul { margin: 4px 0 8px; padding-left: 18px; }
+  .btn.fix { background: var(--nj-accent); border-color: var(--nj-accent); color: var(--nj-navy); }
+  .attached { display: flex; gap: 4px; align-items: center; font-size: 12px; background: #eaf2fc; color: var(--nj-navy); border-radius: 6px; padding: 3px 4px 3px 8px; min-width: 0; }
+  .attached span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .attached button { border: 0; background: none; cursor: pointer; padding: 2px 6px; color: var(--nj-navy); }
+  .hint { color: var(--muted); font-size: 11px; margin: 6px 2px 0; }
+
+  /* ===== Output pane ===== */
+  .out { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); }
+  .out-head { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs { display: flex; gap: 2px; overflow-x: auto; min-width: 0; }
+  .tab { background: none; border: 0; border-bottom: 3px solid transparent; padding: 12px 12px 9px; cursor: pointer; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .tab[aria-selected=true] { color: var(--nj-blue); border-bottom-color: var(--nj-blue); }
+  .badge { display: inline-block; padding: 0 6px; border-radius: 99px; font-size: 11px; background: #e4e8ef; color: var(--text); margin-left: 4px; }
+  .badge.ok { background: #d6f0e1; color: var(--nj-green); } .badge.bad { background: #fbdcdc; color: var(--nj-red); }
+  .vsel { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 6px 0; }
+  .vsel[hidden] { display: none; }
+  .vsel select { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; max-width: 240px; }
+  .tabpanel { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+  .empty { text-align: center; color: var(--muted); padding: 60px 20px; }
+  .empty strong { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+  .meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); min-height: 18px; }
+  .meta .appr { color: var(--nj-green); font-weight: 700; }
+  .meta b { color: var(--text); }
+  .preview-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; margin-bottom: 12px; }
+  .devices { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .devices button { border: 0; background: #fff; padding: 5px 12px; font-size: 12px; cursor: pointer; color: var(--muted); font-weight: 600; }
+  .devices button + button { border-left: 1px solid var(--line); }
+  .devices button[aria-pressed=true] { background: var(--nj-navy); color: #fff; }
+  /* The device is drawn at its real size and scaled down to fit the pane (see fitDevice()). */
+  .stage { position: relative; }
+  .device { position: absolute; top: 0; left: 0; transform-origin: top left; background: #fff; overflow: hidden; box-shadow: 0 10px 30px #0b2e5926; border: 12px solid #1d2433; }
+  .device.phone { width: 399px; height: 744px; border-radius: 40px; }
+  .device.tablet { width: 792px; height: 1048px; border-radius: 28px; }
+  .device.desktop { width: 1296px; height: 816px; border-radius: 10px; border-width: 8px; border-top-width: 28px; }
+  .device:not(.phone)::before { display: none; }
+  .phone::before { content: ""; position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 120px; height: 22px; background: #1d2433; border-radius: 0 0 14px 14px; z-index: 1; }
+  .device iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .phone-empty { display: grid; place-items: center; height: 100%; color: var(--muted); text-align: center; padding: 30px; font-size: 13px; background: repeating-linear-gradient(45deg, #f6f8fb 0 10px, #fff 10px 20px); }
+  .phone-empty[hidden] { display: none; }
+  pre.code { background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 8px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.5; margin: 0; white-space: pre; }
+  .code-actions { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  ul.checks { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+  ul.checks li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .mark { font-weight: 700; width: 44px; flex: none; font-size: 12px; }
+  .mark.pass { color: var(--nj-green); } .mark.fail { color: var(--nj-red); } .mark.warn { color: var(--nj-amber); }
+  .checks .name { font-weight: 600; } .checks .detail { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f6f8fb; font-size: 12px; color: var(--muted); }
+  td.id { font-family: var(--mono); font-size: 12px; }
+  .status-ok { color: var(--nj-green); font-weight: 600; } .status-err { color: var(--nj-red); font-weight: 600; }
+
+  .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #1d2433; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; z-index: 5; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">NJ</div>
+    <h1>NJ Canvas AI Studio</h1>
+  </div>
+  <div class="top-tools">
+    <button type="button" class="hbtn" id="newChat">+ New chat</button>
+    <label class="switch"><input type="checkbox" id="demoMode" checked> Demo mode</label>
+    <div class="api-url">
+      <label for="apiBase">API</label>
+      <input type="text" id="apiBase" value="http://localhost:8000" disabled spellcheck="false" autocomplete="off">
+    </div>
+    <span class="pill" id="connPill" role="status">Demo data</span>
+  </div>
+</header>
+
+<main>
+  <!-- ================= LEFT: chat with the agent ================= -->
+  <section class="chat" aria-label="Chat with the agent">
+    <div class="chat-head">
+      <div><label for="project">Project</label><input type="text" id="project" value="EVA" autocomplete="off"></div>
+      <div><label for="screenType">Screen type</label>
+        <select id="screenType"><option>Report screen</option><option>Form / data entry</option><option>Dashboard</option><option>List + detail</option></select></div>
+      <div><label for="typography">Typography</label>
+        <select id="typography"><option value="standard">Standard</option><option value="compact">Compact</option></select></div>
+    </div>
+
+    <div class="msgs" id="msgs" role="log" aria-live="polite" aria-label="Messages"></div>
+
+    <div class="composer" id="composer">
+      <form id="composerForm" novalidate>
+        <label class="sr-only" for="input">Message</label>
+        <textarea id="input" rows="2" placeholder="Paste the BRD text, or attach a file…"></textarea>
+        <div class="bar">
+          <button type="button" class="iconbtn" id="attachBtn" aria-label="Attach BRD file (PDF, DOCX or TXT)" title="Attach BRD file">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.5l-8.5 8.5a5 5 0 01-7-7L14 5.5a3.5 3.5 0 015 5L10.5 19a2 2 0 01-3-3L15 8.5"/></svg>
+          </button>
+          <input type="file" id="fileInput" accept=".pdf,.docx,.txt,.md" class="sr-only" tabindex="-1">
+          <div id="attached"></div>
+          <button type="submit" class="send" id="sendBtn" aria-label="Send">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </form>
+      <p class="hint">Enter to send, Shift+Enter for a new line. Remove client personal data (names, PAN, phone) first.</p>
+    </div>
+  </section>
+
+  <!-- ================= RIGHT: output ================= -->
+  <section class="out" aria-label="Output">
+    <div class="out-head">
+      <div class="tabs" role="tablist" aria-label="Output views">
+        <button class="tab" role="tab" id="tab-preview" aria-controls="p-preview" aria-selected="true">Preview</button>
+        <button class="tab" role="tab" id="tab-code" aria-controls="p-code" aria-selected="false" tabindex="-1">Code</button>
+        <button class="tab" role="tab" id="tab-checks" aria-controls="p-checks" aria-selected="false" tabindex="-1">Checks <span class="badge" id="checksBadge">–</span></button>
+        <button class="tab" role="tab" id="tab-flutter" aria-controls="p-flutter" aria-selected="false" tabindex="-1">Flutter</button>
+        <button class="tab" role="tab" id="tab-logs" aria-controls="p-logs" aria-selected="false" tabindex="-1">History</button>
+      </div>
+      <div class="vsel" id="vselWrap" hidden><label for="versionSel">Version</label><select id="versionSel"></select></div>
+    </div>
+
+    <div class="tabpanel" role="tabpanel" id="p-preview" aria-labelledby="tab-preview">
+      <div class="preview-bar">
+        <div class="devices" role="group" aria-label="Preview size">
+          <button type="button" data-dev="phone" aria-pressed="true">Phone</button>
+          <button type="button" data-dev="tablet" aria-pressed="false">Tablet</button>
+          <button type="button" data-dev="desktop" aria-pressed="false">Desktop</button>
+        </div>
+        <div class="meta" id="runMeta"></div>
+      </div>
+      <div class="stage" id="stage">
+        <div class="device phone" id="device">
+          <div class="phone-empty" id="phoneEmpty">Your screen will appear here.<br>Send a BRD in the chat to start.</div>
+          <iframe id="frame" title="Generated screen preview" sandbox="allow-scripts" hidden></iframe>
+        </div>
+      </div>
+    </div>
+
+    <div class="tabpanel" role="tabpanel" id="p-code" aria-labelledby="tab-code" hidden>
+      <div class="empty" id="codeEmpty"><strong>No HTML yet</strong>The generated HTML will show here.</div>
+      <div id="codeBody" hidden>
+        <div class="code-actions">
+          <button type="button" class="btn secondary small" id="copyHtml">Copy HTML</button>
+          <button type="button" class="btn secondary small" id="dlHtml">Download .html</button>
+        </div>
+        <pre class="code" id="htmlCode" tabindex="0" aria-label="Generated HTML code"></pre>
+      </div>
+    </div>
+
+    <div class="tabpanel" role="tabpanel" id="p-checks" aria-labelledby="tab-checks" hidden>
+      <div class="empty" id="checksEmpty"><strong>No checks yet</strong>The validator runs on every generated screen.</div>
+      <ul class="checks" id="checksList" hidden></ul>
+    </div>
+
+    <div class="tabpanel" role="tabpanel" id="p-flutter" aria-labelledby="tab-flutter" hidden>
+      <div class="empty" id="flutterEmpty"><strong>No Dart code yet</strong>Click "Convert to Flutter" on a version in the chat.</div>
+      <div id="flutterBody" hidden>
+        <div class="code-actions">
+          <button type="button" class="btn secondary small" id="copyDart">Copy Dart</button>
+          <button type="button" class="btn secondary small" id="dlDart">Download .dart</button>
+        </div>
+        <pre class="code" id="dartCode" tabindex="0" aria-label="Generated Dart code"></pre>
+      </div>
+    </div>
+
+    <div class="tabpanel" role="tabpanel" id="p-logs" aria-labelledby="tab-logs" hidden>
+      <div class="code-actions">
+        <button type="button" class="btn secondary small" id="refreshLogs">Refresh</button>
+        <button type="button" class="btn secondary small" id="exportLogs">Export run_history.json</button>
+      </div>
+      <div id="logsStatus" role="status" class="hint" style="font-size:12px;margin-bottom:8px"></div>
+      <div class="table-wrap">
+        <table id="logsTable" hidden>
+          <thead><tr><th scope="col">Run id</th><th scope="col">Time</th><th scope="col">Step</th><th scope="col">Project</th><th scope="col">Seconds</th><th scope="col">Result</th></tr></thead>
+          <tbody id="logsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+{
+/* =====================================================================
+   Helpers
+   ===================================================================== */
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// A pause the Stop button can cancel (used by Demo mode).
+const wait = (ms) => new Promise((res, rej) => {
+  const t = setTimeout(res, ms);
+  state.cancelWait = () => { clearTimeout(t); rej(new Error('Stopped. Send a message when you are ready.')); };
+});
+
+// Everything the app remembers.
+const state = {
+  stage: 'brd',     // 'brd' -> 'answers' -> 'built'
+  busy: false,      // true while waiting for the agent
+  file: null,       // attached BRD file
+  brdText: '',      // the BRD text that was sent
+  answers: [],      // [{question, answer}]
+  extraNotes: '',   // anything typed in the chat while questions are open
+  versions: [],     // [{run_id, html, checks, seconds, note}]
+  current: -1,      // version shown on the right
+  dart: null,
+  analysis: null,   // summary + questions from the agent
+  approved: -1,     // index of the approved version (-1 = none)
+  localLogs: [],    // run history in Demo mode
+  lastLogs: [],
+};
+
+const isDemo = () => $('demoMode').checked;
+const apiBase = () => $('apiBase').value.replace(/\/+$/, '');
+
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+// Remove ```html ... ``` fences the model sometimes adds (rule from the spec).
+const stripFences = (t) => String(t || '').replace(/^\s*```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '').trim();
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copied'); }
+  catch { toast('Copy failed. Select the code and press Ctrl+C.'); }
+}
+
+/* =====================================================================
+   Chat rendering
+   ===================================================================== */
+const msgs = $('msgs');
+function scrollDown() { msgs.scrollTop = msgs.scrollHeight; }
+
+// Add a message. `html` must already be safe (use esc() for any user/model text).
+function addMsg(role, html, extraClass = '') {
+  const m = document.createElement('div');
+  m.className = `msg ${role} ${extraClass}`;
+  m.innerHTML = `<div class="avatar" aria-hidden="true">${role === 'agent' ? 'AI' : 'You'}</div><div class="bubble">${role === 'agent' ? '<div class="who">NJ Agent</div>' : ''}${html}</div>`;
+  msgs.append(m); scrollDown();
+  return m;
+}
+// The agent's plan for each job. The backend does one call, so the steps move on a timer
+// to show progress; the last step only finishes when the answer really arrives.
+const PLANS = {
+  analyze: ['Reading the BRD', 'Finding screens, fields and actions', 'Checking what is unclear', 'Writing questions'],
+  build:   ['Collecting BRD and your answers', 'Applying NJ design rules', 'Writing the HTML screen', 'Running validator checks'],
+  change:  ['Reading your change', 'Updating the current version', 'Running validator checks'],
+  flutter: ['Reading the approved HTML', 'Mapping to Flutter widgets', 'Writing Dart code'],
+};
+// "Agent is working" bubble with a live step list and a timer.
+// Returns finish(ok): ok=true keeps a short "done" summary, ok=false removes the bubble.
+function typing(planName) {
+  const steps = PLANS[planName];
+  const m = addMsg('agent', `
+    <div class="typing"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="now">${esc(steps[0])}…</span><span class="secs">0 s</span></div>
+    <ol class="plan">${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`, 'working');
+  const items = [...m.querySelectorAll('.plan li')];
+  const t0 = Date.now();
+  let step = 0;
+  const show = () => items.forEach((li, n) => { li.className = n < step ? 'done' : n === step ? 'active' : ''; });
+  show();
+  const tick = setInterval(() => {
+    const secs = Math.floor((Date.now() - t0) / 1000);
+    m.querySelector('.secs').textContent = secs + ' s';
+    // move to the next step every ~1.5 s (demo) or ~8 s (real Qwen), but never past the last one
+    const every = isDemo() ? 650 : 8000;
+    const target = Math.min(steps.length - 1, Math.floor((Date.now() - t0) / every));
+    if (target !== step) { step = target; show(); m.querySelector('.now').textContent = steps[step] + '…'; }
+  }, 250);
+  return (ok) => {
+    clearInterval(tick);
+    if (!ok) { m.remove(); return; }
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    m.classList.remove('working'); m.classList.add('worked');
+    m.querySelector('.bubble').innerHTML = `<details><summary>✓ Worked for ${secs} s · ${steps.length} steps</summary><ol class="plan">${steps.map(s => `<li class="done">${esc(s)}</li>`).join('')}</ol></details>`;
+  };
+}
+function agentError(message, retry) {
+  if (message.startsWith('Stopped')) { addMsg('agent', '<p>⏹ Stopped. Nothing was changed. Send a message when you are ready.</p>'); return; }
+  const m = addMsg('agent', `<p><b>Something went wrong.</b></p><p>${esc(message)}</p>${retry ? '<div class="row" style="margin-top:8px"><button type="button" class="btn small">Try again</button></div>' : ''}`, 'error');
+  if (retry) m.querySelector('button').onclick = (e) => { e.target.disabled = true; retry(); };
+}
+
+function welcome() {
+  const m = addMsg('agent', `
+    <p>Hi! I turn a BRD or SRS into an NJ-styled screen prototype.</p>
+    <p>Paste the requirement text below, or attach a PDF, DOCX or TXT file with the clip button. I'll ask a few questions, then build the screen.</p>
+    <div class="suggest"><button type="button" class="chip" data-sample="eva">Try sample: EVA Valuation Report</button><button type="button" class="chip" data-sample="ins">Try sample: Insurance Policy Report</button></div>`);
+  m.querySelectorAll('[data-sample]').forEach(b => b.onclick = () => {
+    if (state.stage !== 'brd') { toast('Start a new chat to try another BRD.'); return; }
+    const s = SAMPLES[b.dataset.sample];
+    $('project').value = s.project; $('screenType').value = s.type;
+    input.value = s.text; autoGrow(); input.focus();
+  });
+}
+
+/* =====================================================================
+   Composer: typing, attach, send
+   ===================================================================== */
+const input = $('input');
+function autoGrow() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 200) + 'px'; }
+input.addEventListener('input', autoGrow);
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composerForm').requestSubmit(); }
+});
+
+$('attachBtn').onclick = () => $('fileInput').click();
+$('fileInput').onchange = (e) => setFile(e.target.files[0]);
+const comp = $('composer');
+['dragenter', 'dragover'].forEach(ev => comp.addEventListener(ev, e => { e.preventDefault(); comp.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => comp.addEventListener(ev, e => { e.preventDefault(); comp.classList.remove('over'); }));
+comp.addEventListener('drop', e => setFile(e.dataTransfer.files[0]));
+
+function setFile(file) {
+  if (!file) return;
+  if (state.stage !== 'brd') { toast('Start a new chat to send another BRD.'); return; }
+  if (!/\.(pdf|docx|txt|md)$/i.test(file.name)) { toast('Please choose a PDF, DOCX or TXT file.'); return; }
+  if (file.size > 20 * 1024 * 1024) { toast('The file is bigger than 20 MB.'); return; }
+  state.file = file;
+  $('attached').innerHTML = `<div class="attached"><span>📎 ${esc(file.name)}</span><button type="button" aria-label="Remove ${esc(file.name)}">✕</button></div>`;
+  $('attached').querySelector('button').onclick = () => { state.file = null; $('fileInput').value = ''; $('attached').innerHTML = ''; $('attachBtn').focus(); };
+}
+
+function placeholderFor(stage) {
+  return stage === 'brd' ? 'Paste the BRD text, or attach a file…'
+    : stage === 'answers' ? 'Answer in the form above, or type extra notes here…'
+    : 'Ask for a change, e.g. "Move XIRR to the first card"';
+}
+// While the agent works, the Send button turns into a Stop button.
+const SEND_ICON = $('sendBtn').innerHTML;
+const STOP_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect width="14" height="14" rx="2" fill="currentColor"/></svg>';
+function setBusy(on) {
+  state.busy = on;
+  const b = $('sendBtn');
+  b.innerHTML = on ? STOP_ICON : SEND_ICON;
+  b.setAttribute('aria-label', on ? 'Stop the agent' : 'Send');
+  b.classList.toggle('stop', on);
+  input.placeholder = on ? 'The agent is working… (click ■ to stop)' : placeholderFor(state.stage);
+}
+function stopAgent() {
+  if (state.ctrl) state.ctrl.abort('user');
+  if (state.cancelWait) state.cancelWait();
+}
+
+$('composerForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (state.busy) { stopAgent(); return; }
+  const text = input.value.trim();
+  if (state.stage === 'brd') {
+    if (!text && !state.file) { toast('Paste the BRD text or attach a file.'); input.focus(); return; }
+    if (!$('project').value.trim()) { toast('Enter a project name at the top.'); $('project').focus(); return; }
+    const fileHtml = state.file ? `<div class="file-chip">📎 ${esc(state.file.name)}</div>\n` : '';
+    const m = addMsg('user', fileHtml + esc(text || '(BRD attached)'));
+    m.querySelector('.bubble').classList.toggle('long', text.length > 400);
+    state.brdText = text;
+    $('attached').innerHTML = '';
+    clearComposer();
+    analyze();
+  } else if (state.stage === 'answers') {
+    if (!text) return;
+    addMsg('user', esc(text));
+    state.extraNotes = (state.extraNotes + '\n' + text).trim();
+    clearComposer();
+    addMsg('agent', '<p>Noted, I\'ll use that too. Fill the questions above (or skip them) and click <b>Generate screen</b>.</p>');
+  } else {
+    if (!text) return;
+    addMsg('user', esc(text));
+    clearComposer();
+    generate(text);
+  }
+});
+function clearComposer() { input.value = ''; autoGrow(); }
+
+/* =====================================================================
+   API layer: real backend or demo data
+   ===================================================================== */
+async function callApi(path, options = {}) {
+  const ctrl = new AbortController();
+  state.ctrl = ctrl;                                                   // so the Stop button can cancel it
+  const timer = setTimeout(() => ctrl.abort('timeout'), 5 * 60 * 1000); // Qwen can be slow: wait up to 5 min
+  let res;
+  try { res = await fetch(apiBase() + path, { ...options, signal: ctrl.signal }); }
+  catch (e) {
+    throw new Error(ctrl.signal.aborted && ctrl.signal.reason === 'user' ? 'Stopped. Send a message when you are ready.'
+      : ctrl.signal.aborted ? 'The server took more than 5 minutes. Try again, or check the Qwen server.'
+      : `I can't reach the backend at ${apiBase()}. Is "uvicorn main:app" running? Or switch on Demo mode at the top.`);
+  } finally { clearTimeout(timer); }
+  let data = null;
+  try { data = await res.json(); } catch { /* not JSON */ }
+  if (!res.ok) {
+    const d = data && (data.detail || data.error);
+    throw new Error(d ? `Server error: ${typeof d === 'string' ? d : JSON.stringify(d)}` : `Server error ${res.status}`);
+  }
+  return data;
+}
+const json = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const api = {
+  analyze(form) {
+    if (isDemo()) return demo.analyze(form);
+    const body = new FormData();
+    body.append('project', form.project); body.append('screen_type', form.screenType); body.append('brd_text', form.brdText);
+    if (form.file) body.append('file', form.file);
+    return callApi('/api/analyze-brd', { method: 'POST', body });
+  },
+  generate(p) { return isDemo() ? demo.generate(p) : callApi('/api/generate-ui', json(p)); },
+  toFlutter(p) { return isDemo() ? demo.toFlutter(p) : callApi('/api/to-flutter', json(p)); },
+  logs() { return isDemo() ? Promise.resolve({ runs: state.localLogs.slice().reverse() }) : callApi('/api/logs'); },
+};
+
+/* =====================================================================
+   Stage 1: analyze the BRD
+   ===================================================================== */
+async function analyze() {
+  setBusy(true);
+  const done = typing('analyze');
+  try {
+    const data = await api.analyze({ project: $('project').value.trim(), screenType: $('screenType').value, brdText: state.brdText, file: state.file });
+    done(true);
+    state.analysis = data;
+    showQuestions(data);
+    save();
+  } catch (err) { done(false); agentError(err.message, analyze); }
+  finally { setBusy(false); refreshLogs(); }
+}
+
+function showQuestions(data) {
+  state.stage = 'answers';
+  const qs = (data.questions || []).map(q => typeof q === 'string' ? { question: q } : q);
+  const m = addMsg('agent', `
+    <p>Here's what I understood:</p>
+    <div class="summary">${esc(data.summary || '(No summary returned)')}</div>
+    <p>A few questions before I build. Leave any blank and I'll decide.</p>
+    <form novalidate><fieldset>
+      ${qs.map((q, i) => `<div class="q">
+        <label for="qa${i}">${i + 1}. ${esc(q.question)}</label>
+        <input type="text" id="qa${i}" data-q="${esc(q.question)}" autocomplete="off">
+        ${q.suggestion ? `<div class="sugs"><button type="button" class="chip" data-fill="qa${i}">${esc(q.suggestion)}</button></div>` : ''}
+      </div>`).join('')}
+      <div class="row" style="margin-top:12px"><button type="submit" class="btn">Generate screen</button><button type="button" class="btn secondary" data-all>Use all suggestions</button></div>
+    </fieldset></form>`);
+  const form = m.querySelector('form');
+  form.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { $(b.dataset.fill).value = b.textContent; });
+  form.querySelector('[data-all]').onclick = () => form.querySelectorAll('[data-fill]').forEach(b => { if (!$(b.dataset.fill).value) $(b.dataset.fill).value = b.textContent; });
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (state.busy) return;
+    state.answers = [...form.querySelectorAll('input[data-q]')].map(i => ({ question: i.dataset.q, answer: i.value.trim() }));
+    form.querySelector('fieldset').disabled = true;   // answers are locked once sent
+    const answered = state.answers.filter(a => a.answer).length;
+    addMsg('user', esc(`Answered ${answered} of ${state.answers.length} questions. Build it.`));
+    save();
+    generate('');
+  };
+  setBusy(false);
+  const first = form.querySelector('input'); if (first) first.focus();
+}
+
+/* =====================================================================
+   Stage 2/3: generate a screen (first version, or a change)
+   ===================================================================== */
+async function generate(refinement) {
+  setBusy(true);
+  const done = typing(refinement ? 'change' : 'build');
+  const prev = state.current >= 0 ? state.versions[state.current] : null;
+  try {
+    const answers = state.answers.slice();
+    if (state.extraNotes) answers.push({ question: 'Extra notes from the user', answer: state.extraNotes });
+    const data = await api.generate({
+      project: $('project').value.trim(), screen_type: $('screenType').value, brd_text: state.brdText,
+      answers, typography_mode: $('typography').value,
+      refinement: refinement || null, previous_html: refinement && prev ? prev.html : null,
+    });
+    const html = stripFences(data.html);
+    if (!html) throw new Error('The model returned an empty screen.');
+    state.versions.push({ run_id: data.run_id, html, checks: data.checks || [], seconds: data.time_seconds ?? data.seconds, note: refinement || 'First version' });
+    state.stage = 'built';
+    done(true);
+    if (state.versions.length > 20) toast('Tip: start a new chat after many versions to keep things fast.');
+    versionMessage(state.versions.length - 1);
+    showVersion(state.versions.length - 1);
+    selectTab('tab-preview');
+    save();
+  } catch (err) { done(false); agentError(err.message, () => generate(refinement)); }
+  finally { setBusy(false); refreshLogs(); }
+}
+
+// Agent message with a small card for the new version.
+// Quick change ideas shown under the newest version (one click = one change request).
+const QUICK = {
+  eva: ['Add a search bar for schemes', 'Add a small trend chart above holdings', 'Show gain % in the summary cards', 'Add an empty state for no holdings'],
+  ins: ['Add a search bar for policies', 'Add a "Renew now" button on due policies', 'Group policies under Life / Health / Motor headings', 'Add an empty state for no policies'],
+};
+function askChange(text) {
+  if (state.busy) { toast('Wait for the agent to finish, or click ■ to stop.'); return; }
+  addMsg('user', esc(text));
+  generate(text);
+}
+
+// Agent message with a small card for the new version.
+function versionMessage(i) {
+  const v = state.versions[i];
+  const pass = v.checks.filter(c => c.status === 'pass').length;
+  const issues = v.checks.filter(c => c.status !== 'pass');
+  const ideas = QUICK[isInsurance(state.brdText + $('project').value) ? 'ins' : 'eva'];
+  const m = addMsg('agent', `
+    <p>${i === 0 ? 'Your screen is ready. It\'s in the preview on the right.' : 'Done. I made a new version with your change.'}</p>
+    <div class="vcard" data-v="${i}">
+      <div class="vt"><span>Version ${i + 1} <span class="approved-tag" hidden>✓ Approved</span></span><span class="badge ${issues.some(c => c.status === 'fail') ? 'bad' : issues.length ? 'warn' : 'ok'}">${pass}/${v.checks.length} checks</span></div>
+      <div class="vm">${v.seconds != null ? Number(v.seconds).toFixed(1) + ' s · ' : ''}${esc(v.run_id || '')}</div>
+      ${issues.length ? `<div class="issues"><p>⚠ ${issues.length} check${issues.length > 1 ? 's' : ''} need${issues.length > 1 ? '' : 's'} a look:</p><ul>${issues.map(c => `<li><b>${esc(c.name)}</b>${c.detail ? ': ' + esc(c.detail) : ''}</li>`).join('')}</ul><button type="button" class="btn small fix" data-act="fix">Fix ${issues.length > 1 ? 'these' : 'this'} for me</button></div>` : ''}
+      <div class="row">
+        <button type="button" class="btn secondary small" data-act="view">View</button>
+        <button type="button" class="btn secondary small" data-act="approve">Approve</button>
+        <button type="button" class="btn small" data-act="flutter">Convert to Flutter</button>
+      </div>
+    </div>
+    <div class="quick"><p style="margin:10px 0 4px;font-size:12px;color:var(--muted)">Try a change, or type your own below:</p>
+    <div class="suggest">${ideas.map(t => `<button type="button" class="chip">${esc(t)}</button>`).join('')}</div></div>`);
+  // Only the newest version keeps its quick-change chips.
+  msgs.querySelectorAll('.quick').forEach(q => { if (!m.contains(q)) q.remove(); });
+  m.querySelectorAll('.quick .chip').forEach(c => c.onclick = () => askChange(c.textContent));
+  m.querySelector('[data-act=view]').onclick = () => { showVersion(i); selectTab('tab-preview'); };
+  m.querySelector('[data-act=approve]').onclick = () => approve(i);
+  m.querySelector('[data-act=flutter]').onclick = (e) => askFlutter(i, e.currentTarget);
+  const fix = m.querySelector('[data-act=fix]');
+  if (fix) fix.onclick = () => askChange('Fix the validator issues: ' + issues.map(c => c.name + (c.detail ? ' (' + c.detail + ')' : '')).join('; '));
+  markApproved();
+}
+
+// Approve = mark this version as the one to hand over (spec: "Promote = mark version approved").
+// The backend promote route comes later; for now it is kept in this browser.
+function approve(i) {
+  state.approved = state.approved === i ? -1 : i;
+  markApproved();
+  if (state.current === i) showVersion(i);
+  toast(state.approved === i ? `Version ${i + 1} approved` : 'Approval removed');
+  save();
+}
+function markApproved() {
+  msgs.querySelectorAll('.vcard').forEach(card => {
+    const on = Number(card.dataset.v) === state.approved;
+    card.classList.toggle('is-approved', on);
+    card.querySelector('.approved-tag').hidden = !on;
+    card.querySelector('[data-act=approve]').textContent = on ? 'Unapprove' : 'Approve';
+  });
+}
+
+function showVersion(i) {
+  state.current = i;
+  const v = state.versions[i];
+  $('phoneEmpty').hidden = true; $('frame').hidden = false;
+  $('frame').srcdoc = v.html;                 // sandboxed iframe: the HTML cannot touch this page
+  $('codeEmpty').hidden = true; $('codeBody').hidden = false;
+  $('htmlCode').textContent = v.html;
+  const pass = v.checks.filter(c => c.status === 'pass').length;
+  $('runMeta').innerHTML = [['Version', `${i + 1} of ${state.versions.length}`], ['Run', v.run_id || '–'], ['Time', v.seconds != null ? Number(v.seconds).toFixed(1) + ' s' : '–'], ['Checks', `${pass}/${v.checks.length}`]]
+    .map(([k, val]) => `<span>${k}: <b>${esc(val)}</b></span>`).join('') + (state.approved === i ? '<span class="appr">✓ Approved</span>' : '');
+  renderChecks(v.checks);
+  $('vselWrap').hidden = false;
+  $('versionSel').innerHTML = state.versions.map((x, n) => `<option value="${n}">v${n + 1}${state.approved === n ? ' ✓' : ''}: ${esc(x.note.slice(0, 40))}</option>`).join('');
+  $('versionSel').value = i;
+}
+$('versionSel').onchange = (e) => showVersion(Number(e.target.value));
+
+function renderChecks(checks) {
+  const list = $('checksList');
+  $('checksEmpty').hidden = checks.length > 0; list.hidden = checks.length === 0;
+  list.innerHTML = checks.map(c => {
+    const s = ['pass', 'fail', 'warn'].includes(String(c.status).toLowerCase()) ? String(c.status).toLowerCase() : 'warn';
+    return `<li><span class="mark ${s}">${s.toUpperCase()}</span><div><div class="name">${esc(c.name)}</div><div class="detail">${esc(c.detail)}</div></div></li>`;
+  }).join('');
+  const fails = checks.filter(c => c.status === 'fail').length;
+  const b = $('checksBadge');
+  b.textContent = checks.length ? (fails ? `${fails} fail` : 'ok') : '–';
+  b.className = 'badge ' + (checks.length ? (fails ? 'bad' : 'ok') : '');
+}
+
+$('copyHtml').onclick = () => copy(state.versions[state.current].html);
+$('dlHtml').onclick = () => download(`${($('project').value.trim() || 'screen').replace(/\s+/g, '_')}_v${state.current + 1}.html`, state.versions[state.current].html, 'text/html');
+
+/* =====================================================================
+   Flutter conversion (Phase 2)
+   ===================================================================== */
+function askFlutter(i, btn) {
+  btn.disabled = true;
+  const suggested = ($('project').value.trim() + '_' + $('screenType').value.split(' ')[0]).toLowerCase().replace(/[^a-z0-9]+/g, '_') + '.dart';
+  const m = addMsg('agent', `
+    <p>I'll convert <b>version ${i + 1}</b> to Flutter. What should the Dart file be called?</p>
+    <form novalidate class="row">
+      <label class="sr-only" for="dart${i}">Dart file name</label>
+      <input type="text" id="dart${i}" value="${esc(suggested)}" spellcheck="false" autocomplete="off" style="flex:1 1 160px;width:auto">
+      <button type="submit" class="btn small">Convert</button>
+    </form>
+    <p class="err" style="color:var(--nj-red);font-size:12px;margin-top:6px" role="alert"></p>`);
+  const form = m.querySelector('form');
+  form.querySelector('input').focus();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (state.busy) return;
+    const name = form.querySelector('input').value.trim();
+    if (!/^[a-z0-9_]+\.dart$/.test(name)) { m.querySelector('.err').textContent = 'Use lower_snake_case ending in .dart, e.g. eva_report.dart'; return; }
+    m.querySelector('.err').textContent = '';
+    form.querySelectorAll('input,button').forEach(x => x.disabled = true);
+    setBusy(true);
+    const done = typing('flutter');
+    try {
+      const data = await api.toFlutter({ html: state.versions[i].html, file_name: name });
+      state.dart = { name, dart: stripFences(data.dart_code || data.dart) };
+      $('flutterEmpty').hidden = true; $('flutterBody').hidden = false; $('dartCode').textContent = state.dart.dart;
+      done(true);
+      const r = addMsg('agent', `<p>Flutter code is ready: <b>${esc(name)}</b>.</p><div class="row"><button type="button" class="btn secondary small">Open Flutter tab</button></div>`);
+      r.querySelector('button').onclick = () => selectTab('tab-flutter');
+      selectTab('tab-flutter');
+      btn.disabled = false;
+    } catch (err) { done(false); agentError(err.message); form.querySelectorAll('input,button').forEach(x => x.disabled = false); }
+    finally { setBusy(false); refreshLogs(); }
+  };
+}
+$('copyDart').onclick = () => copy(state.dart.dart);
+$('dlDart').onclick = () => download(state.dart.name, state.dart.dart, 'text/plain');
+
+/* =====================================================================
+   Run history
+   ===================================================================== */
+async function refreshLogs() {
+  $('logsStatus').textContent = 'Loading…';
+  try {
+    const data = await api.logs();
+    const runs = Array.isArray(data) ? data : (data.runs || []);
+    $('logsBody').innerHTML = runs.map(r => `<tr${r.error ? ` title="${esc(r.error)}"` : ''}>
+      <td class="id">${esc(r.run_id)}</td><td>${r.time ? esc(new Date(r.time).toLocaleString()) : '–'}</td><td>${esc(r.step)}</td><td>${esc(r.project)}</td>
+      <td>${r.seconds != null ? esc(Number(r.seconds).toFixed(1)) : '–'}</td><td class="${r.ok === false ? 'status-err' : 'status-ok'}">${r.ok === false ? 'Error' : 'OK'}</td></tr>`).join('');
+    $('logsTable').hidden = runs.length === 0;
+    $('logsStatus').textContent = runs.length ? `${runs.length} run(s)` : 'No runs yet. Every analyze, generate and convert is saved here.';
+    state.lastLogs = runs;
+  } catch (err) {
+    $('logsTable').hidden = true;
+    $('logsStatus').textContent = 'Could not load run history: ' + err.message;
+  }
+}
+$('refreshLogs').onclick = refreshLogs;
+$('exportLogs').onclick = () => download('run_history.json', JSON.stringify(state.lastLogs, null, 2), 'application/json');
+
+/* =====================================================================
+   Tabs (arrow keys move between tabs)
+   ===================================================================== */
+const tabs = [...document.querySelectorAll('[role=tab]')];
+function selectTab(id) {
+  tabs.forEach(t => {
+    const on = t.id === id;
+    t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1;
+    $(t.getAttribute('aria-controls')).hidden = !on;
+  });
+  if (id === 'tab-logs') refreshLogs();
+}
+tabs.forEach((t, i) => {
+  t.onclick = () => selectTab(t.id);
+  t.onkeydown = (e) => {
+    const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!d) return;
+    const n = tabs[(i + d + tabs.length) % tabs.length]; selectTab(n.id); n.focus();
+  };
+});
+
+/* =====================================================================
+   New chat + Demo mode switch
+   ===================================================================== */
+// If there is work on screen, the first click asks, the second click (within 4 s) clears.
+$('newChat').onclick = () => {
+  const b = $('newChat');
+  if (state.busy) { toast('Wait for the agent to finish first.'); return; }
+  if (msgs.children.length > 1 && !b.dataset.armed) {
+    b.dataset.armed = '1'; b.textContent = 'Click again to clear chat';
+    setTimeout(() => { delete b.dataset.armed; b.textContent = '+ New chat'; }, 4000);
+    return;
+  }
+  delete b.dataset.armed; b.textContent = '+ New chat';
+  resetChat();
+};
+function resetChat() {
+  Object.assign(state, { stage: 'brd', file: null, fileName: null, brdText: '', analysis: null, answers: [], extraNotes: '', versions: [], current: -1, approved: -1, dart: null });
+  try { localStorage.removeItem(STORE); } catch { /* ignore */ }
+  msgs.innerHTML = ''; $('attached').innerHTML = ''; $('fileInput').value = '';
+  $('phoneEmpty').hidden = false; $('frame').hidden = true; $('frame').removeAttribute('srcdoc');
+  $('codeEmpty').hidden = false; $('codeBody').hidden = true;
+  $('flutterEmpty').hidden = false; $('flutterBody').hidden = true;
+  $('runMeta').innerHTML = ''; $('vselWrap').hidden = true; renderChecks([]);
+  setBusy(false); selectTab('tab-preview'); welcome(); input.focus();
+}
+
+$('demoMode').onchange = () => {
+  const d = isDemo(); $('apiBase').disabled = d;
+  const pill = $('connPill');
+  if (d) { pill.textContent = 'Demo data'; pill.className = 'pill'; refreshLogs(); return; }
+  pill.textContent = 'Checking…'; pill.className = 'pill';
+  callApi('/api/logs').then(() => { pill.textContent = 'Backend connected'; pill.className = 'pill ok'; refreshLogs(); })
+    .catch(() => { pill.textContent = 'Backend offline'; pill.className = 'pill bad'; refreshLogs(); });
+};
+$('apiBase').onchange = () => $('demoMode').onchange();
+
+/* =====================================================================
+   DEMO DATA (used only when "Demo mode" is on)
+   ===================================================================== */
+const SAMPLES = {
+  eva: { project: 'EVA', type: 'Report screen',
+    text: 'EVA Valuation Report\nThe partner wants to see the valuation of a client portfolio on a given date.\nShow: total current value, invested amount, absolute gain and XIRR.\nShow scheme-wise holdings with units, NAV and current value.\nFilters: valuation date, asset class (Equity, Debt, Hybrid).\nThe partner can download the report as PDF and share it.' },
+  ins: { project: 'Insurance Desk', type: 'Report screen',
+    text: 'Insurance Desk Policy Report\nShow all policies of a client grouped by type (Life, Health, Motor).\nFor each policy: insurer, policy number, sum assured, premium, due date and status.\nHighlight policies with premium due in the next 30 days.\nFilter by policy type and status. Allow export to Excel.' },
+};
+function demoLog(step, project, seconds) {
+  const r = { run_id: 'run_' + Date.now().toString(36), time: new Date().toISOString(), step, project, seconds, ok: true };
+  state.localLogs.push(r); return r.run_id;
+}
+const isInsurance = (t) => /insurance|policy/i.test(t);
+const demo = {
+  async analyze(form) {
+    await wait(2400);
+    demoLog('analyze-brd', form.project, 2.4);
+    return isInsurance(form.brdText + form.project + (form.file ? form.file.name : '')) ? {
+      summary: 'A report listing a client\'s insurance policies by type, with premium due dates, status and export to Excel.',
+      questions: [
+        { question: 'Group policies in tabs (Life / Health / Motor) or one list with a filter?', suggestion: 'Tabs' },
+        { question: 'How should "premium due in 30 days" be highlighted?', suggestion: 'Orange chip on the card' },
+        { question: 'Which 3 numbers go in the summary cards at the top?', suggestion: 'Sum assured, annual premium, due soon' },
+        { question: 'Should filters open in a bottom sheet?', suggestion: 'Yes' },
+      ],
+    } : {
+      summary: 'A valuation report for a client portfolio on a chosen date: totals (value, invested, gain, XIRR), scheme-wise holdings, filters and PDF download.',
+      questions: [
+        { question: 'Which 3 numbers go in the summary cards at the top?', suggestion: 'Current value, invested, XIRR' },
+        { question: 'Show holdings as cards or as a table?', suggestion: 'Cards' },
+        { question: 'Should the date and asset filters open in a bottom sheet?', suggestion: 'Yes' },
+        { question: 'Where should the Download PDF action go?', suggestion: 'Top-right of the header' },
+        { question: 'Show gain in green/red, or a neutral colour?', suggestion: 'Green / red' },
+      ],
+    };
+  },
+  async generate(p) {
+    await wait(p.refinement ? 1900 : 2600);
+    const html = buildDemoScreen(isInsurance(p.brd_text + p.project), p.refinement, p.typography_mode);
+    const run_id = demoLog(p.refinement ? 'generate-ui (change)' : 'generate-ui', p.project, p.refinement ? 1.9 : 2.6);
+    return { html: '```html\n' + html + '\n```', run_id, time_seconds: p.refinement ? 1.9 : 2.6, checks: [
+      { name: 'Font sizes 16 / 14 / 12 px', status: 'pass', detail: 'Only 16px, 14px and 12px found.' },
+      { name: '3-column grid', status: 'pass', detail: 'Summary cards use a 3-column grid.' },
+      { name: 'Bottom sheet for filters', status: 'pass', detail: 'Found .bottom-sheet element.' },
+      { name: 'No external assets', status: 'pass', detail: 'No CDN fonts, scripts or images.' },
+      { name: 'NJ colours only', status: p.refinement ? 'pass' : 'warn', detail: p.refinement ? 'All colours are in the NJ palette.' : '1 colour (#fafafa) is close to, but not in, the NJ palette.' },
+    ] };
+  },
+  async toFlutter(p) {
+    await wait(1900);
+    const run_id = demoLog('to-flutter', $('project').value.trim(), 1.9);
+    const cls = p.file_name.replace('.dart', '').split('_').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join('');
+    return { run_id, dart_code: `// ${p.file_name} (demo output - real code comes from Qwen in Phase 2)
+import 'package:flutter/material.dart';
+
+class ${cls} extends StatelessWidget {
+  const ${cls}({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Report', style: TextStyle(fontSize: 16))),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            children: const [
+              _SummaryCard(label: 'Value', value: '₹12.4L'),
+              _SummaryCard(label: 'Invested', value: '₹9.8L'),
+              _SummaryCard(label: 'XIRR', value: '14.2%'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Column(children: [
+          Text(label, style: const TextStyle(fontSize: 12)),
+          Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        ]),
+      ),
+    );
+  }
+}
+` };
+  },
+};
+
+// The fake "generated" screen. Follows the validator rules: 16/14/12px, 3-col grid, bottom sheet, no external assets.
+function buildDemoScreen(isIns, refinement, typo) {
+  const title = isIns ? 'Policy Report' : 'Valuation Report';
+  const cards = isIns ? [['Sum assured', '₹1.2Cr'], ['Premium / yr', '₹86,400'], ['Due soon', '2']] : [['Current value', '₹12.4L'], ['Invested', '₹9.8L'], ['XIRR', '14.2%']];
+  const rows = isIns ? [
+    ['Term Life Plus', 'Life · Policy 4521', '₹1,00,00,000', 'Due 18 Dec', true],
+    ['Family Health Shield', 'Health · Policy 8830', '₹10,00,000', 'Due 2 Jan', true],
+    ['Car Secure', 'Motor · Policy 1290', '₹6,50,000', 'Active', false],
+  ] : [
+    ['Bluechip Equity Fund', 'Equity · 412.5 units · NAV 98.2', '₹40,507', '+18.4%', false],
+    ['Short Term Debt Fund', 'Debt · 1,020 units · NAV 31.4', '₹32,028', '+6.1%', false],
+    ['Balanced Advantage Fund', 'Hybrid · 655 units · NAV 52.7', '₹34,518', '-1.2%', true],
+  ];
+  const big = typo === 'compact' ? 14 : 16;
+  const banner = refinement ? `<div class="note">Changed: ${esc(refinement)}</div>` : '';
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<style>
+  body{margin:0;font-family:"Segoe UI",Arial,sans-serif;font-size:14px;color:#1d2433;background:#f3f5f9}
+  .bar{background:#0b2e59;color:#fff;padding:34px 16px 14px;display:flex;align-items:center;justify-content:space-between}
+  .bar h1{font-size:${big}px;margin:0}
+  .bar button{background:none;border:1px solid #ffffff66;color:#fff;border-radius:6px;font-size:12px;padding:4px 8px}
+  .filters{display:flex;gap:8px;padding:12px 16px}
+  .chip{background:#fff;border:1px solid #d9dee7;border-radius:99px;padding:4px 12px;font-size:12px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:0 16px}
+  .card{background:#fff;border-radius:10px;padding:10px;border:1px solid #d9dee7}
+  .card small{display:block;font-size:12px;color:#5b6475}
+  .card b{font-size:${big}px;color:#0b2e59}
+  h2{font-size:${big}px;margin:16px 16px 8px}
+  .row{background:#fff;margin:0 16px 8px;border-radius:10px;padding:12px;border:1px solid #d9dee7;display:flex;justify-content:space-between;gap:8px}
+  .row .n{font-size:14px;font-weight:600}.row .s{font-size:12px;color:#5b6475}
+  .row .v{text-align:right;font-size:14px;font-weight:600}
+  .up{color:#1b7f4b;font-size:12px}.down{color:#c62828;font-size:12px}.due{color:#f28c28;font-size:12px}
+  .note{margin:12px 16px 0;background:#fff4e8;border-left:4px solid #f28c28;padding:8px;font-size:12px;border-radius:6px}
+  .bottom-sheet{position:fixed;left:0;right:0;bottom:0;background:#fff;border-radius:16px 16px 0 0;box-shadow:0 -4px 16px #0b2e5926;padding:12px 16px 20px;transform:translateY(100%);transition:transform .25s}
+  .bottom-sheet.open{transform:none}
+  .bottom-sheet h3{font-size:${big}px;margin:4px 0 10px}
+  .opt{display:block;padding:10px 0;border-bottom:1px solid #d9dee7;font-size:14px}
+  .apply{width:100%;margin-top:12px;background:#0b2e59;color:#fff;border:0;border-radius:8px;padding:10px;font-size:14px}
+</style></head>
+<body>
+  <div class="bar"><h1>${title}</h1><button>${isIns ? 'Export' : 'PDF'}</button></div>
+  ${banner}
+  <div class="filters"><button class="chip" onclick="document.getElementById('bs').classList.add('open')">${isIns ? 'All types ▾' : '09 Dec 2026 ▾'}</button><button class="chip" onclick="document.getElementById('bs').classList.add('open')">${isIns ? 'Status ▾' : 'All assets ▾'}</button></div>
+  <div class="grid">${cards.map(c => `<div class="card"><small>${c[0]}</small><b>${c[1]}</b></div>`).join('')}</div>
+  <h2>${isIns ? 'Policies' : 'Holdings'}</h2>
+  ${rows.map(r => `<div class="row"><div><div class="n">${r[0]}</div><div class="s">${r[1]}</div></div><div class="v">${r[2]}<br><span class="${isIns ? (r[4] ? 'due' : 'up') : (r[4] ? 'down' : 'up')}">${r[3]}</span></div></div>`).join('')}
+  <div class="bottom-sheet" id="bs"><h3>Filter</h3>
+    ${(isIns ? ['Life', 'Health', 'Motor'] : ['Equity', 'Debt', 'Hybrid']).map(o => `<label class="opt"><input type="checkbox" checked> ${o}</label>`).join('')}
+    <button class="apply" onclick="document.getElementById('bs').classList.remove('open')">Apply</button></div>
+</body></html>`;
+}
+
+/* =====================================================================
+   Preview size: phone / tablet / desktop, scaled to fit the pane
+   ===================================================================== */
+function fitDevice() {
+  const stage = $('stage'), dev = $('device');
+  const w = dev.offsetWidth, h = dev.offsetHeight;
+  const avail = stage.clientWidth;
+  const scale = Math.min(1, avail / w);
+  dev.style.transform = `translateX(${Math.max(0, (avail - w * scale) / 2)}px) scale(${scale})`;
+  stage.style.height = Math.ceil(h * scale) + 'px';
+}
+document.querySelectorAll('[data-dev]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-dev]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  $('device').className = 'device ' + b.dataset.dev;
+  fitDevice();
+});
+const stageObserver = new ResizeObserver(fitDevice);
+stageObserver.observe($('stage'));
+
+/* =====================================================================
+   Keep the work after a page refresh (saved in this browser only)
+   ===================================================================== */
+const STORE = 'nj-canvas-session-v1';
+function save() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({
+      project: $('project').value, screenType: $('screenType').value, typography: $('typography').value,
+      stage: state.stage, brdText: state.brdText, fileName: state.file ? state.file.name : state.fileName,
+      analysis: state.analysis, answers: state.answers, extraNotes: state.extraNotes,
+      versions: state.versions.slice(-20), approved: state.approved,
+    }));
+  } catch { /* storage full or blocked: the app still works, it just will not remember */ }
+}
+function restore() {
+  let s;
+  try { s = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch { s = null; }
+  if (!s || !s.analysis) return false;
+  $('project').value = s.project || ''; $('screenType').value = s.screenType || 'Report screen'; $('typography').value = s.typography || 'standard';
+  Object.assign(state, { brdText: s.brdText || '', fileName: s.fileName, analysis: s.analysis, answers: s.answers || [], extraNotes: s.extraNotes || '', versions: s.versions || [], approved: s.approved ?? -1 });
+  addMsg('agent', '<p>Welcome back. I restored your last session. Click <b>+ New chat</b> to start fresh.</p>');
+  addMsg('user', (s.fileName ? `<div class="file-chip">📎 ${esc(s.fileName)}</div>\n` : '') + esc(state.brdText || '(BRD attached)')).querySelector('.bubble').classList.add('long');
+  showQuestions(state.analysis);
+  if (state.versions.length) {
+    const fs = msgs.querySelector('fieldset');
+    state.answers.forEach((a, n) => { const el = $('qa' + n); if (el) el.value = a.answer; });
+    if (fs) fs.disabled = true;
+    state.stage = 'built';
+    state.versions.forEach((v, n) => versionMessage(n));
+    showVersion(state.approved >= 0 ? state.approved : state.versions.length - 1);
+  }
+  setBusy(false);
+  return true;
+}
+['project', 'screenType', 'typography'].forEach(id => $(id).addEventListener('change', save));
+
+/* ===== Start ===== */
+if (!restore()) welcome();
+refreshLogs();
+}
+</script>
+</body>
+</html>
