@@ -6,7 +6,8 @@ from sqlalchemy.engine import Engine
 
 from app.config import Settings, get_settings
 from app.db import Base, make_engine, make_sessionmaker
-from app.routers import auth, me
+from app.routers import auth, llm, me, studio
+from app.services import llm_client
 
 
 def _readable(exc: RequestValidationError) -> str:
@@ -34,7 +35,11 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     async def _validation(_: Request, exc: RequestValidationError):
         return JSONResponse(status_code=422, content={"detail": _readable(exc)})
 
-    for r in (auth.router, me.router):
+    key = settings.key_encryption_key or settings.jwt_secret
+    app.state.llm = lambda provider, messages, temperature: llm_client.complete(provider, messages, temperature, key_secret=key)
+    app.state.llm_probe = llm_client.probe
+
+    for r in (auth.router, me.router, studio.router, llm.router):
         app.include_router(r)
 
     @app.get("/api/health")
