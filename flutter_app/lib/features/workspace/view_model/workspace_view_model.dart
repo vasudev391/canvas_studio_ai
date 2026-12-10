@@ -2,9 +2,11 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/network/api_client.dart';
 import '../../../data/models/models.dart';
 import '../../../services/file_service.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
+import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 
 // ------------------------------------------------------- Preview settings
@@ -137,11 +139,14 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
       }
     } catch (e) {
       if (!ref.mounted) return;
-      setLast((m) => m.copyWith(text: 'That didn’t work: $e', pending: false, error: true, steps: m.steps.map((s) => s.finished()).toList()));
-      state = state.copyWith(error: e.toString());
+      // Over a limit, the message already says what happened and what to do.
+      final text = e is LimitReached ? e.message : 'That didn’t work: ${e is ApiException ? e.message : e}';
+      setLast((m) => m.copyWith(text: text, pending: false, error: true, steps: m.steps.map((s) => s.finished()).toList()));
+      state = state.copyWith(error: e is ApiException ? e.message : e.toString());
     } finally {
       if (ref.mounted) {
         state = state.copyWith(generating: false);
+        ref.invalidate(myUsageProvider);
         await _chats.persist(chatId);
       }
     }

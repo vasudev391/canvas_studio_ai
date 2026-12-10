@@ -5,7 +5,7 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../view_model/session_view_model.dart';
 
-/// NJGroup SSO sign-in. Company accounts only, no public sign-up.
+/// Email + password sign-in with User and Admin tabs.
 class LoginView extends StatelessWidget {
   const LoginView({super.key});
 
@@ -55,18 +55,23 @@ class _SignInPanel extends ConsumerStatefulWidget {
   ConsumerState<_SignInPanel> createState() => _SignInPanelState();
 }
 
-class _SignInPanelState extends ConsumerState<_SignInPanel> {
-  final _name = TextEditingController();
+class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerProviderStateMixin {
+  late final _tabs = TabController(length: 2, vsync: this)..addListener(() => setState(() {}));
   final _email = TextEditingController();
+  final _password = TextEditingController();
+  bool _show = false;
+
+  bool get _admin => _tabs.index == 1;
 
   @override
   void dispose() {
-    _name.dispose();
+    _tabs.dispose();
     _email.dispose();
+    _password.dispose();
     super.dispose();
   }
 
-  void _go() => ref.read(sessionViewModelProvider.notifier).signIn(name: _name.text, email: _email.text);
+  void _go() => ref.read(sessionViewModelProvider.notifier).signIn(email: _email.text, password: _password.text, asAdmin: _admin);
 
   @override
   Widget build(BuildContext context) {
@@ -88,48 +93,102 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> {
                 : SingleChildScrollView(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 380),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        Text(local ? 'Welcome to the Studio' : 'Sign in with your NJGroup account', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w600, height: 1.2)),
-                        const SizedBox(height: 16),
-                        Text(
-                          local
-                              ? 'Local mode: your chats, projects and model settings stay on this device, and the app talks to your own model server.'
-                              : 'Studio is for NJGroup employees only. Your projects, chats and prototypes stay under your account.',
-                          style: TextStyle(color: c.text2, height: 1.6),
-                        ),
-                        const SizedBox(height: 24),
-                        if (local) ...[
-                          TextField(controller: _name, autofocus: true, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Your name')),
-                          const SizedBox(height: 12),
-                          TextField(controller: _email, keyboardType: TextInputType.emailAddress, onSubmitted: (_) => _go(), decoration: const InputDecoration(labelText: 'Work email (optional)')),
+                      child: AutofillGroup(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          const Text('Sign in to NJ Canvas AI', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600, height: 1.2)),
                           const SizedBox(height: 20),
-                        ],
-                        SizedBox(
-                          height: 48,
-                          child: StudioButton(
-                            label: local ? 'Continue' : (s.busy ? 'Opening NJGroup SSO…' : 'Continue with NJGroup SSO'),
-                            kind: BtnKind.primary,
-                            expand: true,
-                            busy: s.busy,
-                            onPressed: _go,
+                          TabBar(
+                            controller: _tabs,
+                            labelColor: c.text,
+                            unselectedLabelColor: c.text3,
+                            indicatorColor: c.accent,
+                            dividerColor: c.line,
+                            tabs: const [Tab(text: 'User login'), Tab(text: 'Admin login')],
                           ),
-                        ),
-                        AnimatedSize(
-                          duration: const Duration(milliseconds: 200),
-                          child: s.error == null
-                              ? const SizedBox(width: double.infinity)
-                              : Padding(padding: const EdgeInsets.only(top: 12), child: Text(s.error!, style: TextStyle(color: c.accent, fontSize: 12))),
-                        ),
-                        if (!local) ...[
+                          const SizedBox(height: 20),
+                          TextField(
+                            controller: _email,
+                            autofocus: true,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.next,
+                            autofillHints: const [AutofillHints.username, AutofillHints.email],
+                            decoration: const InputDecoration(labelText: 'Work email'),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _password,
+                            obscureText: !_show,
+                            autofillHints: const [AutofillHints.password],
+                            onSubmitted: (_) => _go(),
+                            decoration: InputDecoration(
+                              labelText: 'Password',
+                              suffixIcon: IconButton(
+                                tooltip: _show ? 'Hide password' : 'Show password',
+                                icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                                onPressed: () => setState(() => _show = !_show),
+                              ),
+                            ),
+                          ),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 200),
+                            child: !_admin
+                                ? const SizedBox(width: double.infinity)
+                                : Container(
+                                    margin: const EdgeInsets.only(top: 14),
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(border: Border.all(color: c.reference.withAlpha(90)), borderRadius: BorderRadius.circular(6), color: c.reference.withAlpha(14)),
+                                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                      Icon(Icons.shield_outlined, size: 16, color: c.reference),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text("Admin accounts only. You'll open the admin panel to approve people, set limits and see usage.",
+                                            style: TextStyle(fontSize: 12, color: c.text2, height: 1.5)),
+                                      ),
+                                    ]),
+                                  ),
+                          ),
+                          const SizedBox(height: 18),
+                          SizedBox(
+                            height: 48,
+                            child: StudioButton(
+                              label: _admin ? 'Sign in to admin panel' : 'Sign in',
+                              kind: BtnKind.primary,
+                              expand: true,
+                              busy: s.busy,
+                              onPressed: _go,
+                            ),
+                          ),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 200),
+                            child: s.error == null
+                                ? const SizedBox(width: double.infinity)
+                                : Padding(
+                                    padding: const EdgeInsets.only(top: 12),
+                                    child: Semantics(liveRegion: true, child: Text(s.error!, style: TextStyle(color: c.accent, fontSize: 13))),
+                                  ),
+                          ),
                           const SizedBox(height: 24),
-                          Text('Only company accounts can sign in. Personal email and public sign-up are not available.', style: TextStyle(fontSize: 12, color: c.text2, height: 1.5)),
-                        ],
-                      ]),
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(6)),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              const MonoLabel('New here?'),
+                              const SizedBox(height: 6),
+                              Text(
+                                local
+                                    ? 'Demo mode: accounts live in this browser. Start the app with your dev_accounts.json to get the default admin and user.'
+                                    : 'Ask an admin for an account. Self sign-up with email approval is coming next.',
+                                style: TextStyle(fontSize: 12, color: c.text2, height: 1.5),
+                              ),
+                            ]),
+                          ),
+                        ]),
+                      ),
                     ),
                   ),
           ),
         ),
-        Text(local ? 'Local mode · Web · Windows · macOS · Linux · Android · iOS' : 'Server mode · Web · Windows · macOS · Linux · Android · iOS', style: mono(context, size: 11, color: c.text3)),
+        Text(local ? 'Demo mode · 5 wrong tries locks for 15 min' : 'Server mode · 5 wrong tries locks for 15 min', style: mono(context, size: 11, color: c.text3)),
       ]),
     );
   }

@@ -2,18 +2,19 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:nj_ui_studio/app.dart';
+import 'package:nj_ui_studio/core/config/dev_accounts.dart';
 import 'package:nj_ui_studio/core/di/providers.dart';
 import 'package:nj_ui_studio/data/models/models.dart';
 import 'package:nj_ui_studio/data/sources/key_value_store.dart';
 import 'package:nj_ui_studio/data/sources/llm_probe.dart';
+import 'package:nj_ui_studio/data/sources/local_admin_store.dart';
 import 'package:nj_ui_studio/data/sources/local_studio_data_source.dart';
 import 'package:nj_ui_studio/features/ai_model/view_model/ai_model_view_model.dart';
+import 'package:nj_ui_studio/features/auth/view_model/session_view_model.dart';
 import 'package:nj_ui_studio/features/chat/view_model/chats_view_model.dart';
 import 'package:nj_ui_studio/features/workspace/view_model/workspace_view_model.dart';
 import 'package:nj_ui_studio/services/document_reader.dart';
@@ -35,12 +36,20 @@ MockClient fakeModelServer({List<Map<String, dynamic>>? captured}) => MockClient
       return http.Response(sse.toString(), 200, headers: {'content-type': 'text/event-stream'});
     });
 
-/// Dependency injection in tests: memory storage + the fake model server.
-ProviderContainer makeContainer({List<Map<String, dynamic>>? captured}) {
+const testAccounts = DevAccounts(adminPassword: 'Test-Admin-Pass1!', userPassword: 'Test-User-Pass1!');
+
+/// Dependency injection in tests: memory storage + the fake model server,
+/// signed in as the default user.
+Future<ProviderContainer> makeContainer({List<Map<String, dynamic>>? captured}) async {
   final client = fakeModelServer(captured: captured);
-  return ProviderContainer(overrides: [
-    dataSourceProvider.overrideWithValue(LocalStudioDataSource(llm: LlmClient(client), probe: LlmProbe(client), store: MemoryStore())),
+  final kv = MemoryStore();
+  final container = ProviderContainer(overrides: [
+    dataSourceProvider.overrideWithValue(
+      LocalStudioDataSource(llm: LlmClient(client), probe: LlmProbe(client), store: kv, accounts: LocalAdminStore(kv, seed: testAccounts)),
+    ),
   ]);
+  await container.read(sessionViewModelProvider.notifier).signIn(email: 'catdeo@gmail.com', password: 'Test-User-Pass1!');
+  return container;
 }
 
 /// Pumps for a few seconds (a focused text field's blinking cursor would
@@ -55,7 +64,7 @@ const qwen = LlmProvider(id: '', name: 'Qwen', kind: LlmKind.vllm, baseUrl: 'htt
 
 void main() {
   test('starts empty: no sample chats, projects or models', () async {
-    final container = makeContainer();
+    final container = await makeContainer();
     addTearDown(container.dispose);
     expect(await container.read(chatsViewModelProvider.future), isEmpty);
     expect((await container.read(aiModelsViewModelProvider.future)).providers, isEmpty);
@@ -63,7 +72,7 @@ void main() {
 
   test('sending a prompt with a document streams from the model and saves a revision', () async {
     final captured = <Map<String, dynamic>>[];
-    final container = makeContainer(captured: captured);
+    final container = await makeContainer(captured: captured);
     addTearDown(container.dispose);
     await container.read(aiModelsViewModelProvider.notifier).save(qwen, makeActive: true);
     final chat = await container.read(chatsViewModelProvider.notifier).create(prompt: 'Login screen', input: InputKind.prompt);
@@ -97,7 +106,7 @@ void main() {
   });
 
   test('a custom on-prem provider can be added, tested and made active', () async {
-    final container = makeContainer();
+    final container = await makeContainer();
     addTearDown(container.dispose);
     await container.read(aiModelsViewModelProvider.future);
     final sub = container.listen(llmEditorViewModelProvider('new'), (_, __) {});
@@ -118,22 +127,32 @@ void main() {
     expect(active.apiKey, isNull); // never comes back
   });
 
-  testWidgets('local mode: enter a name and reach the app', (tester) async {
-    tester.view.physicalSize = const Size(1440, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final client = fakeModelServer();
+  test('over the daily limit: no model call, the chat says why', () async {
+    final captured = <Map<String, dynamic>>[];
+    final container = await makeContainer(captured: captured);
+    addTearDown(container.dispose);
+    await container.read(aiModelsViewModelProvider.notifier).save(qwen, makeActive: true);
+    final source = container.read(dataSourceProvider) as LocalStudioDataSource;
+    final me = (await source.restoreSession())!;
+    for (var i = 0; i < 20; i++) {
+      await source.accounts.recordUsage(me.id, kind: 'generate', model: 'qwen', success: true);
+    }
+    final chat = await container.read(chatsViewModelProvider.notifier).create(prompt: 'Login', input: InputKind.prompt);
+    await container.read(workspaceViewModelProvider(chat.id).notifier).send('Create the login screen');
 
-    await tester.pumpWidget(ProviderScope(
-      overrides: [dataSourceProvider.overrideWithValue(LocalStudioDataSource(llm: LlmClient(client), probe: LlmProbe(client), store: MemoryStore()))],
-      child: const StudioApp(),
-    ));
-    await settle(tester);
-    expect(find.text('Welcome to the Studio'), findsOneWidget);
+    expect(captured, isEmpty);
+    final last = container.read(chatByIdProvider(chat.id))!.messages.last;
+    expect(last.text, "You've used 20 of 20 generations today. Ask an admin for more.");
+    expect(last.error, isTrue);
+  });
 
-    await tester.enterText(find.widgetWithText(TextField, 'Your name'), 'Vasudev Vyas');
-    await tester.tap(find.text('Continue'));
-    await settle(tester);
-    expect(find.text('What screen do you need?'), findsOneWidget);
+  test('the usage meter counts a generation', () async {
+    final container = await makeContainer();
+    addTearDown(container.dispose);
+    await container.read(aiModelsViewModelProvider.notifier).save(qwen, makeActive: true);
+    final chat = await container.read(chatsViewModelProvider.notifier).create(prompt: 'Login', input: InputKind.prompt);
+    await container.read(workspaceViewModelProvider(chat.id).notifier).send('Create the login screen');
+    final usage = await container.read(myUsageProvider.future);
+    expect(usage!.meter, '1 / 100 this month · 1 / 20 today');
   });
 }

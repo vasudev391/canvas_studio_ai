@@ -15,6 +15,7 @@ import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/workspace_view_model.dart';
+import 'usage_meter.dart';
 
 enum _Tab { chat, code, files }
 
@@ -234,6 +235,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
                   ),
                 ),
                 const ModelPickerChip(),
+                const UsageMeter(),
                 _Chip(label: ref.watch(projectNameProvider(chat.projectId)), reference: chat.projectId != null, onTap: () => chat.projectId == null ? context.go(Routes.projects) : context.go(Routes.analysis(chat.projectId!))),
               ]),
             ),

@@ -55,7 +55,7 @@ class SettingsView extends ConsumerWidget {
         ]),
         const SizedBox(height: 12),
         if (!config.localMode) row('Department', Text(user?.department ?? '')),
-        row('Role', Text(user?.role ?? '')),
+        row('Role', Text(user?.role.label ?? '')),
         row('Signed in with', Text(config.localMode ? 'Local mode (this device)' : 'NJGroup SSO', style: TextStyle(color: c.reference)), last: true),
         const SizedBox(height: 8),
         Text(

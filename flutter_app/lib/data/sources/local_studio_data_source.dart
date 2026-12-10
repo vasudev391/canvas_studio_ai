@@ -6,6 +6,7 @@ import '../../services/project_scanner.dart';
 import '../../services/prompts.dart';
 import '../models/models.dart';
 import 'key_value_store.dart';
+import 'local_admin_store.dart';
 import 'llm_probe.dart';
 import 'studio_data_source.dart';
 
@@ -15,14 +16,19 @@ import 'studio_data_source.dart';
 ///
 /// Uploaded files themselves are not saved (too large); their names are.
 class LocalStudioDataSource implements StudioDataSource {
-  LocalStudioDataSource({required this.llm, required this.probe, KeyValueStore? store}) : _prefs = store ?? PrefsStore();
+  LocalStudioDataSource({required this.llm, required this.probe, KeyValueStore? store, LocalAdminStore? accounts})
+      : _prefs = store ?? PrefsStore(),
+        accounts = accounts ?? LocalAdminStore(store ?? PrefsStore());
 
   final LlmClient llm;
   final LlmProbe probe;
   final KeyValueStore _prefs;
+
+  /// Demo accounts, usage limits and the audit log (same device storage).
+  final LocalAdminStore accounts;
   int _ids = 0;
 
-  static const _kUser = 'nj.user', _kProjects = 'nj.projects', _kChats = 'nj.chats';
+  static const _kProjects = LocalAdminStore.kProjects, _kChats = LocalAdminStore.kChats;
   static const _kLlms = 'nj.llm.providers', _kActive = 'nj.llm.active', _kKeys = 'nj.llm.keys';
   static String _kProfile(String id) => 'nj.profile.$id';
 
@@ -45,28 +51,34 @@ class LocalStudioDataSource implements StudioDataSource {
 
   // --------------------------------------------------------------- Auth
   @override
-  Future<UserProfile?> restoreSession() async {
-    final s = await _prefs.getString(_kUser);
-    return s == null ? null : UserProfile.fromJson(jsonDecode(s) as Map<String, dynamic>);
-  }
+  Future<UserProfile?> restoreSession() => accounts.currentUser();
 
   @override
-  Future<(UserProfile, String)> signIn({String? name, String? email}) async {
-    final user = UserProfile(name: (name ?? '').trim().isEmpty ? 'NJGroup user' : name!.trim(), email: email?.trim() ?? '', department: '', role: 'Local mode');
-    await _prefs.setString(_kUser, jsonEncode(user.toJson()));
-    return (user, 'local');
-  }
+  Future<(UserProfile, String)> signIn({required String email, required String password, required bool asAdmin}) async =>
+      (await accounts.signIn(email: email, password: password, asAdmin: asAdmin), 'local');
 
   @override
-  Future<void> signOut() => _prefs.remove(_kUser);
+  Future<void> signOut() => accounts.signOut();
+
+  @override
+  Future<void> changePassword(String current, String next) => accounts.changePassword(current, next);
+
+  @override
+  Future<UsageSummary> myUsage() async => accounts.usage((await _me()).id);
+
+  Future<UserProfile> _me() async => await accounts.currentUser() ?? (throw const ApiException('Please sign in.', statusCode: 401));
+
+  bool _mine(Map<String, dynamic> j, UserProfile me) => j['owner_id'] == me.id;
 
   // ----------------------------------------------------------- Projects
   @override
   Future<List<ReferenceProject>> projects() async {
+    final me = await _me();
     final chats = await this.chats();
     return [
       for (final j in await _readList(_kProjects))
-        ReferenceProject.fromJson(j).copyWith(chatCount: chats.where((c) => c.projectId == j['id']).length),
+        if (_mine(j, me))
+          ReferenceProject.fromJson(j).copyWith(chatCount: chats.where((c) => c.projectId == j['id']).length),
     ];
   }
 
@@ -76,7 +88,7 @@ class LocalStudioDataSource implements StudioDataSource {
     if (dartFiles.isEmpty) throw const ApiException('Pick the project’s .dart files (theme, colours, widgets) and pubspec.yaml.');
     final (profile, project) = ProjectScanner.scan(id: _id('p'), name: name, files: dartFiles);
     await _prefs.setString(_kProfile(project.id), jsonEncode(profile.toJson()));
-    await _writeList(_kProjects, [...await _readList(_kProjects), project.toJson()]);
+    await _writeList(_kProjects, [...await _readList(_kProjects), {...project.toJson(), 'owner_id': (await _me()).id}]);
     return project;
   }
 
@@ -101,7 +113,10 @@ class LocalStudioDataSource implements StudioDataSource {
 
   // -------------------------------------------------------------- Chats
   @override
-  Future<List<Chat>> chats() async => [for (final j in await _readList(_kChats)) Chat.fromJson(j)];
+  Future<List<Chat>> chats() async {
+    final me = await _me();
+    return [for (final j in await _readList(_kChats)) if (_mine(j, me)) Chat.fromJson(j)];
+  }
 
   @override
   Future<Chat> createChat({required String title, String? projectId, required InputKind input}) async {
@@ -112,23 +127,30 @@ class LocalStudioDataSource implements StudioDataSource {
 
   @override
   Future<void> saveChat(Chat chat) async {
+    final me = await _me();
     final list = await _readList(_kChats);
     final i = list.indexWhere((j) => j['id'] == chat.id);
+    if (i >= 0 && !_mine(list[i], me)) throw const ApiException('That chat wasn’t found.', statusCode: 404);
     // Don't store half-written answers.
-    final clean = chat.copyWith(messages: [for (final m in chat.messages) if (!m.pending) m]);
+    final clean = {...chat.copyWith(messages: [for (final m in chat.messages) if (!m.pending) m]).toJson(), 'owner_id': me.id};
     if (i < 0) {
-      list.insert(0, clean.toJson());
+      list.insert(0, clean);
     } else {
-      list[i] = clean.toJson();
+      list[i] = clean;
     }
     await _writeList(_kChats, list);
   }
 
   @override
-  Future<void> deleteChat(String id) async => _writeList(_kChats, [for (final j in await _readList(_kChats)) if (j['id'] != id) j]);
+  Future<void> deleteChat(String id) async {
+    final me = await _me();
+    await _writeList(_kChats, [for (final j in await _readList(_kChats)) if (j['id'] != id || !_mine(j, me)) j]);
+  }
 
   @override
   Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async* {
+    final me = await _me();
+    await accounts.checkLimit(me.id); // over the limit: no model call
     final key = await _key(provider.id);
     final profile = chat.projectId == null ? null : await designProfile(chat.projectId!);
     final projectName = chat.projectId == null ? null : (await projects()).where((p) => p.id == chat.projectId).firstOrNull?.name;
@@ -175,16 +197,24 @@ class LocalStudioDataSource implements StudioDataSource {
     final started = DateTime.now();
     final answer = StringBuffer();
     var lastReport = 0;
-    await for (final piece in llm.chat(provider: provider, apiKey: key, messages: messages, temperature: provider.tempHtml)) {
-      answer.write(piece);
-      if (answer.length - lastReport > 400) {
-        lastReport = answer.length;
-        yield GenerationEvent.progress(answer.length);
+    try {
+      await for (final piece in llm.chat(provider: provider, apiKey: key, messages: messages, temperature: provider.tempHtml)) {
+        answer.write(piece);
+        if (answer.length - lastReport > 400) {
+          lastReport = answer.length;
+          yield GenerationEvent.progress(answer.length);
+        }
       }
+    } catch (e) {
+      final secs = DateTime.now().difference(started).inMilliseconds / 1000;
+      await accounts.recordUsage(me.id, kind: 'generate', model: provider.model, success: false, error: e.toString(), seconds: secs, chatId: chat.id);
+      rethrow;
     }
     final text = stripThinking(answer.toString());
     final (:html, :note) = extractHtml(text);
     final seconds = DateTime.now().difference(started).inMilliseconds / 1000;
+    await accounts.recordUsage(me.id,
+        kind: 'generate', model: provider.model, success: html != null, error: html == null ? 'No HTML in the answer' : '', seconds: seconds, chatId: chat.id);
 
     if (html == null) {
       // The model answered in words (e.g. "explain the structure").
@@ -199,7 +229,11 @@ class LocalStudioDataSource implements StudioDataSource {
   @override
   Future<SrsAnalysis> analyseSrs({required Attachment document, required LlmProvider provider}) async {
     if (document.text == null) throw ApiException(document.note ?? 'No text could be read from ${document.name}.');
-    final answer = await llm.complete(
+    final me = await _me();
+    await accounts.checkLimit(me.id);
+    final String answer;
+    try {
+      answer = await llm.complete(
       provider: provider,
       apiKey: await _key(provider.id),
       temperature: provider.tempQuestions,
@@ -209,7 +243,12 @@ class LocalStudioDataSource implements StudioDataSource {
         {'role': 'user', 'content': 'Document: ${document.name}\n\n${document.text}'},
       ],
     );
+    } catch (e) {
+      await accounts.recordUsage(me.id, kind: 'srs', model: provider.model, success: false, error: e.toString());
+      rethrow;
+    }
     final j = extractJson(answer);
+    await accounts.recordUsage(me.id, kind: 'srs', model: provider.model, success: j != null, error: j == null ? 'No JSON in the answer' : '');
     if (j == null) throw ApiException('The model didn’t return a screen list. Answer started with: ${answer.length > 160 ? answer.substring(0, 160) : answer}');
     return SrsAnalysis(
       document: document,

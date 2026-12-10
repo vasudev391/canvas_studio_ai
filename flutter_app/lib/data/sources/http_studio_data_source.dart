@@ -1,12 +1,14 @@
 import '../../core/network/api_client.dart';
+import '../../core/network/token_store.dart';
 import '../models/models.dart';
 import 'studio_data_source.dart';
 
 /// Talks to the FastAPI backend (which stores data and calls the model).
 /// Endpoint names follow nj-ui-studio-CLAUDE.md; change paths here only.
 class HttpStudioDataSource implements StudioDataSource {
-  HttpStudioDataSource(this._api);
+  HttpStudioDataSource(this._api, this._tokens);
   final ApiClient _api;
+  final TokenStore _tokens;
 
   @override
   bool get isLocal => false;
@@ -23,18 +25,30 @@ class HttpStudioDataSource implements StudioDataSource {
 
   // -------------------------------------------------------------- Auth
   @override
-  Future<UserProfile?> restoreSession() async => null; // token is not kept between runs yet
-
-  @override
-  Future<(UserProfile, String)> signIn({String? name, String? email}) async {
-    // Real NJ SSO: open the company login (OAuth/OIDC), then swap the code
-    // for a token here. Ask seniors which provider NJ uses.
-    final body = await _api.post('/api/auth/session', body: {if (name != null) 'name': name, if (email != null) 'email': email}) as Map<String, dynamic>;
-    return (UserProfile.fromJson(body['user'] as Map<String, dynamic>), body['token'] as String);
+  Future<UserProfile?> restoreSession() async {
+    if (_tokens.token == null && _tokens.refresh == null) return null; // tokens live in memory only
+    return UserProfile.fromJson(await _api.get('/api/me') as Map<String, dynamic>);
   }
 
   @override
-  Future<void> signOut() => _api.delete('/api/auth/session');
+  Future<(UserProfile, String)> signIn({required String email, required String password, required bool asAdmin}) async {
+    final body = await _api.post('/api/auth/login', body: {'email': email, 'password': password, 'as_admin': asAdmin}) as Map<String, dynamic>;
+    _tokens.refresh = body['refresh'] as String?;
+    return (UserProfile.fromJson(body['user'] as Map<String, dynamic>), body['access'] as String);
+  }
+
+  @override
+  Future<void> signOut() async {
+    final refresh = _tokens.refresh;
+    _tokens.refresh = null;
+    if (refresh != null) await _api.post('/api/auth/logout', body: {'refresh': refresh});
+  }
+
+  @override
+  Future<void> changePassword(String current, String next) => _api.post('/api/auth/change-password', body: {'current': current, 'new': next});
+
+  @override
+  Future<UsageSummary> myUsage() async => UsageSummary.fromJson(await _api.get('/api/me/usage') as Map<String, dynamic>);
 
   // ---------------------------------------------------------- Projects
   @override

@@ -5,6 +5,8 @@ import '../../data/repositories/auth_repository.dart';
 import '../../data/repositories/chat_repository.dart';
 import '../../data/repositories/llm_repository.dart';
 import '../../data/repositories/project_repository.dart';
+import '../../data/sources/admin_data_source.dart';
+import '../../data/sources/http_admin_data_source.dart';
 import '../../data/sources/http_studio_data_source.dart';
 import '../../data/sources/llm_probe.dart';
 import '../../data/sources/local_studio_data_source.dart';
@@ -34,8 +36,7 @@ final httpClientProvider = Provider<http.Client>((ref) {
 });
 
 final apiClientProvider = Provider<ApiClient>((ref) {
-  final tokens = ref.watch(tokenStoreProvider);
-  return ApiClient(client: ref.watch(httpClientProvider), config: ref.watch(appConfigProvider), tokenProvider: () => tokens.token);
+  return ApiClient(client: ref.watch(httpClientProvider), config: ref.watch(appConfigProvider), tokens: ref.watch(tokenStoreProvider));
 });
 
 /// Calls the model server (OpenAI-compatible) directly, in local mode.
@@ -49,7 +50,13 @@ final dataSourceProvider = Provider<StudioDataSource>((ref) {
   final config = ref.watch(appConfigProvider);
   return config.localMode
       ? LocalStudioDataSource(llm: ref.watch(llmClientProvider), probe: LlmProbe(ref.watch(httpClientProvider)))
-      : HttpStudioDataSource(ref.watch(apiClientProvider));
+      : HttpStudioDataSource(ref.watch(apiClientProvider), ref.watch(tokenStoreProvider));
+});
+
+/// The admin panel's data: the demo store in local mode, the backend otherwise.
+final adminDataSourceProvider = Provider<AdminDataSource>((ref) {
+  final source = ref.watch(dataSourceProvider);
+  return source is LocalStudioDataSource ? source.accounts : HttpAdminDataSource(ref.watch(apiClientProvider));
 });
 
 final authRepositoryProvider = Provider((ref) => AuthRepository(ref.watch(dataSourceProvider), ref.watch(tokenStoreProvider)));

@@ -9,6 +9,18 @@ class Routes {
   static const history = '/history';
   static const settings = '/settings';
   static const aiModels = '/settings/ai-model';
+  static const changePassword = '/account/password';
+
+  // Admin panel (admins only; the router sends everyone else to /new).
+  static const admin = '/admin';
+  static const adminUsers = '/admin/users';
+  static const adminPrompts = '/admin/prompts';
+  static const adminProjects = '/admin/projects';
+  static const adminDesigns = '/admin/designs';
+  static const adminLimits = '/admin/limits';
+  static const adminAudit = '/admin/audit';
+  static const adminSettings = '/admin/settings';
+  static String adminUser(String id) => '/admin/users/$id';
 
   static String chat(String id) => '/chat/$id';
   static String versions(String chatId) => '/chat/$chatId/versions';
