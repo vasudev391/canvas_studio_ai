@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sketch 004 — Component Editing, Prototype Nav & Version History</title>
+  <link rel="stylesheet" href="../themes/default.css" id="theme-stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%; background: var(--color-bg); color: var(--color-text);
+      font-family: var(--font-sans); font-size: var(--text-base); line-height: 1.45; overflow: hidden;
+    }
+    button, input, select, textarea { font-family: inherit; color: inherit; }
+    code { font-family: var(--font-mono); font-size: 0.9em; }
+
+    #variant-nav {
+      height: 42px; background: var(--color-bg-elevated); border-bottom: 1px solid var(--color-border);
+      padding: 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; z-index: 500;
+    }
+    .variant-brand { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--color-text-muted); font-weight: 500; }
+    .variant-pill-group { display: flex; align-items: center; gap: 6px; }
+    .variant-tab {
+      background: transparent; border: 1px solid transparent; color: var(--color-text-secondary);
+      padding: 5px 11px; border-radius: var(--radius-sm); font-size: var(--text-xs); font-weight: 500; cursor: pointer;
+    }
+    .variant-tab:hover { background: var(--color-surface-hover); color: var(--color-text); }
+    .variant-tab.active { background: var(--color-primary-soft); border-color: rgba(59,130,246,0.35); color: var(--color-text); }
+
+    #app-viewport-shell {
+      height: calc(100vh - 42px); width: 100%; margin: 0 auto; display: flex; flex-direction: column;
+      background: var(--color-bg); transition: max-width 0.2s ease; overflow: hidden;
+    }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 6px 11px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);
+      background: var(--color-surface); color: var(--color-text); font-size: var(--text-xs); font-weight: 500; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover { background: var(--color-surface-hover); border-color: var(--color-border-strong); }
+    .btn-primary { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+    .btn-primary:hover { background: var(--color-primary-hover); }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--color-text-secondary); }
+    .btn-ghost:hover { background: var(--color-surface-hover); color: var(--color-text); }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--radius-full);
+      font-size: 11px; font-weight: 500; background: var(--color-surface-active); color: var(--color-text-secondary); border: 1px solid var(--color-border);
+    }
+    .badge-primary { background: var(--color-primary-soft); color: var(--color-primary); border-color: rgba(59,130,246,0.28); }
+    .badge-success { background: var(--color-success-soft); color: var(--color-success); border-color: rgba(34,197,94,0.28); }
+    .badge-accent { background: var(--color-accent-soft); color: var(--color-accent); border-color: rgba(20,184,166,0.28); }
+
+    .input-box {
+      width: 100%; background: var(--color-bg); border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm); padding: 5px 8px; font-size: var(--text-xs); color: var(--color-text); outline: none;
+    }
+    .segmented {
+      display: inline-flex; background: var(--color-bg); border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm); padding: 2px; gap: 2px;
+    }
+    .seg-btn {
+      border: none; background: transparent; color: var(--color-text-muted);
+      padding: 4px 9px; border-radius: 3px; font-size: 11px; font-weight: 500; cursor: pointer;
+    }
+    .seg-btn.active { background: var(--color-surface-active); color: var(--color-text); }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 3px; }
+
+    /* ===== Top IDE Bar ===== */
+    .topbar {
+      height: 48px; padding: 0 14px; background: var(--color-bg-elevated); border-bottom: 1px solid var(--color-border);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+    }
+
+    .variant { display: none; flex: 1; min-height: 0; }
+    .variant.active { display: flex; }
+
+    /* ===== Canvas & Phone Frame ===== */
+    .canvas-stage {
+      flex: 1; background: var(--color-canvas);
+      background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+      background-size: 20px 20px; padding: 18px; overflow: auto;
+      display: flex; flex-direction: column; align-items: center; gap: 14px; position: relative;
+    }
+    .device-shell {
+      width: 340px; background: #10141d; border: 1px solid var(--color-border-strong);
+      border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-lg); color: #f3f5f9; position: relative;
+    }
+    .device-status {
+      height: 26px; padding: 0 12px; background: #0b0f16; border-bottom: 1px solid #1f2636;
+      display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #8e9bb0; font-family: var(--font-mono);
+    }
+    .fl-widget { position: relative; cursor: pointer; transition: outline 0.12s ease; }
+    .fl-widget.select-mode:hover { outline: 1px dashed rgba(59,130,246,0.75); outline-offset: -1px; }
+    .fl-widget.selected { outline: 2px solid #3b82f6 !important; outline-offset: -2px; }
+    .fl-widget.selected::after {
+      content: attr(data-widget); position: absolute; top: 0; right: 6px;
+      background: #3b82f6; color: #fff; font-size: 9px; font-family: var(--font-mono);
+      padding: 1px 5px; border-radius: 0 0 4px 4px; z-index: 4;
+    }
+
+    .fl-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; background: #0f131c; }
+    .fl-card { background: #161d2b; border: 1px solid #263147; border-radius: 11px; padding: 12px; }
+    .fl-card.grad { background: linear-gradient(135deg, #17253e 0%, #131c2e 100%); border-color: #2f4875; }
+
+    /* In-prototype Bottom Sheet */
+    .proto-sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; background: #182030;
+      border-top: 1px solid #33415c; border-radius: 14px 14px 0 0; padding: 14px;
+      box-shadow: 0 -10px 30px rgba(0,0,0,0.6); display: none; flex-direction: column; gap: 8px; z-index: 10;
+    }
+    .proto-sheet.open { display: flex; }
+
+    /* ===== Floating Quick-Edit Popover (Variant A) ===== */
+    .quick-edit-popover {
+      width: 340px; background: var(--color-bg-elevated); border: 1px solid var(--color-primary);
+      border-radius: var(--radius-md); padding: 10px; box-shadow: var(--shadow-lg);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+
+    /* ===== Bottom Version Rail (Variant A) ===== */
+    .version-rail {
+      height: 74px; background: var(--color-bg-elevated); border-top: 1px solid var(--color-border);
+      padding: 8px 14px; display: flex; align-items: center; gap: 10px; overflow-x: auto; flex-shrink: 0;
+    }
+    .ver-pill {
+      padding: 7px 11px; border-radius: var(--radius-md); border: 1px solid var(--color-border);
+      background: var(--color-surface); cursor: pointer; min-width: 148px; display: flex; flex-direction: column; gap: 2px;
+    }
+    .ver-pill.active { border-color: var(--color-primary); background: var(--color-primary-soft); }
+
+    /* ===== Right Inspector / Diff ===== */
+    .right-panel {
+      width: 340px; min-width: 340px; background: var(--color-bg-elevated);
+      border-left: 1px solid var(--color-border); padding: 14px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .left-tree {
+      width: 240px; min-width: 240px; background: var(--color-bg-elevated);
+      border-right: 1px solid var(--color-border); padding: 10px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .tree-node {
+      padding: 6px 8px; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11px;
+      color: var(--color-text-secondary); cursor: pointer; display: flex; justify-content: space-between;
+    }
+    .tree-node:hover { background: var(--color-surface-hover); color: var(--color-text); }
+    .tree-node.active { background: var(--color-primary-soft); color: var(--color-text); }
+
+    .diff-box {
+      width: 100%; max-width: 780px; background: var(--color-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-md); overflow: hidden; font-family: var(--font-mono); font-size: 11px;
+    }
+    .diff-add { background: rgba(34,197,94,0.14); color: #86efac; padding: 2px 10px; }
+    .diff-del { background: rgba(239,68,68,0.14); color: #fca5a5; padding: 2px 10px; }
+    .diff-ctx { padding: 2px 10px; color: var(--color-text-secondary); }
+
+    .toast-banner {
+      position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+      background: var(--color-surface); border: 1px solid var(--color-primary);
+      padding: 7px 14px; border-radius: var(--radius-full); font-size: var(--text-xs);
+      box-shadow: var(--shadow-lg); z-index: 900; display: none;
+    }
+    .toast-banner.show { display: block; }
+
+    #sketch-tools {
+      position: fixed; bottom: 12px; right: 12px; z-index: 9999; font-family: system-ui, sans-serif; font-size: 11px;
+      background: rgba(12,14,18,0.88); color: #f3f4f6; border: 1px solid rgba(255,255,255,0.14);
+      padding: 6px 10px; border-radius: 8px; opacity: 0.48; transition: opacity 0.2s ease; display: flex; align-items: center; gap: 8px;
+    }
+    #sketch-tools:hover { opacity: 1; }
+    #sketch-tools select, #sketch-tools button {
+      background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 4px; padding: 3px 6px; font-size: 11px; cursor: pointer;
+    }
+    #sketch-tools button.active { background: #2563eb; border-color: #3b82f6; }
+    #inspect-tooltip {
+      position: fixed; pointer-events: none; z-index: 9998; background: #090b0f; color: #e5e7eb;
+      border: 1px solid #3b82f6; border-radius: 6px; padding: 5px 8px; font-family: var(--font-mono);
+      font-size: 10px; display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="variant-nav">
+    <div class="variant-brand">
+      <span class="badge badge-primary">Sketch 004</span>
+      <span>Component Editing, Prototype Nav & Version History</span>
+    </div>
+    <div class="variant-pill-group">
+      <button class="variant-tab active" onclick="showVariant('a', this)">A: Direct-Select + Version Rail</button>
+      <button class="variant-tab" onclick="showVariant('b', this)">B: Side-by-Side Compare + Inspector</button>
+      <button class="variant-tab" onclick="showVariant('c', this)">C: Widget Tree + Alternatives Drawer ★ Selected</button>
+    </div>
+    <div style="font-size:11px;color:var(--color-text-muted);">
+      Toggle Select vs Prototype Interact in top bar
+    </div>
+  </div>
+
+  <div id="toast-banner" class="toast-banner"></div>
+
+  <div id="app-viewport-shell">
+    <div class="topbar">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div class="segmented">
+          <button class="seg-btn active" id="cursor-select-btn" onclick="setCursorMode('select')">⌖ Select Component</button>
+          <button class="seg-btn" id="cursor-proto-btn" onclick="setCursorMode('interact')">▶ Prototype Interact</button>
+        </div>
+        <span class="badge badge-primary" id="target-widget-pill">Selected: NJMetricCard</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button class="btn" onclick="toggleCompare()">⇄ Compare v2 vs v3</button>
+        <button class="btn" onclick="generateAlternatives()">✦ Generate 2 Alternatives</button>
+        <button class="btn btn-primary" onclick="restoreVersion(state.version)">Restore Snapshot</button>
+      </div>
+    </div>
+
+    <!-- VARIANT A: DIRECT-SELECT POPOVER + VERSION RAIL -->
+    <div id="variant-a" class="variant active" style="flex-direction:column;">
+      <div style="display:flex;flex:1;min-height:0;">
+        <div class="canvas-stage" id="a-canvas"></div>
+        <aside class="right-panel" id="a-right"></aside>
+      </div>
+      <div class="version-rail" id="a-version-rail"></div>
+    </div>
+
+    <!-- VARIANT B: SIDE-BY-SIDE COMPARE + INSPECTOR -->
+    <div id="variant-b" class="variant">
+      <div class="canvas-stage" id="b-canvas"></div>
+      <aside class="right-panel" id="b-right"></aside>
+    </div>
+
+    <!-- VARIANT C: WIDGET TREE + LIVE PREVIEW + ALTERNATIVES -->
+    <div id="variant-c" class="variant">
+      <aside class="left-tree" id="c-tree"></aside>
+      <div class="canvas-stage" id="c-canvas"></div>
+      <aside class="right-panel" id="c-right"></aside>
+    </div>
+  </div>
+
+  <!-- Sketch Toolbar -->
+  <div id="sketch-tools">
+    <span>Theme</span>
+    <select onchange="document.getElementById('theme-stylesheet').href='../themes/'+this.value+'.css'">
+      <option value="default">Dark (Default)</option>
+      <option value="light">Light (Optional)</option>
+    </select>
+    <span>Frame</span>
+    <button onclick="setAppViewport('100%', this)" class="active">Full</button>
+    <button onclick="setAppViewport('1280px', this)">1280</button>
+    <button onclick="setAppViewport('960px', this)">960</button>
+    <button id="inspect-toggle-btn" onclick="toggleInspectMode()">Inspect</button>
+  </div>
+  <div id="inspect-tooltip"></div>
+
+  <script>
+    const state = {
+      variant: 'a',
+      cursorMode: 'select', // 'select' | 'interact'
+      selectedWidget: 'NJMetricCard',
+      screen: 'portfolio', // 'portfolio' | 'fund'
+      sheetOpen: false,
+      compareMode: false,
+      version: 'v3',
+      cardVariant: 'elevated_grad', // 'flat_row' | 'card' | 'elevated_grad' | 'compact_banner'
+      inspectMode: false,
+      versions: [
+        { id: 'v1', label: 'v1 · Initial List', time: '12:14', note: 'Text-to-UI initial screen', mode: 'flat_row' },
+        { id: 'v2', label: 'v2 · Card Layout', time: '12:18', note: 'Converted summary to NJMetricCard', mode: 'card' },
+        { id: 'v3', label: 'v3 · Gradient Card', time: '12:22', note: 'Added subtle surfaceGradient', mode: 'elevated_grad' }
+      ],
+      treeWidgets: [
+        { name: 'NJAppBar', role: 'Header · Title + Currency Badge' },
+        { name: 'NJMetricCard', role: 'Portfolio Summary Card' },
+        { name: 'NJAllocationBar', role: '4-Asset Distribution Bar' },
+        { name: 'NJHoldingsList', role: 'Tap-through Holding Items' },
+        { name: 'NJPrimaryButton', role: 'Rebalance Bottom Sheet CTA' }
+      ]
+    };
+
+    function showVariant(id, btn) {
+      state.variant = id;
+      document.querySelectorAll('.variant').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.variant-tab').forEach(t => t.classList.remove('active'));
+      document.getElementById('variant-' + id).classList.add('active');
+      if (btn) btn.classList.add('active');
+      renderAll();
+    }
+
+    function setCursorMode(m) {
+      state.cursorMode = m;
+      document.getElementById('cursor-select-btn').classList.toggle('active', m === 'select');
+      document.getElementById('cursor-proto-btn').classList.toggle('active', m === 'interact');
+      showToast(m === 'interact' ? 'Prototype Interact: Click a holding or Rebalance button' : 'Select Component: Click any widget to edit');
+      renderAll();
+    }
+
+    function handleWidgetClick(widgetName, action) {
+      if (state.cursorMode === 'select') {
+        state.selectedWidget = widgetName;
+        document.getElementById('target-widget-pill').textContent = 'Selected: ' + widgetName;
+        renderAll();
+      } else {
+        if (action === 'openFund') {
+          state.screen = 'fund';
+          renderAll();
+        } else if (action === 'back') {
+          state.screen = 'portfolio';
+          renderAll();
+        } else if (action === 'sheet') {
+          state.sheetOpen = !state.sheetOpen;
+          renderAll();
+        }
+      }
+    }
+
+    function applyScopedEdit(promptText) {
+      if (!promptText.trim()) return;
+      const nextId = 'v' + (state.versions.length + 1);
+      let newMode = state.cardVariant;
+      if (promptText.toLowerCase().includes('compact')) newMode = 'compact_banner';
+      else if (promptText.toLowerCase().includes('flat')) newMode = 'flat_row';
+      else newMode = 'elevated_grad';
+
+      state.cardVariant = newMode;
+      state.versions.push({ id: nextId, label: `${nextId} · Edited ${state.selectedWidget}`, time: 'Just now', note: promptText, mode: newMode });
+      state.version = nextId;
+      showToast(`Updated ${state.selectedWidget} → saved ${nextId}`);
+      renderAll();
+    }
+
+    function swapProjectWidget(widgetChoice) {
+      state.cardVariant = widgetChoice === 'NJCompactStatBanner' ? 'compact_banner' : 'elevated_grad';
+      showToast(`Replaced summary with existing project widget: ${widgetChoice}`);
+      renderAll();
+    }
+
+    function selectVersion(vid) {
+      const v = state.versions.find(x => x.id === vid);
+      if (!v) return;
+      state.version = vid;
+      state.cardVariant = v.mode;
+      showToast(`Previewing ${v.label}`);
+      renderAll();
+    }
+
+    function restoreVersion(vid) {
+      selectVersion(vid);
+      showToast(`Restored ${vid} as active workspace version`);
+    }
+
+    function toggleCompare() {
+      state.compareMode = !state.compareMode;
+      renderAll();
+    }
+
+    function generateAlternatives() {
+      showToast('Generated 2 alternative layouts reusing NJMetricCard & NJCompactStatBanner');
+      if (state.variant !== 'c') {
+        state.cardVariant = state.cardVariant === 'compact_banner' ? 'elevated_grad' : 'compact_banner';
+        renderAll();
+      }
+    }
+
+    function showToast(msg) {
+      const b = document.getElementById('toast-banner');
+      b.textContent = msg;
+      b.classList.add('show');
+      clearTimeout(window._t);
+      window._t = setTimeout(() => b.classList.remove('show'), 2200);
+    }
+
+    function buildDeviceHTML(modeOverride) {
+      const cardMode = modeOverride || state.cardVariant;
+      const selCls = (name) => `fl-widget ${state.cursorMode==='select'?'select-mode':''} ${state.selectedWidget===name?'selected':''}`;
+
+      if (state.screen === 'fund' && !modeOverride) {
+        return `
+          <div class="device-shell">
+            <div class="device-status"><span>9:41</span><span>MutualFundDetail · ${state.version}</span></div>
+            <div class="fl-body">
+              <div class="${selCls('NJAppBar')}" data-widget="NJAppBar" onclick="handleWidgetClick('NJAppBar','back')" style="display:flex;justify-content:space-between;align-items:center;padding:4px 2px;">
+                <strong style="font-size:13px;">← NJ Flexi Cap Fund</strong>
+                <span class="badge badge-accent">Direct</span>
+              </div>
+              <div class="fl-card grad ${selCls('NJMetricCard')}" data-widget="NJMetricCard" onclick="handleWidgetClick('NJMetricCard')">
+                <div style="font-size:11px;color:#9ba5b7;">Current NAV (10 Dec)</div>
+                <div style="font-size:22px;font-weight:700;margin:4px 0;">₹84.62 <span style="font-size:12px;color:#22c55e;">+1.42%</span></div>
+              </div>
+              <button style="background:#2563eb;border:none;color:#fff;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;" onclick="handleWidgetClick('NJPrimaryButton','back')">← Back to Portfolio</button>
+            </div>
+          </div>
+        `;
+      }
+
+      const summaryBlock = cardMode === 'compact_banner'
+        ? `<div class="fl-card ${selCls('NJCompactStatBanner')}" data-widget="NJCompactStatBanner" onclick="handleWidgetClick('NJCompactStatBanner')" style="display:flex;justify-content:space-between;align-items:center;">
+             <div><div style="font-size:10px;color:#9ba5b7;">Portfolio Value</div><div style="font-size:18px;font-weight:700;">₹18,46,920</div></div>
+             <div style="text-align:right;"><div style="font-size:11px;color:#22c55e;font-weight:600;">+₹3,64,420</div><div style="font-size:10px;color:#8e9bb0;">+24.58%</div></div>
+           </div>`
+        : `<div class="fl-card ${cardMode==='elevated_grad'?'grad':''} ${selCls('NJMetricCard')}" data-widget="NJMetricCard" onclick="handleWidgetClick('NJMetricCard')">
+             <div style="display:flex;justify-content:space-between;font-size:11px;color:#9ba5b7;"><span>Current Value</span><span style="color:#22c55e;">+24.58%</span></div>
+             <div style="font-size:22px;font-weight:700;margin:4px 0 8px;">₹18,46,920</div>
+             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;">
+               <div style="background:#111724;padding:7px;border-radius:6px;">Invested: <strong>₹14.82L</strong></div>
+               <div style="background:#111724;padding:7px;border-radius:6px;">P&amp;L: <strong style="color:#22c55e;">+₹3.64L</strong></div>
+             </div>
+           </div>`;
+
+      return `
+        <div class="device-shell">
+          <div class="device-status"><span>9:41</span><span>PortfolioSummary · ${modeOverride ? (modeOverride==='card'?'v2':'v3') : state.version}</span></div>
+          <div class="fl-body">
+            <div class="${selCls('NJAppBar')}" data-widget="NJAppBar" onclick="handleWidgetClick('NJAppBar')" style="display:flex;justify-content:space-between;align-items:center;">
+              <strong style="font-size:13px;">Portfolio Summary</strong>
+              <span class="badge badge-primary">INR ₹</span>
+            </div>
+            ${summaryBlock}
+            <div class="fl-card ${selCls('NJAllocationBar')}" data-widget="NJAllocationBar" onclick="handleWidgetClick('NJAllocationBar')">
+              <div style="font-size:11px;font-weight:600;margin-bottom:6px;">Asset Distribution</div>
+              <div style="height:7px;border-radius:99px;overflow:hidden;display:flex;gap:2px;">
+                <div style="width:55%;background:#3b82f6;"></div>
+                <div style="width:27%;background:#14b8a6;"></div>
+                <div style="width:18%;background:#f59e0b;"></div>
+              </div>
+            </div>
+            <div class="fl-card ${selCls('NJHoldingsList')}" data-widget="NJHoldingsList" onclick="handleWidgetClick('NJHoldingsList','openFund')" style="display:flex;justify-content:space-between;align-items:center;">
+              <div><div style="font-size:12px;font-weight:600;">NJ Flexi Cap Direct →</div><div style="font-size:10px;color:#8e9bb0;">Tap in Prototype Interact mode</div></div>
+              <span style="color:#22c55e;font-size:12px;font-weight:600;">₹5.48L</span>
+            </div>
+            <button class="${selCls('NJPrimaryButton')}" data-widget="NJPrimaryButton" onclick="handleWidgetClick('NJPrimaryButton','sheet')" style="background:#2563eb;border:none;color:#fff;padding:9px;border-radius:8px;font-weight:600;font-size:12px;cursor:pointer;">Rebalance Portfolio</button>
+          </div>
+
+          <div class="proto-sheet ${state.sheetOpen ? 'open' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong style="font-size:12px;">NJBottomSheet · Rebalance</strong>
+              <button class="btn" style="padding:2px 6px;" onclick="state.sheetOpen=false;renderAll();">✕</button>
+            </div>
+            <p style="font-size:11px;color:#9ba5b7;">Suggested shift: +4% Equity, -4% Overnight Debt to match Moderate Growth profile.</p>
+            <button class="btn btn-primary" onclick="state.sheetOpen=false;showToast('Rebalance action confirmed');renderAll();">Confirm Rebalance</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildCompareDiffHTML() {
+      return `
+        <div style="display:flex;gap:20px;flex-wrap:wrap;justify-content:center;">
+          <div style="text-align:center;">
+            <div style="font-size:11px;color:var(--color-text-muted);margin-bottom:6px;">v2 · Card Layout</div>
+            ${buildDeviceHTML('card')}
+          </div>
+          <div style="text-align:center;">
+            <div style="font-size:11px;color:var(--color-primary);margin-bottom:6px;">v3 · Gradient Card (Current)</div>
+            ${buildDeviceHTML('elevated_grad')}
+          </div>
+        </div>
+        <div class="diff-box">
+          <div style="padding:7px 10px;background:var(--color-bg-elevated);border-bottom:1px solid var(--color-border);display:flex;justify-content:space-between;">
+            <span>Dart Diff: portfolio_summary_screen.dart (v2 → v3)</span>
+            <button class="btn" style="padding:2px 8px;" onclick="toggleCompare()">Close Compare</button>
+          </div>
+          <div class="diff-ctx">  child: Column(children: [</div>
+          <div class="diff-del">-   NJMetricCard(label: 'Current Value', value: '₹18,46,920'),</div>
+          <div class="diff-add">+   NJMetricCard.elevated(label: 'Current Value', value: '₹18,46,920', gradient: NJColors.surfaceGradient),</div>
+          <div class="diff-ctx">    const NJAllocationBar(equity: 0.55, debt: 0.27, gold: 0.18),</div>
+        </div>
+      `;
+    }
+
+    function buildInspectorHTML() {
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:13px;">Editing: ${state.selectedWidget}</strong>
+          <span class="badge badge-success">Project Widget</span>
+        </div>
+        <label style="font-size:11px;color:var(--color-text-muted);">Replace with Existing Project Widget</label>
+        <select class="input-box" onchange="swapProjectWidget(this.value)">
+          <option value="NJMetricCard" ${state.cardVariant!=='compact_banner'?'selected':''}>NJMetricCard (lib/widgets/cards/)</option>
+          <option value="NJCompactStatBanner" ${state.cardVariant==='compact_banner'?'selected':''}>NJCompactStatBanner (lib/widgets/banners/)</option>
+        </select>
+        <label style="font-size:11px;color:var(--color-text-muted);">Modify Selected Component via AI</label>
+        <textarea id="scoped-ai-input" class="input-box" rows="2" placeholder="e.g. Make compact banner with subtle gradient..."></textarea>
+        <div style="display:flex;gap:6px;">
+          <button class="btn" style="flex:1;" onclick="applyScopedEdit('Make compact banner')">Compact</button>
+          <button class="btn btn-primary" style="flex:1;" onclick="applyScopedEdit(document.getElementById('scoped-ai-input').value || 'Add subtle gradient')">Apply Edit</button>
+        </div>
+        <div style="border-top:1px solid var(--color-border);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
+          <strong style="font-size:11px;color:var(--color-text-muted);">SAVED VERSIONS</strong>
+          ${state.versions.map(v => `
+            <div onclick="selectVersion('${v.id}')" style="padding:7px 9px;border-radius:6px;border:1px solid ${state.version===v.id?'var(--color-primary)':'var(--color-border)'};background:var(--color-surface);cursor:pointer;font-size:11px;">
+              <div style="display:flex;justify-content:space-between;font-weight:600;"><span>${v.label}</span><span>${v.time}</span></div>
+              <div style="color:var(--color-text-muted);font-size:10px;">${v.note}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function renderAll() {
+      // Variant A
+      const aCanvas = document.getElementById('a-canvas');
+      if (state.compareMode) {
+        aCanvas.innerHTML = buildCompareDiffHTML();
+      } else {
+        aCanvas.innerHTML = `
+          ${buildDeviceHTML()}
+          ${state.cursorMode === 'select' ? `
+            <div class="quick-edit-popover">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+                <strong>Target: <code>${state.selectedWidget}</code></strong>
+                <span style="color:var(--color-text-muted);">Scoped AI Edit</span>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <input id="a-inline-edit" class="input-box" placeholder="Ask AI to tweak ${state.selectedWidget}..." onkeydown="if(event.key==='Enter')applyScopedEdit(this.value);" />
+                <button class="btn btn-primary" onclick="applyScopedEdit(document.getElementById('a-inline-edit').value || 'Switch to compact banner')">Update</button>
+              </div>
+            </div>` : ''}
+        `;
+      }
+      document.getElementById('a-right').innerHTML = buildInspectorHTML();
+      document.getElementById('a-version-rail').innerHTML = state.versions.map(v => `
+        <div class="ver-pill ${state.version===v.id?'active':''}" onclick="selectVersion('${v.id}')">
+          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:600;"><span>${v.label}</span><span>${v.time}</span></div>
+          <div style="font-size:10px;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${v.note}</div>
+        </div>
+      `).join('');
+
+      // Variant B
+      document.getElementById('b-canvas').innerHTML = state.compareMode ? buildCompareDiffHTML() : buildDeviceHTML();
+      document.getElementById('b-right').innerHTML = buildInspectorHTML();
+
+      // Variant C
+      document.getElementById('c-tree').innerHTML = `
+        <div style="font-size:11px;font-weight:600;color:var(--color-text-muted);padding:4px 6px;">WIDGET TREE</div>
+        ${state.treeWidgets.map(w => `
+          <div class="tree-node ${state.selectedWidget===w.name?'active':''}" onclick="handleWidgetClick('${w.name}')">
+            <span>├─ ${w.name}</span>
+          </div>
+        `).join('')}
+      `;
+      document.getElementById('c-canvas').innerHTML = state.compareMode ? buildCompareDiffHTML() : buildDeviceHTML();
+      document.getElementById('c-right').innerHTML = buildInspectorHTML();
+    }
+
+    function setAppViewport(w, btn) {
+      btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('app-viewport-shell').style.maxWidth = w;
+    }
+    function toggleInspectMode() {
+      state.inspectMode = !state.inspectMode;
+      document.getElementById('inspect-toggle-btn').classList.toggle('active', state.inspectMode);
+      if (!state.inspectMode) document.getElementById('inspect-tooltip').style.display = 'none';
+    }
+    document.addEventListener('mousemove', (e) => {
+      const tip = document.getElementById('inspect-tooltip');
+      if (!state.inspectMode) return;
+      const target = document.elementFromPoint(e.clientX, e.clientY);
+      if (!target || target.closest('#sketch-tools') || target.id === 'inspect-tooltip') { tip.style.display = 'none'; return; }
+      const cs = getComputedStyle(target);
+      tip.style.display = 'block';
+      tip.style.left = Math.min(e.clientX + 12, window.innerWidth - 220) + 'px';
+      tip.style.top = Math.min(e.clientY + 12, window.innerHeight - 60) + 'px';
+      tip.textContent = `${target.tagName.toLowerCase()} · font:${cs.fontSize} · pad:${cs.padding} · bg:${cs.backgroundColor}`;
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

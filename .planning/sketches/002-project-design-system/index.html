@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sketch 002 — Project Reference & Design System Analysis</title>
+  <link rel="stylesheet" href="../themes/default.css" id="theme-stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--color-bg);
+      color: var(--color-text);
+      font-family: var(--font-sans);
+      font-size: var(--text-base);
+      line-height: 1.45;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font-family: inherit; color: inherit; }
+    code { font-family: var(--font-mono); font-size: 0.9em; }
+
+    /* ===== Variant Bar ===== */
+    #variant-nav {
+      height: 42px;
+      background: var(--color-bg-elevated);
+      border-bottom: 1px solid var(--color-border);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      z-index: 500;
+    }
+    .variant-brand { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--color-text-muted); font-weight: 500; }
+    .variant-pill-group { display: flex; align-items: center; gap: 6px; }
+    .variant-tab {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--color-text-secondary);
+      padding: 5px 11px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .variant-tab:hover { background: var(--color-surface-hover); color: var(--color-text); }
+    .variant-tab.active {
+      background: var(--color-primary-soft);
+      border-color: rgba(59, 130, 246, 0.35);
+      color: var(--color-text);
+    }
+
+    #app-viewport-shell {
+      height: calc(100vh - 42px);
+      width: 100%;
+      margin: 0 auto;
+      background: var(--color-bg);
+      display: flex;
+      transition: max-width 0.2s ease;
+      overflow: hidden;
+    }
+
+    /* ===== Shared Controls ===== */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--color-border);
+      background: var(--color-surface);
+      color: var(--color-text);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--color-surface-hover); border-color: var(--color-border-strong); }
+    .btn-primary { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+    .btn-primary:hover { background: var(--color-primary-hover); border-color: var(--color-primary-hover); }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--color-text-secondary); }
+    .btn-ghost:hover { background: var(--color-surface-hover); color: var(--color-text); }
+    .btn-icon { padding: 5px; width: 28px; height: 28px; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: var(--radius-full);
+      font-size: 11px;
+      font-weight: 500;
+      background: var(--color-surface-active);
+      color: var(--color-text-secondary);
+      border: 1px solid var(--color-border);
+    }
+    .badge-primary { background: var(--color-primary-soft); color: var(--color-primary); border-color: rgba(59,130,246,0.28); }
+    .badge-success { background: var(--color-success-soft); color: var(--color-success); border-color: rgba(34,197,94,0.28); }
+    .badge-accent { background: var(--color-accent-soft); color: var(--color-accent); border-color: rgba(20,184,166,0.28); }
+
+    .input-box {
+      width: 100%;
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm);
+      padding: 6px 9px;
+      font-size: var(--text-xs);
+      color: var(--color-text);
+      outline: none;
+    }
+    .input-box:focus { border-color: var(--color-border-focus); }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--color-text-muted);
+      padding: 4px 9px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .seg-btn:hover { color: var(--color-text); }
+    .seg-btn.active { background: var(--color-surface-active); color: var(--color-text); }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 3px; }
+
+    /* ===== Shared Left Sidebar (from Sketch 001 Winner A) ===== */
+    .sidebar {
+      width: 248px;
+      min-width: 248px;
+      background: var(--color-bg-elevated);
+      border-right: 1px solid var(--color-border);
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .sidebar-header {
+      padding: 12px;
+      border-bottom: 1px solid var(--color-border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .brand-logo { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--text-sm); }
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: 6px;
+      background: var(--color-primary-soft); border: 1px solid rgba(59,130,246,0.35);
+      display: grid; place-items: center; color: var(--color-primary);
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+    }
+    .sidebar-scroll { flex: 1; overflow-y: auto; padding: 10px 8px; display: flex; flex-direction: column; gap: 14px; }
+    .nav-section-title {
+      padding: 0 8px 4px; font-size: 11px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-text-muted);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .proj-card-nav {
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: all 0.14s ease;
+    }
+    .proj-card-nav:hover { background: var(--color-surface-hover); }
+    .proj-card-nav.active { background: var(--color-surface-active); border-color: var(--color-border-strong); }
+
+    .sidebar-footer {
+      padding: 10px 12px;
+      border-top: 1px solid var(--color-border);
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; color: var(--color-text-muted);
+    }
+
+    /* ===== Main Content Area ===== */
+    .main-area {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      background: var(--color-bg);
+    }
+    .proj-header-bar {
+      height: 54px;
+      padding: 0 16px;
+      background: var(--color-bg-elevated);
+      border-bottom: 1px solid var(--color-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .variant { display: none; flex: 1; min-height: 0; }
+    .variant.active { display: flex; }
+
+    /* ===== Cards & Grids ===== */
+    .card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+    }
+    .section-heading {
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .token-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+      gap: 10px;
+    }
+    .swatch-card {
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .swatch-box {
+      width: 34px;
+      height: 34px;
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(255,255,255,0.14);
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+
+    .widget-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 10px;
+    }
+    .widget-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 0.15s ease;
+    }
+    .widget-card:hover { border-color: var(--color-border-strong); }
+    .widget-mini-preview {
+      height: 54px;
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm);
+      display: grid;
+      place-items: center;
+      padding: 6px 10px;
+    }
+
+    /* Toggle Switch */
+    .toggle {
+      width: 32px; height: 18px; border-radius: 999px;
+      background: var(--color-border-strong);
+      position: relative; cursor: pointer; border: none;
+      transition: background 0.15s ease;
+    }
+    .toggle.on { background: var(--color-primary); }
+    .toggle::after {
+      content: ''; position: absolute; top: 2px; left: 2px;
+      width: 14px; height: 14px; border-radius: 50%; background: #fff;
+      transition: transform 0.15s ease;
+    }
+    .toggle.on::after { transform: translateX(14px); }
+
+    /* ===== Variant A: Tabbed Studio + Live Right Impact Panel ===== */
+    .a-center { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+    .subtab-bar {
+      padding: 8px 16px;
+      background: var(--color-bg-elevated);
+      border-bottom: 1px solid var(--color-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .a-scroll { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+    .a-right {
+      width: 310px; min-width: 310px;
+      background: var(--color-bg-elevated);
+      border-left: 1px solid var(--color-border);
+      padding: 14px;
+      display: flex; flex-direction: column; gap: 12px;
+      overflow-y: auto;
+    }
+
+    /* ===== Variant B: Split Explorer + Styleguide Canvas + Inspector ===== */
+    .b-tree {
+      width: 230px; min-width: 230px;
+      background: var(--color-bg-elevated);
+      border-right: 1px solid var(--color-border);
+      padding: 10px 8px;
+      overflow-y: auto;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .tree-item {
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-xs);
+      color: var(--color-text-secondary);
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .tree-item:hover { background: var(--color-surface-hover); color: var(--color-text); }
+    .tree-item.active { background: var(--color-surface-active); color: var(--color-text); }
+    .b-canvas {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px;
+      background: var(--color-canvas);
+      background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .b-inspector {
+      width: 300px; min-width: 300px;
+      background: var(--color-bg-elevated);
+      border-left: 1px solid var(--color-border);
+      padding: 14px;
+      overflow-y: auto;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+
+    /* ===== Variant C: Reuse Audit & Guardrail Matrix ===== */
+    .c-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    .matrix-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: var(--text-xs);
+    }
+    .matrix-table th, .matrix-table td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .matrix-table th {
+      color: var(--color-text-muted);
+      font-weight: 600;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    /* ===== Live Sample Card (Reflects Overrides!) ===== */
+    .live-sample-card {
+      background: #131925;
+      border: 1px solid #263248;
+      padding: 14px;
+      color: #f3f5f9;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: all 0.15s ease;
+    }
+
+    /* ===== Toast & Modal ===== */
+    .toast-banner {
+      position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+      background: var(--color-surface); border: 1px solid var(--color-primary);
+      padding: 7px 14px; border-radius: var(--radius-full);
+      font-size: var(--text-xs); box-shadow: var(--shadow-lg);
+      z-index: 900; display: none;
+    }
+    .toast-banner.show { display: block; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+      display: none; place-items: center; z-index: 1000;
+    }
+    .modal-backdrop.open { display: grid; }
+    .modal-box {
+      width: min(520px, calc(100vw - 32px));
+      background: var(--color-bg-elevated);
+      border: 1px solid var(--color-border-strong);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      display: flex; flex-direction: column; gap: 12px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    /* ===== Sketch Toolbar ===== */
+    #sketch-tools {
+      position: fixed; bottom: 12px; right: 12px; z-index: 9999;
+      font-family: system-ui, sans-serif; font-size: 11px;
+      background: rgba(12, 14, 18, 0.88); color: #f3f4f6;
+      border: 1px solid rgba(255,255,255,0.14);
+      padding: 6px 10px; border-radius: 8px;
+      opacity: 0.48; transition: opacity 0.2s ease;
+      display: flex; align-items: center; gap: 8px; backdrop-filter: blur(8px);
+    }
+    #sketch-tools:hover { opacity: 1; }
+    #sketch-tools select, #sketch-tools button {
+      background: rgba(255,255,255,0.1); color: #fff;
+      border: 1px solid rgba(255,255,255,0.15); border-radius: 4px;
+      padding: 3px 6px; font-size: 11px; cursor: pointer;
+    }
+    #sketch-tools button.active { background: #2563eb; border-color: #3b82f6; }
+    #inspect-tooltip {
+      position: fixed; pointer-events: none; z-index: 9998;
+      background: #090b0f; color: #e5e7eb; border: 1px solid #3b82f6;
+      border-radius: 6px; padding: 5px 8px; font-family: var(--font-mono);
+      font-size: 10px; display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Variant Navigation -->
+  <div id="variant-nav">
+    <div class="variant-brand">
+      <span class="badge badge-primary">Sketch 002</span>
+      <span>Project Reference & Design System Analysis</span>
+    </div>
+    <div class="variant-pill-group">
+      <button class="variant-tab active" onclick="showVariant('a', this)">A: Tabbed Design-System Studio</button>
+      <button class="variant-tab" onclick="showVariant('b', this)">B: Split Explorer + Styleguide ★ Selected</button>
+      <button class="variant-tab" onclick="showVariant('c', this)">C: Reuse Audit Matrix</button>
+    </div>
+    <div style="font-size:11px;color:var(--color-text-muted);">
+      Switch projects or edit tokens to see live AI profile updates
+    </div>
+  </div>
+
+  <div id="toast-banner" class="toast-banner"></div>
+
+  <div id="app-viewport-shell">
+    <!-- Persistent Left Sidebar (Consistent with Sketch 001 Winner A) -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-logo">
+          <div class="brand-mark">NJ</div>
+          <div>
+            <div>AI UI Studio</div>
+            <div style="font-size:10px;color:var(--color-text-muted);font-weight:400;">Project Analyzer</div>
+          </div>
+        </div>
+        <button class="btn btn-primary" style="width:100%;" onclick="openImportModal()">+ Import Flutter Project</button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <div>
+          <div class="nav-section-title"><span>Registered Projects</span><span id="proj-count">3</span></div>
+          <div id="sidebar-project-list" style="display:flex;flex-direction:column;gap:4px;"></div>
+        </div>
+
+        <div>
+          <div class="nav-section-title"><span>Analyzer Modules</span></div>
+          <div style="font-size:11px;color:var(--color-text-secondary);padding:4px 8px;display:flex;flex-direction:column;gap:5px;">
+            <div>✓ Theme & ColorScheme AST</div>
+            <div>✓ Typography & TextTheme</div>
+            <div>✓ Reusable Widget Scanner</div>
+            <div>✓ Architecture & Routing</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <span>Aarav Mehta · NJGroup</span>
+        <span class="badge badge-success">AST v2.1</span>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <!-- Project Header Bar -->
+      <div class="proj-header-bar">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <strong id="hdr-proj-name" style="font-size:14px;">nj_wealth_mobile</strong>
+          <span class="badge" id="hdr-proj-path">~/dev/nj_wealth_mobile</span>
+          <span class="badge badge-success" id="hdr-profile-status">● Profile Synced</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="btn" onclick="rescanProject()">↻ Re-analyze Source</button>
+          <button class="btn btn-primary" id="save-profile-btn" onclick="saveProfile()">Save AI Profile</button>
+        </div>
+      </div>
+
+      <!-- =====================================================
+           VARIANT A: TABBED DESIGN-SYSTEM STUDIO
+           ===================================================== -->
+      <div id="variant-a" class="variant active">
+        <div class="a-center">
+          <div class="subtab-bar">
+            <div class="segmented">
+              <button class="seg-btn active" onclick="setATab('tokens', this)">Design Tokens & Theme</button>
+              <button class="seg-btn" onclick="setATab('widgets', this)">Common Widgets (<span id="a-widget-count">42</span>)</button>
+              <button class="seg-btn" onclick="setATab('arch', this)">Architecture & Conventions</button>
+              <button class="seg-btn" onclick="setATab('json', this)">Internal AI Profile</button>
+            </div>
+            <div class="segmented">
+              <button class="seg-btn active" onclick="setPreviewThemeMode('dark', this)">Dark Theme</button>
+              <button class="seg-btn" onclick="setPreviewThemeMode('light', this)">Light Theme</button>
+            </div>
+          </div>
+          <div class="a-scroll" id="a-tab-content"></div>
+        </div>
+
+        <aside class="a-right">
+          <div class="section-heading" style="margin-bottom:0;">
+            <span>Live AI Reuse Preview</span>
+            <span class="badge badge-primary" id="a-reuse-score">100% Reuse</span>
+          </div>
+          <p style="font-size:11px;color:var(--color-text-secondary);">Sample Flutter card rendered with your active design-system overrides.</p>
+          <div id="a-live-sample"></div>
+
+          <div class="card" style="padding:11px;display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:11px;font-weight:600;">Quick Token Overrides</div>
+            <label style="font-size:11px;color:var(--color-text-muted);">Primary Brand Color</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input type="color" id="override-primary-color" value="#3b82f6" onchange="updateToken('primary', this.value)" style="width:32px;height:26px;border:none;background:none;cursor:pointer;" />
+              <input class="input-box" id="override-primary-hex" value="#3b82f6" onchange="updateToken('primary', this.value)" />
+            </div>
+            <label style="font-size:11px;color:var(--color-text-muted);">Card Border Radius (px)</label>
+            <input type="range" min="4" max="20" value="12" oninput="updateToken('radius', this.value)" />
+            <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--color-text-muted);font-family:var(--font-mono);">
+              <span>4px</span><span id="radius-val-label">12px (NJRadius.md)</span><span>20px</span>
+            </div>
+          </div>
+
+          <button class="btn btn-primary" style="width:100%;" onclick="showToast('Opened AI UI Workspace with this Design System Profile')">Use in AI UI Workspace →</button>
+        </aside>
+      </div>
+
+      <!-- =====================================================
+           VARIANT B: SPLIT EXPLORER + LIVE STYLEGUIDE CANVAS
+           ===================================================== -->
+      <div id="variant-b" class="variant">
+        <div class="b-tree" id="b-explorer-tree"></div>
+        <div class="b-canvas" id="b-styleguide-canvas"></div>
+        <div class="b-inspector" id="b-inspector-panel"></div>
+      </div>
+
+      <!-- =====================================================
+           VARIANT C: REUSE AUDIT & GUARDRAIL MATRIX
+           ===================================================== -->
+      <div id="variant-c" class="variant">
+        <div class="c-body" id="c-matrix-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Flutter Project Modal -->
+  <div id="import-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="font-size:14px;font-weight:600;">Import & Analyze Flutter Project</h3>
+        <button class="btn btn-ghost btn-icon" onclick="document.getElementById('import-modal').classList.remove('open')">✕</button>
+      </div>
+      <p style="font-size:12px;color:var(--color-text-secondary);">Select a local Flutter directory. The analyzer extracts Material 3 themes, spacing tokens, common widgets, and architecture patterns without altering your source repo.</p>
+      <input id="import-dir-input" class="input-box" value="/home/mahadev/flutter_apps/nj_insurance_advisor" />
+      <div style="display:flex;gap:8px;font-size:11px;color:var(--color-text-muted);">
+        <span class="badge">✓ pubspec.yaml</span>
+        <span class="badge">✓ lib/theme/</span>
+        <span class="badge">✓ lib/widgets/</span>
+        <span class="badge">✓ lib/features/</span>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn" onclick="document.getElementById('import-modal').classList.remove('open')">Cancel</button>
+        <button class="btn btn-primary" onclick="runImport()">Analyze Project</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sketch Toolbar -->
+  <div id="sketch-tools">
+    <span>Theme</span>
+    <select id="theme-switcher" onchange="document.getElementById('theme-stylesheet').href='../themes/'+this.value+'.css'">
+      <option value="default">Dark (Default)</option>
+      <option value="light">Light (Optional)</option>
+    </select>
+    <span>Frame</span>
+    <button onclick="setAppViewport('100%', this)" class="active">Full</button>
+    <button onclick="setAppViewport('1280px', this)">1280</button>
+    <button onclick="setAppViewport('960px', this)">960</button>
+    <button id="inspect-toggle-btn" onclick="toggleInspectMode()">Inspect</button>
+  </div>
+  <div id="inspect-tooltip"></div>
+
+  <script>
+    const projectsDB = {
+      nj_wealth_mobile: {
+        name: 'nj_wealth_mobile',
+        path: '~/dev/nj_wealth_mobile',
+        flutterSdk: 'Flutter 3.24 · Material 3',
+        stateMgmt: 'Riverpod 2.5 (AsyncNotifier)',
+        routing: 'GoRouter (typed routes)',
+        naming: 'NJ* prefix (PascalCase files -> snake_case.dart)',
+        primary: '#3b82f6',
+        secondary: '#14b8a6',
+        bgDark: '#0f131c',
+        bgLight: '#f8fafc',
+        radius: 12,
+        fontFamily: 'Plus Jakarta Sans',
+        monoFamily: 'JetBrains Mono',
+        spacingScale: [4, 8, 12, 16, 24, 32],
+        folders: [
+          'lib/core/constants/nj_colors.dart',
+          'lib/core/theme/app_theme.dart',
+          'lib/core/utils/currency_formatter.dart',
+          'lib/widgets/buttons/nj_primary_button.dart',
+          'lib/widgets/inputs/nj_text_field.dart',
+          'lib/widgets/cards/nj_metric_card.dart',
+          'lib/features/portfolio/presentation/portfolio_screen.dart'
+        ],
+        widgets: [
+          { name: 'NJPrimaryButton', category: 'Buttons', path: 'lib/widgets/buttons/nj_primary_button.dart', usages: 38, locked: true },
+          { name: 'NJOutlinedButton', category: 'Buttons', path: 'lib/widgets/buttons/nj_outlined_button.dart', usages: 21, locked: true },
+          { name: 'NJTextField', category: 'Inputs', path: 'lib/widgets/inputs/nj_text_field.dart', usages: 44, locked: true },
+          { name: 'NJDropdown', category: 'Inputs', path: 'lib/widgets/inputs/nj_dropdown.dart', usages: 16, locked: true },
+          { name: 'NJMetricCard', category: 'Cards', path: 'lib/widgets/cards/nj_metric_card.dart', usages: 29, locked: true },
+          { name: 'NJAppBar', category: 'Navigation', path: 'lib/widgets/nav/nj_app_bar.dart', usages: 52, locked: true },
+          { name: 'NJBottomNav', category: 'Navigation', path: 'lib/widgets/nav/nj_bottom_nav.dart', usages: 5, locked: true },
+          { name: 'NJBottomSheet', category: 'Dialogs', path: 'lib/widgets/dialogs/nj_bottom_sheet.dart', usages: 14, locked: true },
+          { name: 'NJShimmerLoader', category: 'Loaders', path: 'lib/widgets/feedback/nj_shimmer_loader.dart', usages: 19, locked: true },
+          { name: 'NJHoldingTile', category: 'Lists', path: 'lib/widgets/lists/nj_holding_tile.dart', usages: 12, locked: false }
+        ]
+      },
+      nj_partner_portal: {
+        name: 'nj_partner_portal',
+        path: '~/dev/nj_partner_portal',
+        flutterSdk: 'Flutter 3.22 · Material 3 (Web/Desktop)',
+        stateMgmt: 'flutter_bloc 8.1',
+        routing: 'AutoRoute 9.x',
+        naming: 'Partner* / NJ* feature-first modules',
+        primary: '#0ea5e9',
+        secondary: '#6366f1',
+        bgDark: '#10141f',
+        bgLight: '#ffffff',
+        radius: 8,
+        fontFamily: 'Inter',
+        monoFamily: 'Fira Code',
+        spacingScale: [4, 8, 16, 20, 24, 40],
+        folders: [
+          'lib/design_system/tokens/colors.dart',
+          'lib/design_system/theme/partner_theme.dart',
+          'lib/shared/widgets/partner_data_table.dart',
+          'lib/shared/widgets/partner_action_bar.dart',
+          'lib/modules/clients/view/client_list_page.dart'
+        ],
+        widgets: [
+          { name: 'PartnerPrimaryBtn', category: 'Buttons', path: 'lib/shared/widgets/partner_primary_btn.dart', usages: 61, locked: true },
+          { name: 'PartnerSearchInput', category: 'Inputs', path: 'lib/shared/widgets/partner_search_input.dart', usages: 27, locked: true },
+          { name: 'PartnerKpiCard', category: 'Cards', path: 'lib/shared/widgets/partner_kpi_card.dart', usages: 33, locked: true },
+          { name: 'PartnerSideRail', category: 'Navigation', path: 'lib/shared/widgets/partner_side_rail.dart', usages: 3, locked: true },
+          { name: 'PartnerConfirmDialog', category: 'Dialogs', path: 'lib/shared/widgets/partner_confirm_dialog.dart', usages: 18, locked: true },
+          { name: 'PartnerDataTable', category: 'Lists', path: 'lib/shared/widgets/partner_data_table.dart', usages: 24, locked: true }
+        ]
+      },
+      nj_esign_sdk: {
+        name: 'nj_esign_sdk',
+        path: '~/dev/nj_esign_sdk',
+        flutterSdk: 'Flutter 3.24 · Embedded Package',
+        stateMgmt: 'ChangeNotifier + ValueListenable',
+        routing: 'Navigator 2.0 (internal flow)',
+        naming: 'Esign* public API widgets',
+        primary: '#14b8a6',
+        secondary: '#3b82f6',
+        bgDark: '#0d1516',
+        bgLight: '#f9fafb',
+        radius: 10,
+        fontFamily: 'Inter',
+        monoFamily: 'JetBrains Mono',
+        spacingScale: [4, 8, 12, 16, 24],
+        folders: [
+          'lib/src/theme/esign_theme_extension.dart',
+          'lib/src/widgets/esign_otp_field.dart',
+          'lib/src/widgets/esign_consent_checkbox.dart',
+          'lib/src/widgets/esign_cta_button.dart'
+        ],
+        widgets: [
+          { name: 'EsignCtaButton', category: 'Buttons', path: 'lib/src/widgets/esign_cta_button.dart', usages: 14, locked: true },
+          { name: 'EsignOtpField', category: 'Inputs', path: 'lib/src/widgets/esign_otp_field.dart', usages: 6, locked: true },
+          { name: 'EsignConsentCheck', category: 'Inputs', path: 'lib/src/widgets/esign_consent_checkbox.dart', usages: 8, locked: true },
+          { name: 'EsignDocCard', category: 'Cards', path: 'lib/src/widgets/esign_doc_card.dart', usages: 9, locked: true }
+        ]
+      }
+    };
+
+    const appState = {
+      variant: 'a',
+      activeProj: 'nj_wealth_mobile',
+      aTab: 'tokens',
+      widgetFilter: 'All',
+      previewMode: 'dark',
+      selectedTreeNode: 'colors',
+      dirty: false,
+      inspectMode: false
+    };
+
+    function showVariant(id, btn) {
+      appState.variant = id;
+      document.querySelectorAll('.variant').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.variant-tab').forEach(t => t.classList.remove('active'));
+      document.getElementById('variant-' + id).classList.add('active');
+      if (btn) btn.classList.add('active');
+      renderAll();
+    }
+
+    function selectProject(id) {
+      appState.activeProj = id;
+      appState.dirty = false;
+      renderAll();
+      showToast(`Loaded ${id} design system analysis`);
+    }
+
+    function setATab(tab, btn) {
+      appState.aTab = tab;
+      btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderATabContent();
+    }
+
+    function setPreviewThemeMode(mode, btn) {
+      appState.previewMode = mode;
+      btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderLiveSample();
+    }
+
+    function updateToken(key, val) {
+      const p = projectsDB[appState.activeProj];
+      if (key === 'primary') {
+        p.primary = val;
+        document.getElementById('override-primary-color').value = val;
+        document.getElementById('override-primary-hex').value = val;
+      } else if (key === 'radius') {
+        p.radius = parseInt(val, 10);
+        document.getElementById('radius-val-label').textContent = `${val}px (NJRadius.md)`;
+      }
+      appState.dirty = true;
+      document.getElementById('hdr-profile-status').textContent = '● Modified (Unsaved)';
+      document.getElementById('hdr-profile-status').className = 'badge badge-accent';
+      renderAll();
+    }
+
+    function toggleWidgetLock(idx) {
+      const p = projectsDB[appState.activeProj];
+      p.widgets[idx].locked = !p.widgets[idx].locked;
+      appState.dirty = true;
+      renderAll();
+    }
+
+    function saveProfile() {
+      appState.dirty = false;
+      document.getElementById('hdr-profile-status').textContent = '● Profile Synced';
+      document.getElementById('hdr-profile-status').className = 'badge badge-success';
+      showToast(`Saved internal AI design-system profile for ${appState.activeProj}`);
+    }
+
+    function rescanProject() {
+      showToast(`Re-scanning ${appState.activeProj}/lib/... 0 breaking changes`);
+    }
+
+    function openImportModal() { document.getElementById('import-modal').classList.add('open'); }
+    function runImport() {
+      const dir = document.getElementById('import-dir-input').value.trim();
+      const name = dir.split('/').filter(Boolean).pop() || 'nj_custom_flutter';
+      projectsDB[name] = JSON.parse(JSON.stringify(projectsDB.nj_wealth_mobile));
+      projectsDB[name].name = name;
+      projectsDB[name].path = dir;
+      projectsDB[name].primary = '#8b5cf6';
+      document.getElementById('import-modal').classList.remove('open');
+      selectProject(name);
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast-banner');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(window._t);
+      window._t = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function renderSidebarProjects() {
+      const list = document.getElementById('sidebar-project-list');
+      const keys = Object.keys(projectsDB);
+      document.getElementById('proj-count').textContent = keys.length;
+      list.innerHTML = keys.map(k => {
+        const p = projectsDB[k];
+        return `
+          <div class="proj-card-nav ${k === appState.activeProj ? 'active' : ''}" onclick="selectProject('${k}')">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;">
+                <span style="width:8px;height:8px;border-radius:50%;background:${p.primary};display:inline-block;"></span>
+                ${p.name}
+              </span>
+              <span style="font-size:10px;color:var(--color-text-muted);font-family:var(--font-mono);">${p.widgets.length}w</span>
+            </div>
+            <div style="font-size:10px;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.stateMgmt}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderATabContent() {
+      const p = projectsDB[appState.activeProj];
+      const box = document.getElementById('a-tab-content');
+      document.getElementById('a-widget-count').textContent = p.widgets.length;
+
+      if (appState.aTab === 'tokens') {
+        box.innerHTML = `
+          <div class="card">
+            <div class="section-heading"><span>Color Palette (ColorScheme + NJColors)</span><span class="badge">Material 3</span></div>
+            <div class="token-grid">
+              <div class="swatch-card"><div class="swatch-box" style="background:${p.primary};"></div><div><div style="font-size:12px;font-weight:600;">Primary</div><div style="font-size:11px;font-family:var(--font-mono);color:var(--color-text-muted);">${p.primary} · NJColors.primary</div></div></div>
+              <div class="swatch-card"><div class="swatch-box" style="background:${p.secondary};"></div><div><div style="font-size:12px;font-weight:600;">Secondary</div><div style="font-size:11px;font-family:var(--font-mono);color:var(--color-text-muted);">${p.secondary} · NJColors.accent</div></div></div>
+              <div class="swatch-card"><div class="swatch-box" style="background:${p.bgDark};"></div><div><div style="font-size:12px;font-weight:600;">Dark Surface</div><div style="font-size:11px;font-family:var(--font-mono);color:var(--color-text-muted);">${p.bgDark} · NJColors.bgDark</div></div></div>
+              <div class="swatch-card"><div class="swatch-box" style="background:${p.bgLight};"></div><div><div style="font-size:12px;font-weight:600;">Light Surface</div><div style="font-size:11px;font-family:var(--font-mono);color:var(--color-text-muted);">${p.bgLight} · NJColors.bgLight</div></div></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-heading"><span>Typography & TextTheme</span><span class="badge">${p.fontFamily}</span></div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--color-border);">
+                <span style="font-size:18px;font-weight:700;">Display / Portfolio Value</span>
+                <code>headlineMedium · 22px / w700</code>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--color-border);">
+                <span style="font-size:14px;font-weight:600;">Section Title & Card Header</span>
+                <code>titleMedium · 15px / w600</code>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:baseline;padding:6px 0;">
+                <span style="font-size:12px;color:var(--color-text-secondary);">Body & Metadata Copy</span>
+                <code>bodyMedium · 13px / w400</code>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-heading"><span>Spacing, Radius & Elevation</span><code>NJSpacing / NJRadius</code></div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              ${p.spacingScale.map(s => `<div style="background:var(--color-bg);border:1px solid var(--color-border);padding:6px 10px;border-radius:6px;font-family:var(--font-mono);font-size:11px;">${s}px</div>`).join('')}
+              <span class="badge badge-primary">Default Card Radius: ${p.radius}px</span>
+            </div>
+          </div>
+        `;
+      } else if (appState.aTab === 'widgets') {
+        const cats = ['All', ...new Set(p.widgets.map(w => w.category))];
+        const filtered = p.widgets.filter(w => appState.widgetFilter === 'All' || w.category === appState.widgetFilter);
+        box.innerHTML = `
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${cats.map(c => `<button class="btn ${appState.widgetFilter===c?'btn-primary':''}" onclick="appState.widgetFilter='${c}';renderATabContent();">${c}</button>`).join('')}
+            </div>
+            <span style="font-size:11px;color:var(--color-text-muted);">Locked widgets are strictly reused before generating custom ones</span>
+          </div>
+          <div class="widget-grid">
+            ${filtered.map((w, idx) => `
+              <div class="widget-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong style="font-size:12px;">${w.name}</strong>
+                  <button class="toggle ${w.locked ? 'on' : ''}" title="Toggle strict reuse" onclick="toggleWidgetLock(${p.widgets.indexOf(w)})"></button>
+                </div>
+                <div class="widget-mini-preview">
+                  <span style="padding:4px 10px;border-radius:${p.radius}px;background:${w.category==='Buttons'?p.primary:'var(--color-surface-active)'};color:${w.category==='Buttons'?'#fff':'var(--color-text)'};font-size:11px;border:1px solid var(--color-border-strong);">${w.name}</span>
+                </div>
+                <div style="font-size:10px;font-family:var(--font-mono);color:var(--color-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${w.path}</div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--color-text-secondary);">
+                  <span>${w.category}</span>
+                  <span>Used ${w.usages}×</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else if (appState.aTab === 'arch') {
+        box.innerHTML = `
+          <div class="card">
+            <div class="section-heading"><span>Architecture & Coding Conventions</span><span class="badge badge-accent">Auto-Detected</span></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
+              <div class="swatch-card" style="flex-direction:column;align-items:flex-start;gap:4px;">
+                <span style="font-size:11px;color:var(--color-text-muted);">State Management</span>
+                <strong>${p.stateMgmt}</strong>
+              </div>
+              <div class="swatch-card" style="flex-direction:column;align-items:flex-start;gap:4px;">
+                <span style="font-size:11px;color:var(--color-text-muted);">Routing Convention</span>
+                <strong>${p.routing}</strong>
+              </div>
+              <div class="swatch-card" style="flex-direction:column;align-items:flex-start;gap:4px;">
+                <span style="font-size:11px;color:var(--color-text-muted);">Widget Naming</span>
+                <strong>${p.naming}</strong>
+              </div>
+              <div class="swatch-card" style="flex-direction:column;align-items:flex-start;gap:4px;">
+                <span style="font-size:11px;color:var(--color-text-muted);">Target SDK</span>
+                <strong>${p.flutterSdk}</strong>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="section-heading"><span>Detected Folder Structure</span></div>
+            <pre style="font-family:var(--font-mono);font-size:11px;line-height:1.6;color:var(--color-text-secondary);">${p.folders.join('\n')}</pre>
+          </div>
+        `;
+      } else {
+        const profile = {
+          project: p.name,
+          primaryColor: p.primary,
+          secondaryColor: p.secondary,
+          borderRadius: p.radius,
+          fontFamily: p.fontFamily,
+          stateManagement: p.stateMgmt,
+          routing: p.routing,
+          strictlyReuseWidgets: p.widgets.filter(w => w.locked).map(w => w.name)
+        };
+        box.innerHTML = `
+          <div class="card">
+            <div class="section-heading"><span>Internal AI Design-System Profile (Read/Injected per Prompt)</span><button class="btn" onclick="showToast('Profile JSON copied')">Copy JSON</button></div>
+            <pre style="font-family:var(--font-mono);font-size:12px;line-height:1.55;color:var(--color-text);overflow-x:auto;">${JSON.stringify(profile, null, 2)}</pre>
+          </div>
+        `;
+      }
+    }
+
+    function renderLiveSample() {
+      const p = projectsDB[appState.activeProj];
+      const isLight = appState.previewMode === 'light';
+      const bg = isLight ? p.bgLight : p.bgDark;
+      const cardBg = isLight ? '#ffffff' : '#161d2b';
+      const txt = isLight ? '#0f172a' : '#f3f5f9';
+      const border = isLight ? '#dbe2ee' : '#263248';
+      document.getElementById('a-live-sample').innerHTML = `
+        <div class="live-sample-card" style="background:${bg};color:${txt};border-color:${border};border-radius:${p.radius}px;font-family:${p.fontFamily},sans-serif;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:11px;opacity:0.7;">${p.widgets[4]?.name || 'Card'} Preview</span>
+            <span style="font-size:10px;padding:2px 6px;border-radius:99px;background:${p.primary}22;color:${p.primary};">${appState.previewMode}</span>
+          </div>
+          <div style="background:${cardBg};border:1px solid ${border};border-radius:${p.radius}px;padding:12px;">
+            <div style="font-size:11px;opacity:0.65;">Portfolio Value</div>
+            <div style="font-size:20px;font-weight:700;margin:2px 0;">₹18,46,920</div>
+            <div style="font-size:11px;color:${p.secondary};font-weight:600;">+24.58% All-time</div>
+          </div>
+          <button style="border:none;background:${p.primary};color:#fff;padding:8px 12px;border-radius:${Math.max(4, p.radius - 2)}px;font-size:12px;font-weight:600;cursor:pointer;" onclick="showToast('Previewed ${p.widgets[0].name}')">${p.widgets[0].name}</button>
+        </div>
+      `;
+    }
+
+    function renderVariantB() {
+      const p = projectsDB[appState.activeProj];
+      const nodes = [
+        { id: 'colors', label: 'nj_colors.dart', tag: 'Tokens' },
+        { id: 'type', label: 'nj_typography.dart', tag: 'Type' },
+        { id: 'widgets', label: `lib/widgets/ (${p.widgets.length})`, tag: 'Widgets' },
+        { id: 'arch', label: 'app_router.dart & bloc', tag: 'Arch' }
+      ];
+      document.getElementById('b-explorer-tree').innerHTML = `
+        <div class="nav-section-title"><span>Source Explorer</span></div>
+        ${nodes.map(n => `
+          <div class="tree-item ${appState.selectedTreeNode === n.id ? 'active' : ''}" onclick="appState.selectedTreeNode='${n.id}';renderVariantB();">
+            <span>${n.label}</span>
+            <span style="font-size:10px;color:var(--color-text-muted);">${n.tag}</span>
+          </div>
+        `).join('')}
+      `;
+
+      document.getElementById('b-styleguide-canvas').innerHTML = `
+        <div style="max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:14px;">
+          <div class="card">
+            <div class="section-heading"><span>Live Styleguide Specimen — ${p.name}</span><span class="badge badge-primary">${p.flutterSdk}</span></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+              <div>
+                <div style="font-size:11px;color:var(--color-text-muted);margin-bottom:6px;">Extracted Brand Swatches</div>
+                <div style="display:flex;gap:8px;">
+                  <div style="flex:1;height:44px;border-radius:${p.radius}px;background:${p.primary};display:grid;place-items:center;color:#fff;font-size:11px;font-family:var(--font-mono);">${p.primary}</div>
+                  <div style="flex:1;height:44px;border-radius:${p.radius}px;background:${p.secondary};display:grid;place-items:center;color:#fff;font-size:11px;font-family:var(--font-mono);">${p.secondary}</div>
+                </div>
+              </div>
+              <div>
+                <div style="font-size:11px;color:var(--color-text-muted);margin-bottom:6px;">Sample Controls</div>
+                <div style="display:flex;gap:8px;">
+                  <button style="flex:1;background:${p.primary};color:#fff;border:none;border-radius:${p.radius}px;padding:10px;font-size:12px;font-weight:600;">Primary</button>
+                  <button style="flex:1;background:transparent;color:${p.primary};border:1px solid ${p.primary};border-radius:${p.radius}px;padding:10px;font-size:12px;font-weight:600;">Outlined</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="section-heading"><span>Extracted Common Widgets</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              ${p.widgets.map(w => `<span class="badge ${w.locked ? 'badge-success' : ''}">${w.locked ? '🔒' : '○'} ${w.name} (${w.usages})</span>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('b-inspector-panel').innerHTML = `
+        <div style="font-size:12px;font-weight:600;">Node Inspector: ${appState.selectedTreeNode}</div>
+        <div style="font-size:11px;color:var(--color-text-secondary);">Parsed directly from <code>${p.path}</code></div>
+        <label style="font-size:11px;color:var(--color-text-muted);">Override Primary Hex</label>
+        <input class="input-box" value="${p.primary}" onchange="updateToken('primary', this.value)" />
+        <label style="font-size:11px;color:var(--color-text-muted);">Override Radius (px)</label>
+        <input class="input-box" type="number" value="${p.radius}" onchange="updateToken('radius', this.value)" />
+        <pre style="background:var(--color-bg);border:1px solid var(--color-border);padding:10px;border-radius:6px;font-family:var(--font-mono);font-size:11px;overflow-x:auto;">class NJColors {\n  static const primary = Color(0xFF${p.primary.slice(1).toUpperCase()});\n  static const accent = Color(0xFF${p.secondary.slice(1).toUpperCase()});\n}</pre>
+      `;
+    }
+
+    function renderVariantC() {
+      const p = projectsDB[appState.activeProj];
+      const lockedCount = p.widgets.filter(w => w.locked).length;
+      document.getElementById('c-matrix-body').innerHTML = `
+        <div class="kpi-strip">
+          <div class="card"><div style="font-size:11px;color:var(--color-text-muted);">Reusable Widgets</div><div style="font-size:20px;font-weight:700;margin-top:4px;">${p.widgets.length}</div></div>
+          <div class="card"><div style="font-size:11px;color:var(--color-text-muted);">Strictly Locked</div><div style="font-size:20px;font-weight:700;margin-top:4px;color:var(--color-success);">${lockedCount} / ${p.widgets.length}</div></div>
+          <div class="card"><div style="font-size:11px;color:var(--color-text-muted);">State Pattern</div><div style="font-size:13px;font-weight:600;margin-top:6px;">${p.stateMgmt}</div></div>
+          <div class="card"><div style="font-size:11px;color:var(--color-text-muted);">Primary / Radius</div><div style="font-size:13px;font-weight:600;margin-top:6px;font-family:var(--font-mono);">${p.primary} · ${p.radius}px</div></div>
+        </div>
+        <div class="card" style="padding:0;overflow:hidden;">
+          <table class="matrix-table">
+            <thead>
+              <tr><th>Widget Component</th><th>Category</th><th>Source File</th><th>Project Usages</th><th>AI Reuse Policy</th></tr>
+            </thead>
+            <tbody>
+              ${p.widgets.map((w, idx) => `
+                <tr>
+                  <td><strong>${w.name}</strong></td>
+                  <td><span class="badge">${w.category}</span></td>
+                  <td><code>${w.path}</code></td>
+                  <td>${w.usages} screens</td>
+                  <td>
+                    <button class="btn ${w.locked ? 'btn-primary' : ''}" onclick="toggleWidgetLock(${idx})">
+                      ${w.locked ? '🔒 Strictly Reuse' : '○ Allow Variant'}
+                    </button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderAll() {
+      const p = projectsDB[appState.activeProj];
+      document.getElementById('hdr-proj-name').textContent = p.name;
+      document.getElementById('hdr-proj-path').textContent = p.path;
+      document.getElementById('override-primary-color').value = p.primary;
+      document.getElementById('override-primary-hex').value = p.primary;
+      document.getElementById('radius-val-label').textContent = `${p.radius}px (NJRadius.md)`;
+
+      renderSidebarProjects();
+      renderATabContent();
+      renderLiveSample();
+      renderVariantB();
+      renderVariantC();
+    }
+
+    function setAppViewport(w, btn) {
+      btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('app-viewport-shell').style.maxWidth = w;
+    }
+    function toggleInspectMode() {
+      appState.inspectMode = !appState.inspectMode;
+      document.getElementById('inspect-toggle-btn').classList.toggle('active', appState.inspectMode);
+      if (!appState.inspectMode) document.getElementById('inspect-tooltip').style.display = 'none';
+    }
+    document.addEventListener('mousemove', (e) => {
+      const tip = document.getElementById('inspect-tooltip');
+      if (!appState.inspectMode) return;
+      const target = document.elementFromPoint(e.clientX, e.clientY);
+      if (!target || target.closest('#sketch-tools') || target.id === 'inspect-tooltip') { tip.style.display = 'none'; return; }
+      const cs = getComputedStyle(target);
+      tip.style.display = 'block';
+      tip.style.left = Math.min(e.clientX + 12, window.innerWidth - 220) + 'px';
+      tip.style.top = Math.min(e.clientY + 12, window.innerHeight - 60) + 'px';
+      tip.textContent = `${target.tagName.toLowerCase()} · font:${cs.fontSize} · pad:${cs.padding} · bg:${cs.backgroundColor}`;
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

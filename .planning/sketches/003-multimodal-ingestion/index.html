@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sketch 003 — Screenshot-to-UI & SRS-to-UI Ingestion</title>
+  <link rel="stylesheet" href="../themes/default.css" id="theme-stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--color-bg);
+      color: var(--color-text);
+      font-family: var(--font-sans);
+      font-size: var(--text-base);
+      line-height: 1.45;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font-family: inherit; color: inherit; }
+    code { font-family: var(--font-mono); font-size: 0.9em; }
+
+    /* ===== Variant Nav ===== */
+    #variant-nav {
+      height: 42px;
+      background: var(--color-bg-elevated);
+      border-bottom: 1px solid var(--color-border);
+      padding: 0 14px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      z-index: 500;
+    }
+    .variant-brand { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--color-text-muted); font-weight: 500; }
+    .variant-pill-group { display: flex; align-items: center; gap: 6px; }
+    .variant-tab {
+      background: transparent; border: 1px solid transparent; color: var(--color-text-secondary);
+      padding: 5px 11px; border-radius: var(--radius-sm); font-size: var(--text-xs); font-weight: 500;
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .variant-tab:hover { background: var(--color-surface-hover); color: var(--color-text); }
+    .variant-tab.active { background: var(--color-primary-soft); border-color: rgba(59,130,246,0.35); color: var(--color-text); }
+
+    #app-viewport-shell {
+      height: calc(100vh - 42px);
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      background: var(--color-bg);
+      transition: max-width 0.2s ease;
+      overflow: hidden;
+    }
+
+    /* ===== Shared Controls ===== */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 6px 11px; border-radius: var(--radius-sm);
+      border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text);
+      font-size: var(--text-xs); font-weight: 500; cursor: pointer; transition: all 0.15s ease; white-space: nowrap;
+    }
+    .btn:hover { background: var(--color-surface-hover); border-color: var(--color-border-strong); }
+    .btn-primary { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+    .btn-primary:hover { background: var(--color-primary-hover); }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--color-text-secondary); }
+    .btn-ghost:hover { background: var(--color-surface-hover); color: var(--color-text); }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px;
+      border-radius: var(--radius-full); font-size: 11px; font-weight: 500;
+      background: var(--color-surface-active); color: var(--color-text-secondary); border: 1px solid var(--color-border);
+    }
+    .badge-primary { background: var(--color-primary-soft); color: var(--color-primary); border-color: rgba(59,130,246,0.28); }
+    .badge-success { background: var(--color-success-soft); color: var(--color-success); border-color: rgba(34,197,94,0.28); }
+    .badge-accent { background: var(--color-accent-soft); color: var(--color-accent); border-color: rgba(20,184,166,0.28); }
+
+    .input-box {
+      width: 100%; background: var(--color-bg); border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm); padding: 5px 8px; font-size: var(--text-xs); color: var(--color-text); outline: none;
+    }
+    .input-box:focus { border-color: var(--color-border-focus); }
+
+    .segmented {
+      display: inline-flex; background: var(--color-bg); border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm); padding: 2px; gap: 2px;
+    }
+    .seg-btn {
+      border: none; background: transparent; color: var(--color-text-muted);
+      padding: 4px 10px; border-radius: 3px; font-size: 11px; font-weight: 500; cursor: pointer;
+    }
+    .seg-btn.active { background: var(--color-surface-active); color: var(--color-text); }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 3px; }
+
+    /* ===== Left Sidebar (Variant A IDE Consistency) ===== */
+    .sidebar {
+      width: 232px; min-width: 232px; background: var(--color-bg-elevated);
+      border-right: 1px solid var(--color-border); display: flex; flex-direction: column;
+    }
+    .sidebar-header { padding: 12px; border-bottom: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 8px; }
+    .brand-logo { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--text-sm); }
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: 6px; background: var(--color-primary-soft);
+      border: 1px solid rgba(59,130,246,0.35); display: grid; place-items: center;
+      color: var(--color-primary); font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+    }
+    .sidebar-scroll { flex: 1; overflow-y: auto; padding: 10px 8px; display: flex; flex-direction: column; gap: 12px; }
+    .nav-section-title { padding: 0 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-text-muted); }
+    .source-item {
+      padding: 8px 10px; border-radius: var(--radius-md); border: 1px solid transparent;
+      cursor: pointer; font-size: var(--text-xs); display: flex; flex-direction: column; gap: 3px;
+    }
+    .source-item:hover { background: var(--color-surface-hover); }
+    .source-item.active { background: var(--color-surface-active); border-color: var(--color-border-strong); }
+
+    /* ===== Main Workspace ===== */
+    .main-area { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; }
+    .topbar {
+      height: 50px; padding: 0 16px; background: var(--color-bg-elevated);
+      border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .variant { display: none; flex: 1; min-height: 0; }
+    .variant.active { display: flex; }
+
+    /* ===== Mock Screenshot Reference Artifact ===== */
+    .ref-screenshot-phone {
+      width: 290px;
+      margin: 0 auto;
+      background: #141821;
+      border: 1px solid var(--color-border-strong);
+      border-radius: 16px;
+      overflow: hidden;
+      position: relative;
+      box-shadow: var(--shadow-lg);
+    }
+    .bbox {
+      position: relative;
+      border: 1.5px dashed rgba(59,130,246,0.55);
+      border-radius: 6px;
+      margin: 6px;
+      padding: 8px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .bbox:hover, .bbox.selected {
+      border-style: solid;
+      border-color: var(--color-primary);
+      background: rgba(59,130,246,0.09);
+    }
+    .bbox-tag {
+      position: absolute; top: -8px; left: 6px;
+      background: var(--color-primary); color: #fff;
+      font-size: 9px; font-family: var(--font-mono);
+      padding: 1px 5px; border-radius: 3px;
+    }
+
+    /* ===== Split Mapper (Variant A) ===== */
+    .split-left {
+      width: 44%; min-width: 320px; background: var(--color-canvas);
+      border-right: 1px solid var(--color-border); padding: 16px; overflow-y: auto;
+      background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .split-right {
+      flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    }
+    .card {
+      background: var(--color-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-md); padding: 12px;
+    }
+    .map-row {
+      display: grid; grid-template-columns: 1.1fr 1.2fr 80px; gap: 8px; align-items: center;
+      padding: 8px 10px; border-bottom: 1px solid var(--color-border); font-size: var(--text-xs);
+    }
+    .map-row:last-child { border-bottom: none; }
+
+    /* ===== Stepper Pipeline (Variant B) ===== */
+    .pipeline-wrap {
+      flex: 1; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .stepper-header {
+      padding: 12px 18px; background: var(--color-bg-elevated); border-bottom: 1px solid var(--color-border);
+      display: flex; align-items: center; justify-content: center; gap: 18px;
+    }
+    .step-pill {
+      display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+      border-radius: var(--radius-full); border: 1px solid var(--color-border);
+      font-size: var(--text-xs); color: var(--color-text-muted); cursor: pointer;
+    }
+    .step-pill.active { border-color: var(--color-primary); background: var(--color-primary-soft); color: var(--color-text); }
+    .step-pill.done { border-color: rgba(34,197,94,0.4); color: var(--color-success); }
+    .pipeline-body { flex: 1; overflow-y: auto; padding: 20px; }
+
+    /* ===== Annotated Canvas & Flow Graph (Variant C) ===== */
+    .c-canvas {
+      flex: 1; background: var(--color-canvas);
+      background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+      background-size: 20px 20px;
+      padding: 20px; overflow: auto;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    }
+    .c-inspector {
+      width: 360px; min-width: 340px; background: var(--color-bg-elevated);
+      border-left: 1px solid var(--color-border); padding: 14px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .flow-nodes-row {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center;
+    }
+    .flow-node {
+      width: 175px; background: var(--color-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-md); padding: 10px; cursor: pointer; transition: all 0.15s ease;
+    }
+    .flow-node:hover { border-color: var(--color-border-strong); }
+    .flow-node.selected { border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary-soft); }
+
+    /* ===== Toast ===== */
+    .toast-banner {
+      position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+      background: var(--color-surface); border: 1px solid var(--color-primary);
+      padding: 7px 14px; border-radius: var(--radius-full); font-size: var(--text-xs);
+      box-shadow: var(--shadow-lg); z-index: 900; display: none;
+    }
+    .toast-banner.show { display: block; }
+
+    /* ===== Sketch Toolbar ===== */
+    #sketch-tools {
+      position: fixed; bottom: 12px; right: 12px; z-index: 9999;
+      font-family: system-ui, sans-serif; font-size: 11px;
+      background: rgba(12,14,18,0.88); color: #f3f4f6;
+      border: 1px solid rgba(255,255,255,0.14); padding: 6px 10px; border-radius: 8px;
+      opacity: 0.48; transition: opacity 0.2s ease; display: flex; align-items: center; gap: 8px;
+    }
+    #sketch-tools:hover { opacity: 1; }
+    #sketch-tools select, #sketch-tools button {
+      background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 4px; padding: 3px 6px; font-size: 11px; cursor: pointer;
+    }
+    #sketch-tools button.active { background: #2563eb; border-color: #3b82f6; }
+    #inspect-tooltip {
+      position: fixed; pointer-events: none; z-index: 9998; background: #090b0f; color: #e5e7eb;
+      border: 1px solid #3b82f6; border-radius: 6px; padding: 5px 8px; font-family: var(--font-mono);
+      font-size: 10px; display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="variant-nav">
+    <div class="variant-brand">
+      <span class="badge badge-primary">Sketch 003</span>
+      <span>Screenshot-to-UI & SRS-to-UI Ingestion</span>
+    </div>
+    <div class="variant-pill-group">
+      <button class="variant-tab active" onclick="showVariant('a', this)">A: Split Mapper View ★ Selected</button>
+      <button class="variant-tab" onclick="showVariant('b', this)">B: Step-by-Step Pipeline</button>
+      <button class="variant-tab" onclick="showVariant('c', this)">C: Annotated Overlay & Flow Graph</button>
+    </div>
+    <div style="font-size:11px;color:var(--color-text-muted);">
+      Switch Screenshot / SRS mode in workspace bar
+    </div>
+  </div>
+
+  <div id="toast-banner" class="toast-banner"></div>
+
+  <div id="app-viewport-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-logo">
+          <div class="brand-mark">NJ</div>
+          <div>
+            <div>AI UI Studio</div>
+            <div style="font-size:10px;color:var(--color-text-muted);font-weight:400;">Ref: nj_wealth_mobile</div>
+          </div>
+        </div>
+        <button class="btn" style="width:100%;" onclick="showToast('Upload modal opened (.png, .jpg, .pdf, .docx, .txt)')">+ Upload Screenshot / SRS</button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <div class="nav-section-title">Uploaded References</div>
+        <div class="source-item active" id="src-shot" onclick="setIngestionMode('screenshot')">
+          <div style="display:flex;justify-content:space-between;font-weight:600;"><span>🖼 MF_Invest_Ref.png</span><span class="badge">PNG</span></div>
+          <div style="font-size:10px;color:var(--color-text-muted);">5 UI regions matched · 96%</div>
+        </div>
+        <div class="source-item" id="src-srs" onclick="setIngestionMode('srs')">
+          <div style="display:flex;justify-content:space-between;font-weight:600;"><span>📄 Onboarding_SRS_v2.pdf</span><span class="badge">PDF</span></div>
+          <div style="font-size:10px;color:var(--color-text-muted);">4 screens · 14 fields extracted</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <div class="topbar">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="segmented">
+            <button class="seg-btn active" id="mode-btn-shot" onclick="setIngestionMode('screenshot')">Mode 2: Screenshot-to-UI</button>
+            <button class="seg-btn" id="mode-btn-srs" onclick="setIngestionMode('srs')">Mode 3: SRS-to-UI</button>
+          </div>
+          <span class="badge badge-success">Target DS: nj_wealth_mobile (42 widgets)</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="btn" onclick="showToast('Re-running layout & widget matching...')">↻ Re-analyze</button>
+          <button class="btn btn-primary" onclick="generateSelected()">Generate Flutter UI →</button>
+        </div>
+      </div>
+
+      <!-- VARIANT A: SPLIT MAPPER VIEW -->
+      <div id="variant-a" class="variant active">
+        <div class="split-left" id="a-left"></div>
+        <div class="split-right" id="a-right"></div>
+      </div>
+
+      <!-- VARIANT B: STEP-BY-STEP PIPELINE -->
+      <div id="variant-b" class="variant">
+        <div class="pipeline-wrap">
+          <div class="stepper-header">
+            <div class="step-pill done" onclick="setPipelineStep(1)"><span>✓</span><span>1. Upload & Extract</span></div>
+            <span style="color:var(--color-text-muted);">→</span>
+            <div class="step-pill active" id="b-step-2" onclick="setPipelineStep(2)"><span>2</span><span>Match Project Widgets & Flows</span></div>
+            <span style="color:var(--color-text-muted);">→</span>
+            <div class="step-pill" id="b-step-3" onclick="setPipelineStep(3)"><span>3</span><span>Preview & Export Dart</span></div>
+          </div>
+          <div class="pipeline-body" id="b-body"></div>
+        </div>
+      </div>
+
+      <!-- VARIANT C: ANNOTATED OVERLAY & FLOW GRAPH -->
+      <div id="variant-c" class="variant">
+        <div class="c-canvas" id="c-canvas"></div>
+        <aside class="c-inspector" id="c-inspector"></aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sketch Toolbar -->
+  <div id="sketch-tools">
+    <span>Theme</span>
+    <select onchange="document.getElementById('theme-stylesheet').href='../themes/'+this.value+'.css'">
+      <option value="default">Dark (Default)</option>
+      <option value="light">Light (Optional)</option>
+    </select>
+    <span>Frame</span>
+    <button onclick="setAppViewport('100%', this)" class="active">Full</button>
+    <button onclick="setAppViewport('1280px', this)">1280</button>
+    <button onclick="setAppViewport('960px', this)">960</button>
+    <button id="inspect-toggle-btn" onclick="toggleInspectMode()">Inspect</button>
+  </div>
+  <div id="inspect-tooltip"></div>
+
+  <script>
+    const state = {
+      variant: 'a',
+      mode: 'screenshot', // 'screenshot' | 'srs'
+      bStep: 2,
+      selectedBox: 0,
+      selectedSrsNode: 0,
+      inspectMode: false,
+      screenshotRegions: [
+        { id: 0, label: 'Top Navigation Bar', detected: 'Header + Back + Badge', mappedWidget: 'NJAppBar', options: ['NJAppBar', 'NJSliverHeader'], conf: '98%' },
+        { id: 1, label: 'Fund NAV Summary Card', detected: 'Rounded Card + Primary Value + Delta', mappedWidget: 'NJFundNavCard', options: ['NJFundNavCard', 'NJMetricCard'], conf: '95%' },
+        { id: 2, label: 'SIP Amount Presets', detected: '4-Chip Horizontal Selector', mappedWidget: 'NJChipGroup', options: ['NJChipGroup', 'NJSegmentedControl'], conf: '92%' },
+        { id: 3, label: 'Amount Text Input', detected: 'Labeled Numeric Field (₹)', mappedWidget: 'NJTextField', options: ['NJTextField', 'NJCurrencyInput'], conf: '97%' },
+        { id: 4, label: 'Primary Invest CTA', detected: 'Full-width Filled Button', mappedWidget: 'NJPrimaryButton', options: ['NJPrimaryButton', 'NJStickyFooterCTA'], conf: '99%' }
+      ],
+      srsScreens: [
+        {
+          id: 0, checked: true, name: '1. PAN & DOB Verification',
+          clause: 'REQ-KYC-101: Validate 10-char PAN regex, fetch KYC status via CDSL API, enforce DOB picker.',
+          fields: ['PAN Input (NJTextField)', 'DOB Picker (NJDateField)', 'Verify CTA (NJPrimaryButton)'],
+          next: 'Bank Mandate'
+        },
+        {
+          id: 1, checked: true, name: '2. Bank Mandate & IFSC',
+          clause: 'REQ-KYC-104: Capture Account No, Re-enter Account, IFSC lookup chip, Account Type dropdown.',
+          fields: ['Account No (NJTextField)', 'IFSC Lookup (NJTextField)', 'Account Type (NJDropdown)'],
+          next: 'Nominee Details'
+        },
+        {
+          id: 2, checked: true, name: '3. Nominee Details',
+          clause: 'REQ-KYC-108: Allow up to 3 nominees with allocation % summing to 100%, or Opt-Out checkbox.',
+          fields: ['Opt-Out Toggle (NJCheckbox)', 'Nominee Name (NJTextField)', 'Share % (NJSliderInput)'],
+          next: 'eSign Consent'
+        },
+        {
+          id: 3, checked: false, name: '4. Aadhaar eSign Sheet',
+          clause: 'REQ-KYC-112: Display consent summary inside modal bottom sheet with 6-digit OTP verification.',
+          fields: ['Consent Summary (NJBottomSheet)', 'OTP Boxes (NJOtpField)', 'Submit eSign (NJPrimaryButton)'],
+          next: 'Success State'
+        }
+      ]
+    };
+
+    function showVariant(id, btn) {
+      state.variant = id;
+      document.querySelectorAll('.variant').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.variant-tab').forEach(t => t.classList.remove('active'));
+      document.getElementById('variant-' + id).classList.add('active');
+      if (btn) btn.classList.add('active');
+      renderAll();
+    }
+
+    function setIngestionMode(mode) {
+      state.mode = mode;
+      document.getElementById('mode-btn-shot').classList.toggle('active', mode === 'screenshot');
+      document.getElementById('mode-btn-srs').classList.toggle('active', mode === 'srs');
+      document.getElementById('src-shot').classList.toggle('active', mode === 'screenshot');
+      document.getElementById('src-srs').classList.toggle('active', mode === 'srs');
+      renderAll();
+    }
+
+    function setPipelineStep(step) {
+      state.bStep = step;
+      document.getElementById('b-step-2').className = 'step-pill ' + (step === 2 ? 'active' : step > 2 ? 'done' : '');
+      document.getElementById('b-step-3').className = 'step-pill ' + (step === 3 ? 'active' : '');
+      renderVariantB();
+    }
+
+    function updateWidgetMap(idx, val) {
+      state.screenshotRegions[idx].mappedWidget = val;
+      showToast(`Remapped "${state.screenshotRegions[idx].label}" → ${val}`);
+      renderAll();
+    }
+
+    function toggleSrsScreen(idx) {
+      state.srsScreens[idx].checked = !state.srsScreens[idx].checked;
+      renderAll();
+    }
+
+    function generateSelected() {
+      if (state.mode === 'screenshot') {
+        showToast('Generated MutualFundInvestScreen.dart reusing 5 nj_wealth_mobile widgets');
+      } else {
+        const cnt = state.srsScreens.filter(s => s.checked).length;
+        showToast(`Generated ${cnt} KYC screens + GoRouter flow from Onboarding_SRS_v2.pdf`);
+      }
+      if (state.variant === 'b') setPipelineStep(3);
+    }
+
+    function showToast(msg) {
+      const b = document.getElementById('toast-banner');
+      b.textContent = msg;
+      b.classList.add('show');
+      clearTimeout(window._t);
+      window._t = setTimeout(() => b.classList.remove('show'), 2300);
+    }
+
+    function buildScreenshotMockupHTML() {
+      return `
+        <div class="ref-screenshot-phone">
+          <div style="padding:8px 12px;background:#0e121a;font-size:10px;color:#8e9bb0;border-bottom:1px solid #1f2738;display:flex;justify-content:space-between;">
+            <span>Reference: MF_Invest_Ref.png</span><span>1170×2532</span>
+          </div>
+          <div class="bbox ${state.selectedBox===0?'selected':''}" onclick="state.selectedBox=0;renderAll();">
+            <span class="bbox-tag">1 · ${state.screenshotRegions[0].mappedWidget}</span>
+            <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;"><span>← Start SIP</span><span style="color:#60a5fa;">Direct</span></div>
+          </div>
+          <div class="bbox ${state.selectedBox===1?'selected':''}" onclick="state.selectedBox=1;renderAll();">
+            <span class="bbox-tag">2 · ${state.screenshotRegions[1].mappedWidget}</span>
+            <div style="font-size:11px;color:#9ba5b7;">NJ Flexi Cap Fund</div>
+            <div style="font-size:18px;font-weight:700;margin-top:2px;">₹84.62 <span style="font-size:11px;color:#22c55e;">+18.4%</span></div>
+          </div>
+          <div class="bbox ${state.selectedBox===2?'selected':''}" onclick="state.selectedBox=2;renderAll();">
+            <span class="bbox-tag">3 · ${state.screenshotRegions[2].mappedWidget}</span>
+            <div style="display:flex;gap:6px;">
+              <span style="padding:3px 7px;border-radius:6px;background:#1e293b;font-size:10px;">₹2,000</span>
+              <span style="padding:3px 7px;border-radius:6px;background:#2563eb;font-size:10px;">₹5,000</span>
+              <span style="padding:3px 7px;border-radius:6px;background:#1e293b;font-size:10px;">₹10,000</span>
+            </div>
+          </div>
+          <div class="bbox ${state.selectedBox===3?'selected':''}" onclick="state.selectedBox=3;renderAll();">
+            <span class="bbox-tag">4 · ${state.screenshotRegions[3].mappedWidget}</span>
+            <div style="background:#0c1017;border:1px solid #263147;padding:7px 9px;border-radius:6px;font-size:12px;">₹ 5,000 / month</div>
+          </div>
+          <div class="bbox ${state.selectedBox===4?'selected':''}" onclick="state.selectedBox=4;renderAll();">
+            <span class="bbox-tag">5 · ${state.screenshotRegions[4].mappedWidget}</span>
+            <div style="background:#2563eb;text-align:center;padding:8px;border-radius:7px;font-size:12px;font-weight:600;">Proceed to Mandate</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildSrsOutlineHTML() {
+      return `
+        <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:13px;">Onboarding_SRS_v2.pdf</strong>
+            <span class="badge badge-accent">18 pages · Parsed</span>
+          </div>
+          ${state.srsScreens.map((s, idx) => `
+            <div onclick="state.selectedSrsNode=${idx};renderAll();" style="padding:10px;border-radius:6px;background:var(--color-bg);border:1px solid ${state.selectedSrsNode===idx?'var(--color-primary)':'var(--color-border)'};cursor:pointer;">
+              <div style="font-size:11px;font-weight:600;color:var(--color-primary);">${s.name}</div>
+              <div style="font-size:11px;color:var(--color-text-secondary);margin-top:3px;">${s.clause}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function renderVariantA() {
+      const left = document.getElementById('a-left');
+      const right = document.getElementById('a-right');
+      if (state.mode === 'screenshot') {
+        left.innerHTML = buildScreenshotMockupHTML();
+        right.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:13px;">Detected UI Regions → Project Widgets</strong>
+            <span class="badge badge-success">5/5 Matched</span>
+          </div>
+          <div class="card" style="padding:0;overflow:hidden;">
+            ${state.screenshotRegions.map((r, i) => `
+              <div class="map-row" style="background:${state.selectedBox===i?'var(--color-surface-active)':'transparent'};">
+                <div><strong>${r.label}</strong><div style="font-size:10px;color:var(--color-text-muted);">${r.detected}</div></div>
+                <select class="input-box" onchange="updateWidgetMap(${i}, this.value)">
+                  ${r.options.map(o => `<option value="${o}" ${o===r.mappedWidget?'selected':''}>${o}</option>`).join('')}
+                </select>
+                <span class="badge badge-success" style="justify-self:end;">${r.conf}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:11px;color:var(--color-text-muted);">Detected Spacing: 12px · ColorScheme: Dark M3</span>
+            <button class="btn btn-primary" onclick="generateSelected()">Recreate with Project Widgets →</button>
+          </div>
+        `;
+      } else {
+        left.innerHTML = buildSrsOutlineHTML();
+        const checkedCount = state.srsScreens.filter(s => s.checked).length;
+        right.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:13px;">Extracted Screens & User Flows</strong>
+            <button class="btn" onclick="state.srsScreens.forEach(s=>s.checked=true);renderAll();">Select Complete Flow (${state.srsScreens.length})</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${state.srsScreens.map((s, idx) => `
+              <div class="card" style="display:flex;gap:10px;align-items:flex-start;">
+                <input type="checkbox" ${s.checked?'checked':''} onchange="toggleSrsScreen(${idx})" style="margin-top:3px;" />
+                <div style="flex:1;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <strong style="font-size:12px;">${s.name}</strong>
+                    <span class="badge">→ ${s.next}</span>
+                  </div>
+                  <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">
+                    ${s.fields.map(f => `<span class="badge badge-primary">${f}</span>`).join('')}
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;">
+            <span style="font-size:11px;color:var(--color-text-muted);">${checkedCount} of ${state.srsScreens.length} screens selected</span>
+            <button class="btn btn-primary" onclick="generateSelected()">Generate ${checkedCount} Screens →</button>
+          </div>
+        `;
+      }
+    }
+
+    function renderVariantB() {
+      const body = document.getElementById('b-body');
+      if (state.bStep === 1) {
+        body.innerHTML = `
+          <div class="card" style="max-width:620px;margin:0 auto;text-align:center;padding:32px;border-style:dashed;">
+            <h3 style="font-size:15px;">Upload Screenshot or SRS Document</h3>
+            <p style="font-size:12px;color:var(--color-text-secondary);margin:8px 0 16px;">Supports PNG/JPG UI screenshots or PDF/DOCX/TXT SRS specifications.</p>
+            <div style="display:flex;justify-content:center;gap:10px;">
+              <button class="btn btn-primary" onclick="setIngestionMode('screenshot');setPipelineStep(2);">Use MF_Invest_Ref.png</button>
+              <button class="btn" onclick="setIngestionMode('srs');setPipelineStep(2);">Use Onboarding_SRS_v2.pdf</button>
+            </div>
+          </div>
+        `;
+      } else if (state.bStep === 2) {
+        body.innerHTML = `
+          <div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px;">
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <strong style="font-size:13px;">${state.mode==='screenshot' ? 'Step 2: Verify Screenshot → Flutter Widget Mapping' : 'Step 2: Select Extracted SRS Screens & Validations'}</strong>
+                <button class="btn btn-primary" onclick="generateSelected()">Next: Generate Preview →</button>
+              </div>
+              ${state.mode === 'screenshot'
+                ? state.screenshotRegions.map((r, i) => `
+                  <div class="map-row">
+                    <span><strong>${r.label}</strong> (${r.detected})</span>
+                    <select class="input-box" onchange="updateWidgetMap(${i}, this.value)">
+                      ${r.options.map(o => `<option value="${o}" ${o===r.mappedWidget?'selected':''}>${o}</option>`).join('')}
+                    </select>
+                    <span class="badge badge-success">${r.conf}</span>
+                  </div>`).join('')
+                : state.srsScreens.map((s, i) => `
+                  <div class="map-row">
+                    <label style="display:flex;gap:8px;align-items:center;"><input type="checkbox" ${s.checked?'checked':''} onchange="toggleSrsScreen(${i})" /><strong>${s.name}</strong></label>
+                    <span style="font-size:11px;color:var(--color-text-secondary);">${s.fields.join(' · ')}</span>
+                    <span class="badge">→ ${s.next}</span>
+                  </div>`).join('')
+              }
+            </div>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div style="max-width:560px;margin:0 auto;" class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <strong>Step 3: Live Flutter Output Ready</strong>
+              <button class="btn" onclick="setPipelineStep(2)">← Adjust Mappings</button>
+            </div>
+            <p style="font-size:12px;color:var(--color-text-secondary);margin-bottom:10px;">Generated using <code>nj_wealth_mobile</code> tokens, zero duplicate widgets created.</p>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${state.screenshotRegions.map(r => `<span class="badge badge-success">✓ ${r.mappedWidget}</span>`).join('')}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function renderVariantC() {
+      const canvas = document.getElementById('c-canvas');
+      const insp = document.getElementById('c-inspector');
+      if (state.mode === 'screenshot') {
+        canvas.innerHTML = `
+          <div style="font-size:11px;color:var(--color-text-muted);">Click any bounding box on the screenshot to swap its mapped Flutter widget</div>
+          ${buildScreenshotMockupHTML()}
+        `;
+        const r = state.screenshotRegions[state.selectedBox];
+        insp.innerHTML = `
+          <strong style="font-size:13px;">Region #${state.selectedBox + 1}: ${r.label}</strong>
+          <span class="badge badge-success">Match Confidence: ${r.conf}</span>
+          <div style="font-size:11px;color:var(--color-text-secondary);">Detected Pattern: ${r.detected}</div>
+          <label style="font-size:11px;color:var(--color-text-muted);">Mapped Project Widget</label>
+          <select class="input-box" onchange="updateWidgetMap(${state.selectedBox}, this.value)">
+            ${r.options.map(o => `<option value="${o}" ${o===r.mappedWidget?'selected':''}>${o}</option>`).join('')}
+          </select>
+          <button class="btn btn-primary" onclick="generateSelected()">Generate Screen with Matches →</button>
+        `;
+      } else {
+        canvas.innerHTML = `
+          <div style="font-size:11px;color:var(--color-text-muted);">Interactive SRS Screen Flow — Click a screen node to inspect fields & validations</div>
+          <div class="flow-nodes-row">
+            ${state.srsScreens.map((s, idx) => `
+              <div class="flow-node ${state.selectedSrsNode===idx?'selected':''}" onclick="state.selectedSrsNode=${idx};renderVariantC();">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <input type="checkbox" ${s.checked?'checked':''} onclick="event.stopPropagation();toggleSrsScreen(${idx});" />
+                  <span class="badge">→ ${s.next}</span>
+                </div>
+                <div style="font-size:12px;font-weight:600;margin-top:6px;">${s.name}</div>
+                <div style="font-size:10px;color:var(--color-text-muted);margin-top:3px;">${s.fields.length} widgets</div>
+              </div>
+            `).join('<span style="color:var(--color-text-muted);">→</span>')}
+          </div>
+        `;
+        const s = state.srsScreens[state.selectedSrsNode];
+        insp.innerHTML = `
+          <strong style="font-size:13px;">${s.name}</strong>
+          <div style="font-size:11px;color:var(--color-text-secondary);background:var(--color-bg);padding:8px;border-radius:6px;border:1px solid var(--color-border);">${s.clause}</div>
+          <div style="font-size:11px;font-weight:600;margin-top:4px;">Extracted Fields & Project Widgets</div>
+          ${s.fields.map(f => `<div class="badge badge-primary" style="justify-content:flex-start;">${f}</div>`).join('')}
+          <button class="btn btn-primary" style="margin-top:8px;" onclick="generateSelected()">Generate Flow →</button>
+        `;
+      }
+    }
+
+    function renderAll() {
+      renderVariantA();
+      renderVariantB();
+      renderVariantC();
+    }
+
+    function setAppViewport(w, btn) {
+      btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('app-viewport-shell').style.maxWidth = w;
+    }
+    function toggleInspectMode() {
+      state.inspectMode = !state.inspectMode;
+      document.getElementById('inspect-toggle-btn').classList.toggle('active', state.inspectMode);
+      if (!state.inspectMode) document.getElementById('inspect-tooltip').style.display = 'none';
+    }
+    document.addEventListener('mousemove', (e) => {
+      const tip = document.getElementById('inspect-tooltip');
+      if (!state.inspectMode) return;
+      const target = document.elementFromPoint(e.clientX, e.clientY);
+      if (!target || target.closest('#sketch-tools') || target.id === 'inspect-tooltip') { tip.style.display = 'none'; return; }
+      const cs = getComputedStyle(target);
+      tip.style.display = 'block';
+      tip.style.left = Math.min(e.clientX + 12, window.innerWidth - 220) + 'px';
+      tip.style.top = Math.min(e.clientY + 12, window.innerHeight - 60) + 'px';
+      tip.textContent = `${target.tagName.toLowerCase()} · font:${cs.fontSize} · pad:${cs.padding} · bg:${cs.backgroundColor}`;
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
