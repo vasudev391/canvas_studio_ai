@@ -13,14 +13,16 @@ import '../../../services/file_service.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
+import '../../collab/view/comments_panel.dart';
+import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/workspace_view_model.dart';
 import 'usage_meter.dart';
 
-enum _Tab { chat, code, files }
+enum _Tab { chat, code, files, comments }
 
 /// Right panel: AI chat (with files and the model picker), the HTML code,
-/// and every file in this chat.
+/// every file in this chat, and colleagues' comments.
 class ChatPanel extends ConsumerStatefulWidget {
   const ChatPanel({super.key, required this.chatId, this.onSent});
   final String chatId;
@@ -32,9 +34,24 @@ class ChatPanel extends ConsumerStatefulWidget {
 class _ChatPanelState extends ConsumerState<ChatPanel> {
   _Tab tab = _Tab.chat;
 
+  /// Sends open comments to the model as one request (after the owner checks it).
+  Future<void> _commentsToPrompt(List<ChatComment> open) async {
+    final r = await confirmCommentsPrompt(context, open);
+    if (r == null || !mounted) return;
+    final (text, resolve) = r;
+    setState(() => tab = _Tab.chat);
+    ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text);
+    widget.onSent?.call();
+    if (resolve) {
+      final err = await ref.read(commentsViewModelProvider(widget.chatId).notifier).resolveAll(open.map((c) => c.id));
+      if (err != null && mounted) showStudioSnack(context, err);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
+    final openComments = ref.watch(openCommentsProvider(widget.chatId)).length;
     return LayoutBuilder(builder: (context, box) {
       if (box.maxWidth < 200) return const SizedBox.shrink(); // mid-animation
       return Column(children: [
@@ -44,7 +61,11 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
           decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
           child: Row(children: [
             for (final t in _Tab.values)
-              _TabButton(label: switch (t) { _Tab.chat => 'Chat', _Tab.code => 'Code', _Tab.files => 'Files' }, on: tab == t, onTap: () => setState(() => tab = t)),
+              _TabButton(
+                label: switch (t) { _Tab.chat => 'Chat', _Tab.code => 'Code', _Tab.files => 'Files', _Tab.comments => openComments == 0 ? 'Comments' : 'Comments $openComments' },
+                on: tab == t,
+                onTap: () => setState(() => tab = t),
+              ),
             const Spacer(),
             if (widget.onSent == null) StudioIconButton(icon: Icons.keyboard_double_arrow_right, tooltip: 'Collapse chat panel', size: 30, onPressed: ref.read(previewSettingsProvider.notifier).toggleChatPanel),
           ]),
@@ -56,6 +77,13 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
               _Tab.chat => _ChatTab(key: const ValueKey('chat'), chatId: widget.chatId, onSent: widget.onSent),
               _Tab.code => _CodeTab(key: const ValueKey('code'), chatId: widget.chatId),
               _Tab.files => _FilesTab(key: const ValueKey('files'), chatId: widget.chatId),
+              _Tab.comments => CommentsPanel(
+                  key: const ValueKey('comments'),
+                  chatId: widget.chatId,
+                  revision: ref.watch(shownRevisionProvider(widget.chatId))?.id,
+                  permission: SharePermission.owner,
+                  onTurnIntoPrompt: _commentsToPrompt,
+                ),
             },
           ),
         ),
@@ -159,6 +187,20 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
     final hasImages = ws.attachments.any((a) => a.kind == AttachmentKind.image);
 
     return Column(children: [
+      if (chat.styleRemoved)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          color: c.warning.withAlpha(30),
+          child: Text('The shared style this chat used was deleted. New requests use no reference.', style: TextStyle(fontSize: 12, color: c.warning)),
+        )
+      else if (chat.styleId != null)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+          child: Text('◆ Style · ${chat.styleName}', overflow: TextOverflow.ellipsis, style: mono(context, size: 11, color: c.reference)),
+        ),
       Expanded(
         child: msgs.isEmpty
             ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('Describe a screen, or attach a screenshot or document.', textAlign: TextAlign.center, style: TextStyle(color: c.text3, height: 1.5))))

@@ -14,6 +14,8 @@ import '../../features/analysis/view/analysis_view.dart';
 import '../../features/auth/view/change_password_view.dart';
 import '../../features/auth/view/login_view.dart';
 import '../../features/auth/view_model/session_view_model.dart';
+import '../../features/collab/view/shared_views.dart';
+import '../../features/collab/view/styles_view.dart';
 import '../../features/history/view/history_view.dart';
 import '../../features/inputs/view/screenshot_view.dart';
 import '../../features/inputs/view/srs_view.dart';
@@ -98,6 +100,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           ]),
           GoRoute(path: Routes.prototypes, pageBuilder: (c, s) => _page(s, const PrototypesView())),
           GoRoute(path: Routes.history, pageBuilder: (c, s) => _page(s, const HistoryView())),
+          GoRoute(path: Routes.styles, pageBuilder: (c, s) => _page(s, const StylesView())),
+          GoRoute(path: Routes.shared, pageBuilder: (c, s) => _page(s, const SharedWithMeView()), routes: [
+            GoRoute(path: ':id', pageBuilder: (c, s) => _page(s, SharedChatView(chatId: s.pathParameters['id']!))),
+          ]),
           GoRoute(path: Routes.settings, pageBuilder: (c, s) => _page(s, const SettingsView()), routes: [
             GoRoute(path: 'ai-model', pageBuilder: (c, s) => _page(s, const AiModelsView()), routes: [
               GoRoute(path: ':id', pageBuilder: (c, s) => _page(s, AiModelEditorView(providerId: s.pathParameters['id']!))),

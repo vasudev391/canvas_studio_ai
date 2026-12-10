@@ -25,14 +25,34 @@ class ProjectsViewModel extends AsyncNotifier<List<ReferenceProject>> {
 
 final projectsViewModelProvider = AsyncNotifierProvider<ProjectsViewModel, List<ReferenceProject>>(ProjectsViewModel.new);
 
-/// The project new chats use as their reference (null = none).
+/// The project new chats use as their reference (null = none). A chat has a
+/// project or a shared style, never both: choosing one clears the other.
 class ActiveProjectViewModel extends Notifier<String?> {
   @override
   String? build() => null;
-  void set(String? id) => state = id;
+  void set(String? id) {
+    state = id;
+    if (id != null) ref.read(activeStyleIdProvider.notifier).clear();
+  }
+
+  void clear() => state = null;
 }
 
 final activeProjectIdProvider = NotifierProvider<ActiveProjectViewModel, String?>(ActiveProjectViewModel.new);
+
+/// The shared style new chats use instead of a project (null = none).
+class ActiveStyleViewModel extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void set(String? id) {
+    state = id;
+    if (id != null) ref.read(activeProjectIdProvider.notifier).clear();
+  }
+
+  void clear() => state = null;
+}
+
+final activeStyleIdProvider = NotifierProvider<ActiveStyleViewModel, String?>(ActiveStyleViewModel.new);
 
 final activeProjectProvider = Provider<ReferenceProject?>((ref) {
   final id = ref.watch(activeProjectIdProvider);

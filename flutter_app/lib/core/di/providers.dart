@@ -5,7 +5,10 @@ import '../../data/repositories/auth_repository.dart';
 import '../../data/repositories/chat_repository.dart';
 import '../../data/repositories/llm_repository.dart';
 import '../../data/repositories/project_repository.dart';
+import '../../data/repositories/collab_repository.dart';
 import '../../data/sources/admin_data_source.dart';
+import '../../data/sources/collab_data_source.dart';
+import '../../data/sources/http_collab_data_source.dart';
 import '../../data/sources/http_admin_data_source.dart';
 import '../../data/sources/http_studio_data_source.dart';
 import '../../data/sources/llm_probe.dart';
@@ -59,7 +62,14 @@ final adminDataSourceProvider = Provider<AdminDataSource>((ref) {
   return source is LocalStudioDataSource ? source.accounts : HttpAdminDataSource(ref.watch(apiClientProvider));
 });
 
+/// Styles, sharing and comments: the demo store in local mode, the backend otherwise.
+final collabDataSourceProvider = Provider<CollabDataSource>((ref) {
+  final source = ref.watch(dataSourceProvider);
+  return source is LocalStudioDataSource ? source.collab : HttpCollabDataSource(ref.watch(apiClientProvider));
+});
+
 final authRepositoryProvider = Provider((ref) => AuthRepository(ref.watch(dataSourceProvider), ref.watch(tokenStoreProvider)));
 final projectRepositoryProvider = Provider((ref) => ProjectRepository(ref.watch(dataSourceProvider)));
 final chatRepositoryProvider = Provider((ref) => ChatRepository(ref.watch(dataSourceProvider)));
+final collabRepositoryProvider = Provider((ref) => CollabRepository(ref.watch(collabDataSourceProvider)));
 final llmRepositoryProvider = Provider((ref) => LlmRepository(ref.watch(dataSourceProvider)));

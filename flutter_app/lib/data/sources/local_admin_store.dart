@@ -30,6 +30,7 @@ class LocalAdminStore implements AdminDataSource {
   static const kUsers = 'nj.accounts', kSession = 'nj.session', kUsage = 'nj.usage', kAudit = 'nj.audit';
   static const kTopups = 'nj.topups', kLogins = 'nj.logins', kSettings = 'nj.settings';
   static const kChats = 'nj.chats', kProjects = 'nj.projects';
+  static const kStyles = 'nj.styles', kShares = 'nj.shares', kComments = 'nj.comments';
 
   static const wrong = 'Wrong email or password.';
   static const locked = 'Account locked. Try again in 15 minutes.';
@@ -180,6 +181,25 @@ class LocalAdminStore implements AdminDataSource {
   }
 
   Future<UserProfile> _me() async => await currentUser() ?? (throw const ApiException('Please sign in.', statusCode: 401));
+
+  // ----------------------------------------------- for the collaboration store
+
+  /// Anyone with an account (any status), or null.
+  Future<UserProfile?> userById(String id) async {
+    final u = (await _users()).where((u) => u['id'] == id).firstOrNull;
+    return u == null ? null : _profile(u);
+  }
+
+  /// An active account with this email, or null (pending, disabled… don't count).
+  Future<UserProfile?> activeUserByEmail(String email) async {
+    final e = normalizeEmail(email);
+    final u = (await _users()).where((u) => u['email'] == e && u['status'] == 'active').firstOrNull;
+    return u == null ? null : _profile(u);
+  }
+
+  /// Adds a line to the audit log, as an admin action does.
+  Future<void> logAudit(UserProfile actor, String action, String target, [String detail = '']) =>
+      _log(kAudit, {'actor': actor.email, 'action': action, 'target': target, 'detail': detail});
 
   Future<UserProfile> _admin() async {
     final me = await _me();

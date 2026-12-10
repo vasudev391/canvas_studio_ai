@@ -8,6 +8,7 @@ import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
+import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view_model/projects_view_model.dart';
 
 /// Left sidebar: new chat, search, reference projects, chats, prototypes.
@@ -33,10 +34,11 @@ class _SidebarState extends ConsumerState<Sidebar> {
     final c = StudioColors.of(context);
     final projects = ref.watch(projectsViewModelProvider);
     final active = ref.watch(activeProjectProvider);
+    final style = ref.watch(activeStyleProvider);
     final user = ref.watch(sessionViewModelProvider.select((s) => s.user));
     final protoCount = ref.watch(prototypesProvider).value?.length;
     final chats = (ref.watch(chatsViewModelProvider).value ?? const <Chat>[])
-        .where((ch) => !ch.archived && (active == null || ch.projectId == active.id))
+        .where((ch) => !ch.archived && (style != null ? ch.styleId == style.id : active == null || ch.projectId == active.id))
         .where((ch) => query.isEmpty || ch.title.toLowerCase().contains(query.toLowerCase()))
         .toList();
 
@@ -64,9 +66,21 @@ class _SidebarState extends ConsumerState<Sidebar> {
                 NavRow(
                   leading: Diamond(active: active == null, reference: false),
                   label: 'No reference project',
-                  selected: active == null,
-                  onTap: () => ref.read(activeProjectIdProvider.notifier).set(null),
+                  selected: active == null && style == null,
+                  onTap: () {
+                    ref.read(activeProjectIdProvider.notifier).set(null);
+                    ref.read(activeStyleIdProvider.notifier).set(null);
+                  },
                 ),
+                if (style != null)
+                  NavRow(
+                    leading: const Diamond(active: true),
+                    label: style.name,
+                    tooltip: 'Shared style chosen for new chats · click to see all styles',
+                    trailing: Text('STYLE', style: mono(context, size: 10, color: c.reference)),
+                    selected: true,
+                    onTap: () => _go(Routes.styles),
+                  ),
                 ...projects.when(
                   loading: () => [const SkeletonLines(count: 2)],
                   error: (e, _) => [Padding(padding: const EdgeInsets.all(8), child: Text('Couldn’t load projects', style: TextStyle(color: c.text3, fontSize: 12)))],
@@ -84,7 +98,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                   ],
                 ),
                 const SizedBox(height: 18),
-                MonoLabel(active == null ? 'All chats' : 'Chats · ${active.name}'),
+                MonoLabel(style != null ? 'Chats · ${style.name}' : active == null ? 'All chats' : 'Chats · ${active.name}'),
                 const SizedBox(height: 6),
                 if (chats.isEmpty)
                   Padding(
@@ -94,6 +108,11 @@ class _SidebarState extends ConsumerState<Sidebar> {
                 for (final ch in chats)
                   NavRow(label: ch.title, marker: widget.location.startsWith(Routes.chat(ch.id)), onTap: () => _go(Routes.chat(ch.id))),
                 NavRow(label: 'All chats →', muted: true, onTap: () => _go(Routes.history)),
+                const SizedBox(height: 18),
+                const MonoLabel('Together'),
+                const SizedBox(height: 6),
+                NavRow(label: 'Shared styles', marker: widget.location.startsWith(Routes.styles), onTap: () => _go(Routes.styles)),
+                NavRow(label: 'Shared with me', marker: widget.location.startsWith(Routes.shared), onTap: () => _go(Routes.shared)),
                 const SizedBox(height: 18),
                 const MonoLabel('Prototypes'),
                 const SizedBox(height: 6),

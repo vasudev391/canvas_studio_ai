@@ -37,7 +37,7 @@ class WelcomeViewModel extends Notifier<WelcomeState> {
     if ((prompt.trim().isEmpty && files.isEmpty) || state.starting) return null;
     state = state.copyWith(starting: true);
     final title = prompt.trim().isNotEmpty ? prompt : files.first.name;
-    final chat = await ref.read(chatsViewModelProvider.notifier).create(prompt: title, projectId: ref.read(activeProjectIdProvider), input: input ?? state.mode);
+    final chat = await ref.read(chatsViewModelProvider.notifier).create(prompt: title, projectId: ref.read(activeProjectIdProvider), styleId: ref.read(activeStyleIdProvider), input: input ?? state.mode);
     final ws = ref.read(workspaceViewModelProvider(chat.id).notifier)..addAttachments(files);
     ws.send(prompt); // fire and forget: the workspace shows progress
     if (ref.mounted) state = const WelcomeState();

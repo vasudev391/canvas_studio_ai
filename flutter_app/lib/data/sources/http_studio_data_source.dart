@@ -81,8 +81,8 @@ class HttpStudioDataSource implements StudioDataSource {
   Future<List<Chat>> chats() async => [for (final j in _list(await _api.get('/api/chats'), 'chats')) Chat.fromJson(j)];
 
   @override
-  Future<Chat> createChat({required String title, String? projectId, required InputKind input}) async =>
-      Chat.fromJson(await _api.post('/api/chats', body: {'title': title, 'project_id': projectId, 'input': input.name}) as Map<String, dynamic>);
+  Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input}) async => Chat.fromJson(
+      await _api.post('/api/chats', body: {'title': title, 'project_id': projectId, if (styleId != null) 'style_id': styleId, 'input': input.name}) as Map<String, dynamic>);
 
   @override
   Future<void> saveChat(Chat chat) => _api.patch('/api/chats/${chat.id}', body: {'title': chat.title, 'archived': chat.archived});

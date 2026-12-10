@@ -12,6 +12,8 @@ import '../../../core/widgets/html_preview.dart';
 import '../../../data/models/models.dart';
 import '../../../services/file_service.dart';
 import '../../chat/view_model/chats_view_model.dart';
+import '../../collab/view/comments_panel.dart';
+import '../../collab/view/share_dialog.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/workspace_view_model.dart';
 
@@ -81,6 +83,11 @@ class PreviewToolbar extends ConsumerWidget {
               ),
             ),
           const SizedBox(width: 8),
+          if (chat != null && shown != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: StudioButton(label: 'Share', icon: Icons.person_add_alt, dense: true, kind: BtnKind.ghost, onPressed: () => showShareDialog(context, chat)),
+            ),
           if (chat != null && shown != null)
             PopupMenuButton<String>(
               tooltip: 'Download',
@@ -161,7 +168,12 @@ class PreviewCanvas extends ConsumerWidget {
                           boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 12))],
                         ),
                         clipBehavior: Clip.antiAlias,
-                        child: shown == null ? _EmptyPreview(generating: ws.generating, received: ws.received) : HtmlPreview(html: shown.html),
+                        child: shown == null
+                            ? _EmptyPreview(generating: ws.generating, received: ws.received)
+                            : Stack(children: [
+                                Positioned.fill(child: HtmlPreview(html: shown.html)),
+                                Positioned.fill(child: CommentPinsLayer(chatId: chatId, revisionId: shown.id)),
+                              ]),
                       ),
                     ),
                   ]),

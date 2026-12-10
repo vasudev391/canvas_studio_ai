@@ -8,8 +8,8 @@ class ChatRepository {
 
   Future<List<Chat>> chats() => _source.chats();
 
-  Future<Chat> create({required String prompt, String? projectId, required InputKind input}) =>
-      _source.createChat(title: titleFrom(prompt), projectId: projectId, input: input);
+  Future<Chat> create({required String prompt, String? projectId, String? styleId, required InputKind input}) =>
+      _source.createChat(title: titleFrom(prompt), projectId: projectId, styleId: styleId, input: input);
 
   Future<void> save(Chat chat) => _source.saveChat(chat);
   Future<void> delete(String id) => _source.deleteChat(id);

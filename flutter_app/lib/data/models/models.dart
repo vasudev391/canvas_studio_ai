@@ -416,10 +416,16 @@ class Chat {
     required this.messages,
     required this.revisions,
     this.archived = false,
+    this.styleId,
+    this.styleName = '',
+    this.styleRemoved = false,
   });
   final String id;
   final String title;
   final String? projectId; // null = no reference project
+  final String? styleId; // a shared style instead of a project (null = none)
+  final String styleName;
+  final bool styleRemoved; // its style was deleted: generates with no reference
   final InputKind input;
   final DateTime updated;
   final List<ChatMessage> messages;
@@ -438,6 +444,9 @@ class Chat {
         messages: messages ?? this.messages,
         revisions: revisions ?? this.revisions,
         archived: archived ?? this.archived,
+        styleId: styleId,
+        styleName: styleName,
+        styleRemoved: styleRemoved,
       );
 
   Map<String, dynamic> toJson() => {
@@ -449,6 +458,7 @@ class Chat {
         'messages': [for (final m in messages) m.toJson()],
         'revisions': [for (final r in revisions) r.toJson()],
         'archived': archived,
+        if (styleId != null) 'style_id': styleId,
       };
 
   factory Chat.fromJson(Map<String, dynamic> j) => Chat(
@@ -460,6 +470,9 @@ class Chat {
         messages: [for (final m in (j['messages'] as List? ?? const [])) ChatMessage.fromJson(m as Map<String, dynamic>)],
         revisions: [for (final r in (j['revisions'] as List? ?? const [])) Revision.fromJson(r as Map<String, dynamic>)],
         archived: j['archived'] as bool? ?? false,
+        styleId: j['style_id']?.toString(),
+        styleName: j['style_name'] as String? ?? '',
+        styleRemoved: j['style_removed'] as bool? ?? false,
       );
 }
 
@@ -732,4 +745,158 @@ class LlmSettings {
   final List<LlmProvider> providers;
   final String? activeId;
   LlmProvider? get active => providers.where((p) => p.id == activeId).firstOrNull;
+}
+
+
+// ---------------------------------------------------------- Collaboration
+
+/// Who can see a published style.
+enum StyleVisibility { private, everyone }
+
+/// A reference project's look, published so colleagues can build with it.
+class DesignStyle {
+  const DesignStyle({
+    required this.id,
+    required this.name,
+    this.description = '',
+    required this.ownerId,
+    this.ownerName = '',
+    this.sourceProjectId,
+    required this.profile,
+    this.version = 1,
+    this.visibility = StyleVisibility.private,
+    this.isOfficial = false,
+    this.useCount = 0,
+    required this.updated,
+  });
+  final String id;
+  final String name;
+  final String description;
+  final String ownerId;
+  final String ownerName;
+  final String? sourceProjectId;
+  final DesignProfile profile;
+  final int version; // goes up when the profile changes
+  final StyleVisibility visibility;
+  final bool isOfficial; // marked by an admin; listed first
+  final int useCount; // chats built on it
+  final DateTime updated;
+
+  factory DesignStyle.fromJson(Map<String, dynamic> j) => DesignStyle(
+        id: j['id'].toString(),
+        name: j['name'] as String? ?? '',
+        description: j['description'] as String? ?? '',
+        ownerId: j['owner_id']?.toString() ?? '',
+        ownerName: j['owner_name'] as String? ?? '',
+        sourceProjectId: j['source_project_id']?.toString(),
+        profile: j['profile'] is Map ? DesignProfile.fromJson(Map<String, dynamic>.from(j['profile'] as Map)) : DesignProfile.empty,
+        version: (j['version'] as num?)?.toInt() ?? 1,
+        visibility: _enum(StyleVisibility.values, j['visibility'], StyleVisibility.private),
+        isOfficial: j['is_official'] as bool? ?? false,
+        useCount: (j['use_count'] as num?)?.toInt() ?? 0,
+        updated: _date(j['updated_at']),
+      );
+}
+
+/// What a colleague may do with a shared chat. [owner] is never stored on a
+/// share; it is how the owner's own access is reported.
+enum SharePermission {
+  view('Can view'),
+  comment('Can comment'),
+  owner('Owner');
+
+  const SharePermission(this.label);
+  final String label;
+}
+
+/// One colleague a chat is shared with.
+class ChatShare {
+  const ChatShare({required this.id, required this.userId, required this.email, required this.name, required this.permission});
+  final String id;
+  final String userId;
+  final String email;
+  final String name;
+  final SharePermission permission;
+
+  factory ChatShare.fromJson(Map<String, dynamic> j) => ChatShare(
+        id: j['id'].toString(),
+        userId: j['user_id']?.toString() ?? '',
+        email: j['email'] as String? ?? '',
+        name: j['name'] as String? ?? '',
+        permission: _enum(SharePermission.values, j['permission'], SharePermission.view),
+      );
+}
+
+/// A chat someone shared with me, and what I may do with it.
+class SharedChat {
+  const SharedChat({required this.chat, required this.permission, required this.ownerName, this.ownerEmail = ''});
+  final Chat chat;
+  final SharePermission permission;
+  final String ownerName;
+  final String ownerEmail;
+
+  bool get canComment => permission != SharePermission.view;
+
+  factory SharedChat.fromJson(Map<String, dynamic> j) => SharedChat(
+        chat: Chat.fromJson(j),
+        permission: _enum(SharePermission.values, j['permission'], SharePermission.view),
+        ownerName: j['owner_name'] as String? ?? '',
+        ownerEmail: j['owner_email'] as String? ?? '',
+      );
+}
+
+/// Feedback on a chat, pinned to a revision and, optionally, to a spot on
+/// the preview ([x] and [y] are 0–1 of its width and height).
+class ChatComment {
+  const ChatComment({
+    required this.id,
+    required this.chatId,
+    this.revision,
+    this.parentId,
+    required this.authorId,
+    required this.authorName,
+    required this.body,
+    this.x,
+    this.y,
+    this.resolved = false,
+    required this.created,
+  });
+  final String id;
+  final String chatId;
+  final String? revision;
+  final String? parentId; // a reply
+  final String authorId;
+  final String authorName;
+  final String body;
+  final double? x;
+  final double? y;
+  final bool resolved;
+  final DateTime created;
+
+  bool get pinned => x != null && y != null;
+
+  factory ChatComment.fromJson(Map<String, dynamic> j) => ChatComment(
+        id: j['id'].toString(),
+        chatId: j['chat_id']?.toString() ?? '',
+        revision: j['revision']?.toString(),
+        parentId: j['parent_id']?.toString(),
+        authorId: j['author_id']?.toString() ?? '',
+        authorName: j['author_name'] as String? ?? '',
+        body: j['body'] as String? ?? '',
+        x: (j['x'] as num?)?.toDouble(),
+        y: (j['y'] as num?)?.toDouble(),
+        resolved: j['resolved'] as bool? ?? false,
+        created: _date(j['created_at']),
+      );
+}
+
+/// Joins a chat's open comments into one change request for the model.
+String commentsToPrompt(List<ChatComment> open) {
+  final b = StringBuffer('Make these changes from review comments:\n');
+  for (final (i, cm) in open.indexed) {
+    final where = cm.pinned ? ' (near ${(cm.x! * 100).round()}% across, ${(cm.y! * 100).round()}% down)' : '';
+    b.writeln('${i + 1}. ${cm.body.trim()}$where');
+  }
+  b.write('Keep everything else the same.');
+  return b.toString();
 }
