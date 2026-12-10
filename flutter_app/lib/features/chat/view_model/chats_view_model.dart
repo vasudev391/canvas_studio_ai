@@ -16,8 +16,8 @@ class ChatsViewModel extends AsyncNotifier<List<Chat>> {
     return null;
   }
 
-  Future<Chat> create({required String prompt, String? projectId, required InputKind input}) async {
-    final chat = await ref.read(chatRepositoryProvider).create(prompt: prompt, projectId: projectId, input: input);
+  Future<Chat> create({required String prompt, String? projectId, String? styleId, required InputKind input}) async {
+    final chat = await ref.read(chatRepositoryProvider).create(prompt: prompt, projectId: projectId, styleId: styleId, input: input);
     state = AsyncData([chat, ...?state.value]);
     return chat;
   }
@@ -45,6 +45,9 @@ class ChatsViewModel extends AsyncNotifier<List<Chat>> {
     modify(id, (c) => c.copyWith(archived: !c.archived));
     await persist(id);
   }
+
+  /// Adds a chat made elsewhere (a fork) to the list.
+  void add(Chat chat) => state = AsyncData([chat, ...?state.value]);
 
   Future<void> delete(String id) async {
     state = AsyncData([for (final c in state.value ?? const <Chat>[]) if (c.id != id) c]);

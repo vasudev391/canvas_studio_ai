@@ -28,7 +28,8 @@ abstract interface class StudioDataSource {
 
   // Chats
   Future<List<Chat>> chats();
-  Future<Chat> createChat({required String title, String? projectId, required InputKind input});
+  /// [styleId]: build on a shared style instead of a reference project.
+  Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input});
   Future<void> saveChat(Chat chat);
   Future<void> deleteChat(String id);
 

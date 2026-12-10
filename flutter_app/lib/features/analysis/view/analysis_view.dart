@@ -6,6 +6,7 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
+import '../../collab/view/styles_view.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/analysis_view_model.dart';
 
@@ -36,6 +37,12 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
         description: project == null ? null : '${profile.value?.scannedFiles ?? '…'} files read · ${project.stateManagement}',
         actions: [
           StudioButton(label: 'Import again', onPressed: () => context.go(Routes.projects)),
+          StudioButton(
+            label: 'Publish as style',
+            icon: Icons.upload_outlined,
+            tooltip: 'Let colleagues build screens with this look',
+            onPressed: project == null || profile.value == null ? null : () => showPublishStyleDialog(context, ref, project),
+          ),
           StudioButton(
             label: isActive ? 'Active reference' : 'Use as reference',
             kind: isActive ? BtnKind.outline : BtnKind.primary,

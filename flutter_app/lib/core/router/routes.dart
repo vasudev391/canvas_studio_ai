@@ -7,6 +7,8 @@ class Routes {
   static const projects = '/projects';
   static const prototypes = '/prototypes';
   static const history = '/history';
+  static const styles = '/styles';
+  static const shared = '/shared';
   static const settings = '/settings';
   static const aiModels = '/settings/ai-model';
   static const changePassword = '/account/password';
@@ -23,6 +25,7 @@ class Routes {
   static String adminUser(String id) => '/admin/users/$id';
 
   static String chat(String id) => '/chat/$id';
+  static String sharedChat(String id) => '/shared/$id';
   static String versions(String chatId) => '/chat/$chatId/versions';
   static String preview(String chatId) => '/chat/$chatId/preview';
   static String analysis(String projectId) => '/projects/$projectId';

@@ -12,12 +12,14 @@ import '../../projects/view_model/projects_view_model.dart';
 import 'sidebar.dart';
 
 /// Top-level areas, used by the activity rail and the phone tab bar.
-enum _Area { chats, projects, prototypes, history, settings }
+enum _Area { chats, projects, prototypes, history, settings, styles, shared }
 
 _Area _areaOf(String path) {
   if (path.startsWith('/projects')) return _Area.projects;
   if (path.startsWith('/prototypes')) return _Area.prototypes;
   if (path.startsWith('/history')) return _Area.history;
+  if (path.startsWith('/styles')) return _Area.styles;
+  if (path.startsWith('/shared')) return _Area.shared;
   if (path.startsWith('/settings')) return _Area.settings;
   return _Area.chats;
 }
@@ -85,7 +87,8 @@ class _TopBar extends ConsumerWidget {
       case 'chat':
         final chat = ref.watch(chatByIdProvider(seg[1]));
         if (chat == null) return 'Chat';
-        final base = '${ref.watch(projectNameProvider(chat.projectId))} / ${chat.title}';
+        final ref0 = chat.styleId != null ? (chat.styleRemoved ? 'Style removed' : 'Style · ${chat.styleName}') : ref.watch(projectNameProvider(chat.projectId));
+        final base = '$ref0 / ${chat.title}';
         return seg.length > 2 && seg[2] == 'versions' ? '$base / Revisions' : base;
       case 'new':
         if (seg.length > 1) return seg[1] == 'srs' ? 'New chat / SRS to UI' : 'New chat / Screenshot to UI';
@@ -96,6 +99,10 @@ class _TopBar extends ConsumerWidget {
         return 'Prototypes';
       case 'history':
         return 'Chat history';
+      case 'styles':
+        return 'Shared styles';
+      case 'shared':
+        return seg.length > 1 ? 'Shared with me / chat' : 'Shared with me';
       case 'settings':
         if (seg.length > 2) return seg[2] == 'new' ? 'Settings / AI model / New provider' : 'Settings / AI model / Edit';
         return seg.length > 1 ? 'Settings / AI model' : 'Settings';
@@ -156,6 +163,8 @@ class _ActivityRail extends ConsumerWidget {
         item(Icons.folder_outlined, 'Projects', _Area.projects, Routes.projects),
         item(Icons.smartphone_outlined, 'Prototypes', _Area.prototypes, Routes.prototypes),
         item(Icons.history, 'Chat history', _Area.history, Routes.history),
+        item(Icons.palette_outlined, 'Shared styles', _Area.styles, Routes.styles),
+        item(Icons.people_outline, 'Shared with me', _Area.shared, Routes.shared),
         if (user != null && user.isAdmin)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
@@ -196,7 +205,8 @@ class _BottomTabs extends ConsumerWidget {
       (Icons.settings_outlined, 'Settings', Routes.settings),
     ];
     return NavigationBar(
-      selectedIndex: area.index,
+      // Styles and Shared live in the drawer on phones; light up the nearest tab.
+      selectedIndex: switch (area) { _Area.styles => 1, _Area.shared => 0, _ => area.index },
       onDestinationSelected: (i) => context.go(tabs[i].$3),
       destinations: [
         for (final t in tabs) NavigationDestination(icon: Icon(t.$1, color: c.text2), selectedIcon: Icon(t.$1, color: c.accent), label: t.$2),

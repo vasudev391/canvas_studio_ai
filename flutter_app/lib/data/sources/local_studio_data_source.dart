@@ -7,6 +7,7 @@ import '../../services/prompts.dart';
 import '../models/models.dart';
 import 'key_value_store.dart';
 import 'local_admin_store.dart';
+import 'local_collab_store.dart';
 import 'llm_probe.dart';
 import 'studio_data_source.dart';
 
@@ -16,16 +17,20 @@ import 'studio_data_source.dart';
 ///
 /// Uploaded files themselves are not saved (too large); their names are.
 class LocalStudioDataSource implements StudioDataSource {
-  LocalStudioDataSource({required this.llm, required this.probe, KeyValueStore? store, LocalAdminStore? accounts})
-      : _prefs = store ?? PrefsStore(),
-        accounts = accounts ?? LocalAdminStore(store ?? PrefsStore());
+  LocalStudioDataSource({required this.llm, required this.probe, KeyValueStore? store, LocalAdminStore? accounts}) : _prefs = store ?? PrefsStore() {
+    this.accounts = accounts ?? LocalAdminStore(_prefs);
+    collab = LocalCollabStore(_prefs, this.accounts);
+  }
 
   final LlmClient llm;
   final LlmProbe probe;
   final KeyValueStore _prefs;
 
   /// Demo accounts, usage limits and the audit log (same device storage).
-  final LocalAdminStore accounts;
+  late final LocalAdminStore accounts;
+
+  /// Shared styles, shares and comments between the demo accounts.
+  late final LocalCollabStore collab;
   int _ids = 0;
 
   static const _kProjects = LocalAdminStore.kProjects, _kChats = LocalAdminStore.kChats;
@@ -115,14 +120,15 @@ class LocalStudioDataSource implements StudioDataSource {
   @override
   Future<List<Chat>> chats() async {
     final me = await _me();
-    return [for (final j in await _readList(_kChats)) if (_mine(j, me)) Chat.fromJson(j)];
+    return [for (final j in await collab.decorate([for (final j in await _readList(_kChats)) if (_mine(j, me)) j])) Chat.fromJson(j)];
   }
 
   @override
-  Future<Chat> createChat({required String title, String? projectId, required InputKind input}) async {
-    final c = Chat(id: _id('c'), title: title, projectId: projectId, input: input, updated: DateTime.now(), messages: const [], revisions: const []);
+  Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input}) async {
+    if (styleId != null) await collab.checkUsable(styleId);
+    final c = Chat(id: _id('c'), title: title, projectId: styleId == null ? projectId : null, styleId: styleId, input: input, updated: DateTime.now(), messages: const [], revisions: const []);
     await saveChat(c);
-    return c;
+    return (await chats()).firstWhere((x) => x.id == c.id, orElse: () => c);
   }
 
   @override
@@ -152,8 +158,14 @@ class LocalStudioDataSource implements StudioDataSource {
     final me = await _me();
     await accounts.checkLimit(me.id); // over the limit: no model call
     final key = await _key(provider.id);
-    final profile = chat.projectId == null ? null : await designProfile(chat.projectId!);
-    final projectName = chat.projectId == null ? null : (await projects()).where((p) => p.id == chat.projectId).firstOrNull?.name;
+    // A shared style wins over a project; a deleted style means no reference.
+    final style = chat.styleId == null ? null : await collab.profileFor(chat.styleId!);
+    final profile = style?.$1 ?? (chat.styleId != null || chat.projectId == null ? null : await designProfile(chat.projectId!));
+    final projectName = style != null
+        ? '${style.$2} (shared style)'
+        : chat.styleId != null || chat.projectId == null
+            ? null
+            : (await projects()).where((p) => p.id == chat.projectId).firstOrNull?.name;
 
     final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).toList();
     final docs = attachments.where((a) => a.text != null).toList();
