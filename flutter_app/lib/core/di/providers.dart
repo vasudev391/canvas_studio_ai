@@ -1,0 +1,57 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+
+import '../../data/repositories/auth_repository.dart';
+import '../../data/repositories/chat_repository.dart';
+import '../../data/repositories/input_repository.dart';
+import '../../data/repositories/project_repository.dart';
+import '../../data/repositories/prototype_repository.dart';
+import '../../data/repositories/llm_repository.dart';
+import '../../data/sources/http_studio_data_source.dart';
+import '../../data/sources/llm_probe.dart';
+import '../../data/sources/mock_studio_data_source.dart';
+import '../../data/sources/studio_data_source.dart';
+import '../config/app_config.dart';
+import '../network/api_client.dart';
+import '../network/token_store.dart';
+
+/// Dependency injection.
+///
+/// Every service is a Riverpod provider, built once and handed to whoever
+/// asks with `ref.watch(...)`. To swap one (a fake API in tests, a different
+/// server), override it in `ProviderScope(overrides: [...])` — no other code
+/// changes. Order: config → http → ApiClient → data source → repositories
+/// → ViewModels (in each feature's view_model folder).
+
+final appConfigProvider = Provider<AppConfig>((ref) => AppConfig.fromEnvironment());
+
+final tokenStoreProvider = Provider<TokenStore>((ref) => TokenStore());
+
+final httpClientProvider = Provider<http.Client>((ref) {
+  final client = http.Client();
+  ref.onDispose(client.close);
+  return client;
+});
+
+final apiClientProvider = Provider<ApiClient>((ref) {
+  final tokens = ref.watch(tokenStoreProvider);
+  return ApiClient(
+    client: ref.watch(httpClientProvider),
+    config: ref.watch(appConfigProvider),
+    tokenProvider: () => tokens.token,
+  );
+});
+
+final dataSourceProvider = Provider<StudioDataSource>((ref) {
+  final config = ref.watch(appConfigProvider);
+  return config.useMock
+      ? MockStudioDataSource(probe: LlmProbe(ref.watch(httpClientProvider)))
+      : HttpStudioDataSource(ref.watch(apiClientProvider));
+});
+
+final authRepositoryProvider = Provider((ref) => AuthRepository(ref.watch(dataSourceProvider), ref.watch(tokenStoreProvider)));
+final projectRepositoryProvider = Provider((ref) => ProjectRepository(ref.watch(dataSourceProvider)));
+final chatRepositoryProvider = Provider((ref) => ChatRepository(ref.watch(dataSourceProvider)));
+final inputRepositoryProvider = Provider((ref) => InputRepository(ref.watch(dataSourceProvider)));
+final prototypeRepositoryProvider = Provider((ref) => PrototypeRepository(ref.watch(dataSourceProvider)));
+final llmRepositoryProvider = Provider((ref) => LlmRepository(ref.watch(dataSourceProvider)));
