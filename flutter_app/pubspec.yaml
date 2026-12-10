@@ -1,0 +1,38 @@
+name: nj_ui_studio
+description: NJGroup AI UI Studio - frontend (Android, iOS, web, Windows, macOS, Linux).
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.0.0 # state management + dependency injection
+  go_router: ^16.0.0 # routing, deep links, web URLs
+  http: ^1.2.0 # REST calls to the FastAPI backend
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  # Optional: bundle the IBM Plex fonts (free, OFL licence) so every OS looks
+  # the same. Put the .ttf files in assets/fonts/ and remove the # marks below.
+  # Without them, the app falls back to each system's own fonts.
+  #
+  # fonts:
+  #   - family: IBM Plex Sans
+  #     fonts:
+  #       - asset: assets/fonts/IBMPlexSans-Regular.ttf
+  #       - asset: assets/fonts/IBMPlexSans-Medium.ttf
+  #         weight: 500
+  #       - asset: assets/fonts/IBMPlexSans-SemiBold.ttf
+  #         weight: 600
+  #   - family: IBM Plex Mono
+  #     fonts:
+  #       - asset: assets/fonts/IBMPlexMono-Regular.ttf
