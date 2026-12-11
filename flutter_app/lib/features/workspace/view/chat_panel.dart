@@ -17,6 +17,7 @@ import '../../collab/view/comments_panel.dart';
 import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/workspace_view_model.dart';
+import 'plan_card.dart';
 import 'usage_meter.dart';
 
 enum _Tab { chat, code, files, comments }
@@ -209,7 +210,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
                 padding: const EdgeInsets.all(16),
                 itemCount: msgs.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 16),
-                itemBuilder: (context, i) => _MessageView(chatId: widget.chatId, msg: msgs[i], received: i == msgs.length - 1 ? ws.received : 0),
+                itemBuilder: (context, i) => _MessageView(chatId: widget.chatId, index: i, msg: msgs[i], received: i == msgs.length - 1 ? ws.received : 0),
               ),
       ),
       Container(
@@ -277,23 +278,56 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
                   ),
                 ),
                 const ModelPickerChip(),
+                _PlanFirstChip(chatId: widget.chatId),
                 const UsageMeter(),
                 _Chip(label: ref.watch(projectNameProvider(chat.projectId)), reference: chat.projectId != null, onTap: () => chat.projectId == null ? context.go(Routes.projects) : context.go(Routes.analysis(chat.projectId!))),
               ]),
             ),
             const SizedBox(width: 8),
             StudioButton(
-              label: 'Send',
+              label: vm.needsPlan(chat, ws.attachments) ? 'Plan' : 'Send',
               kind: BtnKind.primary,
               dense: true,
               busy: ws.generating,
               onPressed: _input.text.trim().isEmpty && ws.attachments.isEmpty ? null : _send,
-              tooltip: 'Enter to send · Shift+Enter for a new line',
+              tooltip: vm.needsPlan(chat, ws.attachments)
+                  ? 'Get a plan and questions first; nothing is built until you approve · Enter to send'
+                  : 'Enter to send · Shift+Enter for a new line',
             ),
           ]),
         ]),
       ),
     ]);
+  }
+}
+
+/// Plan first on/off. Rebuilds the composer's button label when switched.
+class _PlanFirstChip extends ConsumerWidget {
+  const _PlanFirstChip({required this.chatId});
+  final String chatId;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = StudioColors.of(context);
+    final on = ref.watch(planFirstProvider);
+    return Tooltip(
+      message: on
+          ? 'On: the first request and any request with files gets a summary and questions; nothing is built until you approve.'
+          : 'Off: every request builds straight away.',
+      child: InkWell(
+        onTap: () => ref.read(planFirstProvider.notifier).set(!on),
+        borderRadius: BorderRadius.circular(15),
+        child: Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(border: Border.all(color: on ? c.accent.withAlpha(120) : c.line), borderRadius: BorderRadius.circular(15)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(on ? Icons.fact_check_outlined : Icons.bolt_outlined, size: 14, color: on ? c.accent : c.text2),
+            const SizedBox(width: 5),
+            Text(on ? 'Plan first' : 'Build at once', style: TextStyle(fontSize: 12, color: on ? c.text : c.text2)),
+          ]),
+        ),
+      ),
+    );
   }
 }
 
@@ -325,8 +359,9 @@ class _Chip extends StatelessWidget {
 }
 
 class _MessageView extends ConsumerWidget {
-  const _MessageView({required this.chatId, required this.msg, required this.received});
+  const _MessageView({required this.chatId, required this.index, required this.msg, required this.received});
   final String chatId;
+  final int index;
   final ChatMessage msg;
   final int received;
 
@@ -364,7 +399,10 @@ class _MessageView extends ConsumerWidget {
         if (msg.pending) MonoLabel(received == 0 ? 'Working' : 'Receiving · ${(received / 1024).toStringAsFixed(1)} KB', color: c.accent),
         if (msg.error) MonoLabel('Error', color: c.accent),
         const SizedBox(height: 6),
-        if (!msg.pending && msg.text.isNotEmpty) SelectableText(msg.text, style: TextStyle(height: 1.5, color: msg.error ? c.accent : null)),
+        if (!msg.pending && msg.plan != null)
+          PlanCard(key: ValueKey('plan-$index-${msg.plan!.status.name}'), chatId: chatId, index: index, plan: msg.plan!)
+        else if (!msg.pending && msg.text.isNotEmpty)
+          SelectableText(msg.text, style: TextStyle(height: 1.5, color: msg.error ? c.accent : null)),
         if (msg.steps.isNotEmpty) ...[
           const SizedBox(height: 8),
           for (final st in msg.steps)

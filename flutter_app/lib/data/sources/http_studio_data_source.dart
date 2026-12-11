@@ -91,19 +91,32 @@ class HttpStudioDataSource implements StudioDataSource {
   Future<void> deleteChat(String id) => _api.delete('/api/chats/$id');
 
   @override
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async* {
-    yield GenerationEvent.step('Sent to ${provider.name} through the Studio server');
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) async* {
+    yield GenerationEvent.step(approval == null ? 'Sent to ${provider.name} through the Studio server' : 'Building from the approved plan with ${provider.name}');
     final body = await _api.post('/api/generate-ui', body: {
       'chat_id': chat.id,
       'prompt': prompt,
       'provider_id': provider.id,
-      'files': [for (final a in attachments) _file(a)],
+      'files': approval == null ? [for (final a in attachments) _file(a)] : const [],
+      if (approval != null) 'plan_message_id': approval.messageId,
+      if (approval != null) 'answers': approval.plan.answers,
     }) as Map<String, dynamic>;
     yield const GenerationEvent.step('Checked output with the validator');
     yield GenerationEvent.done(
       revision: body['revision'] is Map ? Revision.fromJson(body['revision'] as Map<String, dynamic>) : null,
       reply: body['reply'] as String? ?? 'Done.',
     );
+  }
+
+  @override
+  Future<(String?, DesignPlan)> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
+    final body = await _api.post('/api/plan-ui', body: {
+      'chat_id': chat.id,
+      'prompt': prompt,
+      'provider_id': provider.id,
+      'files': [for (final a in attachments) _file(a)],
+    }) as Map<String, dynamic>;
+    return (body['message_id']?.toString(), DesignPlan.fromJson(Map<String, dynamic>.from(body['plan'] as Map)));
   }
 
   @override

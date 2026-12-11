@@ -14,8 +14,11 @@ class ChatRepository {
   Future<void> save(Chat chat) => _source.saveChat(chat);
   Future<void> delete(String id) => _source.deleteChat(id);
 
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) =>
-      _source.generate(chat: chat, prompt: prompt, attachments: attachments, provider: provider);
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) =>
+      _source.generate(chat: chat, prompt: prompt, attachments: attachments, provider: provider, approval: approval);
+
+  Future<(String?, DesignPlan)> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) =>
+      _source.plan(chat: chat, prompt: prompt, attachments: attachments, provider: provider);
 
   Future<SrsAnalysis> analyseSrs({required Attachment document, required LlmProvider provider}) => _source.analyseSrs(document: document, provider: provider);
 
