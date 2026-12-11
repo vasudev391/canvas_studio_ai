@@ -1,0 +1,12 @@
+
+# Backend secrets and data
+backend/.env
+backend/*.db
+backend/storage/
+__pycache__/
+.pytest_cache/
+.venv/
+# Flutter demo passwords
+flutter_app/dev_accounts.json
+flutter_app/dev_accounts.env
+.superpowers/

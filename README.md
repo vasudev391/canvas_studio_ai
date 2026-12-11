@@ -21,6 +21,9 @@ app/           The studio app: React + TypeScript (Vite). Runs on web, desktop a
   public/        App icon, PWA manifest and service worker (installable, opens offline)
 frontend/
   index.html   The first version in one plain HTML file (no build step). Kept as a fallback for demos.
+flutter_app/   NJGroup AI UI Studio in Flutter (MVVM, Riverpod, go_router, http):
+               one codebase for web, Windows, macOS, Linux, Android and iOS.
+               See flutter_app/README.md.
 ```
 
 ## Run the app
@@ -47,6 +50,21 @@ The old single file still works too: open `frontend/index.html` in Chrome.
 
 - **Demo mode** (switch in the top bar) uses built-in sample data, so you can click through the full flow without a backend.
 - With demo mode **off**, the page calls the backend at the API base URL shown in settings (default `http://localhost:8000`).
+
+## Run the Flutter app
+
+You need Flutter 3.32 or newer.
+
+```bash
+cd flutter_app
+flutter create . --platforms=web,windows,macos,linux,android,ios   # once
+flutter pub get
+flutter run -d chrome          # web
+flutter run -d linux           # or windows / macos / a phone
+```
+
+Web build: `flutter build web --release`, then host `flutter_app/build/web/`.
+It starts empty in local mode and talks to your own model server (Settings → AI model). Pass `--dart-define=LOCAL_MODE=false --dart-define=API_BASE_URL=http://<server>:8000` to use the backend.
 
 ## Backend (planned)
 

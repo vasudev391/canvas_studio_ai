@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NJ Canvas AI database</title>
+<meta name="claude:search" content="A database schema reference for the NJ Canvas AI studio and its admin panel. A relationship map groups the 21 tables into accounts, usage limits, studio work, AI models, collaboration and admin areas; below it every table lists all its fields with type, key, default and a plain note. Search fields, jump between linked tables and copy the PostgreSQL SQL. Also known as an ER diagram, data dictionary or schema browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical reference people scan and come back to
+   IDEA a planning office's ruled schedule of rooms: each table a room, each field a line
+   PICTURE the relationship map: five area columns of table blocks joined by their links
+   COLOUR stone ground, black ink, white panels; one colour per area, brick leads
+   TYPE Schibsted Grotesk for everything, JetBrains Mono for field names and types
+   LAYOUT title and figures across the top, the map full width, then tables in two columns; one column on a phone */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#fff,#211e1b);--ink:light-dark(#141414,#efebe5);--soft:light-dark(#5b5752,#a8a29a);--rule:light-dark(#d4cfc7,#3a3530);--access:light-dark(#c8371e,#f0715a);--usage:light-dark(#9a6400,#e8b04c);--studio:light-dark(#1d4ed8,#7aa2ff);--models:light-dark(#0f766e,#4fd1c0);--collab:light-dark(#7c3aed,#b79cff);--admin:light-dark(#444,#bdb7ae)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-inline:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+code,.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px}
+button,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:24px 48px;align-items:end}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance;font-weight:700}
+.lede{margin:14px 0 0;max-width:62ch;color:var(--soft)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(5.2em,1fr));border-top:2px solid var(--ink)}
+.figs div{padding:10px 12px 4px 0}
+.figs b{display:block;font-size:clamp(28px,3.4vw,40px);line-height:1;font-weight:700;font-variant-numeric:tabular-nums}
+.figs span{font-size:14px;color:var(--soft)}
+@media(max-width:760px){.top{grid-template-columns:1fr}}
+</style>
+<header class="band"><div class="wrap top">
+  <div>
+    <h1>NJ Canvas AI database: 21 tables for accounts, limits, work, sharing and audit</h1>
+    <p class="lede">The schema the FastAPI backend creates with its Alembic migrations (the second adds shared styles, shares and comments). PostgreSQL in production, SQLite for the demo. Every id is a UUID and every time is stored in UTC; usage days and months are counted in India time.</p>
+  </div>
+  <div class="figs" id="figs"></div>
+</div></header>
+
+<style>
+.mapband{background:var(--panel);border-block:1px solid var(--rule)}
+.maphead{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.maphead h2{font-size:20px;margin:0}
+.views{display:inline-flex;border:1.5px solid var(--ink);border-radius:9px;overflow:hidden}
+.views button{min-height:44px;padding:0 18px;border:0;background:none;cursor:pointer;font-size:15px;font-weight:500}
+.views button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.views button:focus-visible{outline:3px solid var(--access);outline-offset:-3px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-bottom:10px;font-size:14px;color:var(--soft)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.bar label{display:inline-flex;gap:8px;align-items:center;min-height:44px;cursor:pointer;color:var(--ink)}
+.bar input{width:18px;height:18px;accent-color:var(--ink)}
+.gwrap{overflow:auto;max-height:min(78vh,920px);border:1px solid var(--rule);border-radius:10px;background:var(--bg)}
+.gwrap svg{display:block}
+.gwrap g.t{cursor:pointer}
+.gwrap g.t:focus{outline:none}
+.gwrap g.t:focus .hd{stroke-width:3}
+.gwrap .e{fill:none;stroke-width:1.5;opacity:.45;transition:opacity .2s}
+.gwrap .e.soft{stroke-dasharray:5 4}
+.gwrap.sel .e{opacity:.08}
+.gwrap.sel .e.on{opacity:1;stroke-width:2.4}
+.gwrap.sel g.t.dim{opacity:.3}
+.gwrap svg text{paint-order:stroke;stroke:var(--panel);stroke-width:3px}
+.tree{border:1px solid var(--rule);border-radius:10px;background:var(--bg);padding:12px 16px 16px;overflow-x:auto}
+.tree ul{list-style:none;margin:0;padding-left:26px;position:relative}
+.tree>ul{padding-left:0}
+.tree li{position:relative;padding-left:22px}
+.tree ul ul li::before{content:"";position:absolute;left:0;top:-8px;bottom:0;border-left:2px solid var(--rule)}
+.tree ul ul li:last-child::before{bottom:auto;height:30px}
+.tree ul ul li::after{content:"";position:absolute;left:0;top:22px;width:18px;border-top:2px solid var(--rule)}
+.tree>ul>li{padding-left:0;margin-bottom:8px}
+.node{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;min-height:44px}
+.node .tg{width:32px;height:32px;border:1.5px solid var(--rule);border-radius:7px;background:var(--panel);cursor:pointer;font:700 16px/1 system-ui;flex:none}
+.node .tg[hidden]{display:inline-block;visibility:hidden}
+.node .nm{border:2px solid var(--c);border-left-width:6px;border-radius:7px;background:var(--panel);padding:6px 10px;cursor:pointer;font:500 14px "JetBrains Mono",monospace;color:var(--ink)}
+.node .nm[aria-pressed=true]{background:var(--c);color:var(--panel)}
+.node .via{font-size:13px;color:var(--soft)}
+.node .via code{color:var(--ink);font-size:12.5px}
+.node .rel{font:500 12px "JetBrains Mono",monospace;border:1px solid var(--soft);border-radius:4px;padding:2px 5px;color:var(--soft);white-space:nowrap}
+.node.ref .nm{border-style:dashed;background:none}
+.node.ref .nm[aria-pressed=true]{background:var(--c);color:var(--panel)}
+.tree.sel .node:not(.lit) .nm{opacity:.45}
+.selbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:12px;padding:12px 14px;border:1.5px solid var(--ink);border-radius:10px;font-size:15px}
+.selbar[hidden]{display:none}
+.selbar b{font-family:"JetBrains Mono",monospace}
+.selbar a{font:500 13px "JetBrains Mono",monospace;color:var(--ink)}
+.selbar button{min-height:40px;padding:0 14px;border:1.5px solid var(--ink);border-radius:8px;background:none;cursor:pointer}
+.selbar button.go{background:var(--ink);color:var(--bg)}
+.hint{font-size:14px;color:var(--soft);margin:10px 0 0}
+</style>
+<section class="band mapband" aria-labelledby="maph"><div class="wrap">
+  <div class="maphead"><h2 id="maph">How the tables connect</h2>
+    <div class="views" role="tablist" aria-label="View">
+      <button role="tab" id="v-graph" aria-selected="true" aria-controls="p-graph" type="button">Graph view</button>
+      <button role="tab" id="v-tree" aria-selected="false" aria-controls="p-tree" type="button">Tree view</button>
+    </div>
+  </div>
+  <div class="bar"><div class="legend" id="legend"></div><span id="viewtools"></span></div>
+  <div id="p-graph" role="tabpanel" aria-labelledby="v-graph"><div class="gwrap" id="gwrap"><svg id="gsvg" role="img" aria-label="Entity-relationship diagram of the 21 tables"></svg></div>
+    <p class="hint">Each line runs from the field that holds the link to the table it points to. The dot marks the “many” side, the bar the “one” side; dashed lines are ids kept without a foreign key. Select a table to light up only its links. Scroll sideways on a phone.</p></div>
+  <div id="p-tree" role="tabpanel" aria-labelledby="v-tree" hidden><div class="tree" id="tree"></div>
+    <p class="hint">Read it as “has many”: a user has many chats, a chat has many messages. Each line names the field that links the child to its parent. Dashed names are tables already shown under their main parent.</p></div>
+  <div class="selbar" id="selbar" hidden></div>
+</div></section>
+
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;position:sticky;top:0;z-index:2;background:var(--bg);padding-block:12px;border-bottom:1px solid var(--rule)}
+.tools input{flex:1 1 260px;font-size:16px;height:44px;padding:0 14px;border:1.5px solid var(--ink);border-radius:8px;background:var(--panel)}
+.tools input:focus{outline:3px solid color-mix(in srgb,var(--access) 45%,transparent);outline-offset:1px}
+.areas{display:flex;flex-wrap:wrap;gap:6px}
+.areas button{min-height:44px;padding:0 12px;border:1.5px solid var(--rule);border-radius:8px;background:var(--panel);cursor:pointer;font-size:14px}
+.areas button[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.count{font-size:14px;color:var(--soft);white-space:nowrap}
+@media(max-width:900px){.tools{position:static}}
+</style>
+<main class="band"><div class="wrap">
+  <div class="tools">
+    <label for="q" class="sr" style="position:absolute;left:-9999px">Search tables and fields</label>
+    <input id="q" type="search" placeholder="Search a table, field or note, e.g. limit, hash, audit" autocomplete="off">
+    <div class="areas" id="areas" role="group" aria-label="Area"></div>
+    <span class="count" id="count"></span>
+  </div>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:20px}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px 18px 12px;scroll-margin-top:84px}
+.card.hi{outline:3px solid var(--ink);outline-offset:2px}
+.card h3{margin:0;font:700 19px/1.2 "JetBrains Mono",monospace;letter-spacing:-.01em;overflow-wrap:anywhere}
+.card .area{font-size:13px;font-weight:500}
+.card p{margin:6px 0 12px;font-size:15px;color:var(--soft)}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:500;color:var(--soft);font-size:13px;border-bottom:2px solid var(--ink);padding:6px 8px 6px 0}
+td{border-bottom:1px solid var(--rule);padding:7px 8px 7px 0;vertical-align:top}
+td.f{white-space:nowrap}
+td.f code{font-weight:500}
+td.t code{color:var(--soft);white-space:nowrap}
+.k{display:inline-block;font:500 11px/1 "JetBrains Mono",monospace;border:1px solid currentColor;border-radius:4px;padding:3px 4px;margin:0 4px 2px 0;white-space:nowrap}
+.k.pk{color:var(--access)}.k.fk{color:var(--studio)}.k.u{color:var(--models)}.k.n{color:var(--soft);border-style:dashed}
+td.d code{white-space:nowrap}
+mark{background:color-mix(in srgb,var(--usage) 30%,transparent);color:inherit;border-radius:2px}
+.links{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;font-size:13px;color:var(--soft)}
+.links a{font:500 13px "JetBrains Mono",monospace;color:var(--ink);text-decoration:none;border-bottom:1.5px solid currentColor;padding:6px 2px}
+.idx{font-size:13px;color:var(--soft);margin-top:8px}
+.empty{padding:40px 0;color:var(--soft)}
+@media(max-width:980px){.grid{grid-template-columns:1fr}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--rule)}.stack td{border:0;padding:0}.stack td.f{grid-column:1/-1}.stack td.t,.stack td.d{grid-column:1/-1}.stack td.t::before{content:"Type ";color:var(--soft)}.stack td.d:not(:empty)::before{content:"Default ";color:var(--soft)}.stack td.k2{grid-column:1/-1}.stack td.nt{grid-column:1/-1;color:var(--soft)}}
+</style>
+  <div class="grid" id="grid"></div>
+  <p class="empty" id="empty" hidden>No table or field matches. Try another word, or clear the search.</p>
+</div></main>
+
+<style>
+.sqlband{background:var(--panel);border-top:1px solid var(--rule)}
+.sqlhead{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.sqlhead h2{margin:0;font-size:20px}
+.copy{min-height:44px;padding:0 18px;border:0;border-radius:8px;background:var(--access);color:#fff;font-weight:700;cursor:pointer}
+.copy:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+pre{background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:16px;max-height:460px;overflow:auto;font:13px/1.5 "JetBrains Mono",monospace;margin:14px 0 0}
+.foot{font-size:14px;color:var(--soft);margin-top:14px}
+</style>
+<section class="band sqlband" aria-labelledby="sqlh"><div class="wrap">
+  <div class="sqlhead"><h2 id="sqlh">PostgreSQL SQL for all 21 tables</h2><button class="copy" id="copy" type="button">Copy SQL</button></div>
+  <pre id="sql"></pre>
+  <p class="foot">For reference and review. On the server, create the tables with <code>alembic upgrade head</code> so the migration history stays right. Source of truth: <code>backend/app/models/__init__.py</code>.</p>
+</div></section>
+
+<script>
+{
+const T=[{"name":"users","area":"access","purpose":"Everyone who can sign in: role, status, lockout and activity.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"email","t":"varchar(254)","pk":false,"fk":null,"nul":false,"u":true,"ix":true,"d":null,"note":"Lower-case, trimmed. Unique."},{"n":"name","t":"varchar(120)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"password_hash","t":"varchar(255)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"Argon2 hash. The password itself is never stored."},{"n":"role","t":"varchar(20)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"user","note":"user · admin · super_admin"},{"n":"status","t":"varchar(20)","pk":false,"fk":null,"nul":false,"u":false,"ix":true,"d":"pending","note":"pending · active · disabled · rejected. Only active can sign in."},{"n":"department","t":"varchar(120)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"reason","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"Why they asked for access (sign-up form)."},{"n":"must_change_password","t":"boolean","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"false","note":"True for default and reset passwords; shows the banner."},{"n":"failed_logins","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0","note":"Wrong passwords in a row; 5 locks the account."},{"n":"locked_until","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Locked until this time (15 min)."},{"n":"approved_by","t":"uuid","pk":false,"fk":"users","nul":true,"u":false,"ix":false,"d":null,"note":"Admin who approved them."},{"n":"approved_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"last_login_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"last_active_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Updated at most once a minute."},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."},{"n":"deleted_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Soft delete."}],"idx":[]},{"name":"refresh_tokens","area":"access","purpose":"7-day sign-in sessions. Stored hashed, rotated on every refresh, revoked on sign-out, disable or password change.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"user_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":true,"d":null,"note":""},{"n":"token_hash","t":"varchar(64)","pk":false,"fk":null,"nul":false,"u":true,"ix":false,"d":null,"note":"SHA-256 of the token."},{"n":"expires_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"7 days after issue."},{"n":"revoked_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Set on rotate, sign-out, disable, password change."},{"n":"user_agent","t":"varchar(255)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"ip","t":"varchar(64)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."}],"idx":[]},{"name":"login_events","area":"access","purpose":"Every sign-in attempt, right or wrong. Feeds lockout and the admin’s “Recent sign-ins”.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"user_id","t":"uuid","pk":false,"fk":"users","nul":true,"u":false,"ix":true,"d":null,"note":"Empty when the email is unknown."},{"n":"email_tried","t":"varchar(254)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"As typed, normalised."},{"n":"success","t":"boolean","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"reason","t":"varchar(120)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"wrong password · locked · not admin · status … · user · admin"},{"n":"ip","t":"varchar(64)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"user_agent","t":"varchar(255)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."}],"idx":[]},{"name":"password_resets","area":"access","purpose":"One-time reset links (for a later “forgot password”). Stored hashed.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"user_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"token_hash","t":"varchar(64)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"expires_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"used_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""}],"idx":[]},{"name":"usage_plans","area":"usage","purpose":"Named allowances. One is the default: 100 a month, 20 a day, 25 MB uploads.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"name","t":"varchar(60)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"monthly_generations","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"daily_generations","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"max_upload_mb","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"is_default","t":"boolean","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"false","note":"Exactly one plan is the default."}],"idx":[]},{"name":"user_limits","area":"usage","purpose":"A person’s own overrides on top of their plan, and which AI models they may use.","cols":[{"n":"user_id","t":"uuid","pk":true,"fk":"users","nul":false,"u":false,"ix":false,"d":null,"note":"One row per person, only when they have overrides."},{"n":"plan_id","t":"uuid","pk":false,"fk":"usage_plans","nul":true,"u":false,"ix":false,"d":null,"note":"Empty = the default plan."},{"n":"monthly_override","t":"integer","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Empty = the plan’s number."},{"n":"daily_override","t":"integer","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Empty = the plan’s number."},{"n":"allowed_provider_ids","t":"json","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"List of llm_providers ids. Empty = any model."},{"n":"updated_by","t":"uuid","pk":false,"fk":"users","nul":true,"u":false,"ix":false,"d":null,"note":"Admin who changed it."},{"n":"updated_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"Last change (UTC)."},{"n":"day_reset_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"“Reset today”: only usage after this counts today."}],"idx":[]},{"name":"usage_topups","area":"usage","purpose":"Extra generations an admin grants for one month.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"user_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":true,"d":null,"note":""},{"n":"month","t":"varchar(7)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"YYYY-MM in India time."},{"n":"extra_generations","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"Added to this month’s limit."},{"n":"reason","t":"varchar(255)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"granted_by","t":"uuid","pk":false,"fk":"users","nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."}],"idx":["user_id"]},{"name":"usage_events","area":"usage","purpose":"One row per model call. All usage counts, limits and analytics come from here.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"user_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"chat_id","t":"uuid","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"provider_id","t":"uuid","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"model","t":"varchar(120)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"Model name at the time."},{"n":"kind","t":"varchar(20)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"generate · srs · test. Only successful generate and srs count."},{"n":"success","t":"boolean","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"error","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"Readable reason when it failed."},{"n":"prompt_tokens","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0","note":""},{"n":"completion_tokens","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0","note":""},{"n":"seconds","t":"double","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0.0","note":"How long the model took."},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."}],"idx":["user_id, created_at"]},{"name":"projects","area":"studio","purpose":"Reference Flutter projects a person analysed.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"owner_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":true,"d":null,"note":""},{"n":"name","t":"varchar(200)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"state_management","t":"varchar(60)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"Riverpod, Bloc, Provider…"},{"n":"widget_count","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0","note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."},{"n":"deleted_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""}],"idx":[]},{"name":"design_profiles","area":"studio","purpose":"The design system found in a project: colours, type, widgets to reuse.","cols":[{"n":"project_id","t":"uuid","pk":true,"fk":"projects","nul":false,"u":false,"ix":false,"d":null,"note":"One profile per project."},{"n":"profile_json","t":"json","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"{}","note":"colors, font_family, widgets [{name, kind, uses, reuse}]"},{"n":"scanned_files","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0","note":""},{"n":"updated_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"Last change (UTC)."}],"idx":[]},{"name":"chats","area":"studio","purpose":"One conversation that produces a screen.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"user_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":false,"d":null,"note":"Owner. Others see it only through chat_shares."},{"n":"project_id","t":"uuid","pk":false,"fk":"projects","nul":true,"u":false,"ix":false,"d":null,"note":"Reference project, if any."},{"n":"style_id","t":"uuid","pk":false,"fk":"styles","nul":true,"u":false,"ix":true,"d":null,"note":"Shared style instead of a project. A deleted style means no reference."},{"n":"title","t":"varchar(200)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"input_kind","t":"varchar(20)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"text","note":"prompt · screenshot · srs"},{"n":"archived","t":"boolean","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"false","note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."},{"n":"updated_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"Last change (UTC)."},{"n":"deleted_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""}],"idx":["user_id, updated_at","style_id"]},{"name":"messages","area":"studio","purpose":"Prompts and answers in a chat.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"chat_id","t":"uuid","pk":false,"fk":"chats","nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"sender","t":"varchar(10)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"user · ai"},{"n":"text","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"The prompt, or the model’s short reply."},{"n":"revision_id","t":"varchar(36)","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Revision label (A, B…) this answer produced."},{"n":"error","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"Set when the model failed."},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."}],"idx":["chat_id, created_at"]},{"name":"attachments","area":"studio","purpose":"Files uploaded with a message. Bytes live on disk under storage/uploads/<user>/.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"message_id","t":"uuid","pk":false,"fk":"messages","nul":true,"u":false,"ix":true,"d":null,"note":""},{"n":"user_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":true,"d":null,"note":""},{"n":"file_name","t":"varchar(255)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"mime","t":"varchar(120)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"application/octet-stream","note":""},{"n":"size_bytes","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0","note":""},{"n":"storage_path","t":"varchar(500)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"Images on disk; empty for text-only files."},{"n":"text_excerpt","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"Text read from the document (up to 60,000 characters)."},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."}],"idx":[]},{"name":"revisions","area":"studio","purpose":"Every generated screen, A, B, C… Never overwritten.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"chat_id","t":"uuid","pk":false,"fk":"chats","nul":false,"u":false,"ix":true,"d":null,"note":""},{"n":"label","t":"varchar(4)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"A, B, C… then R27…"},{"n":"note","t":"varchar(255)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"What changed, from the model."},{"n":"html","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"The full prototype page."},{"n":"model","t":"varchar(120)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"seconds","t":"double","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0.0","note":""},{"n":"is_alternative","t":"boolean","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"false","note":""},{"n":"created_by","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."}],"idx":[]},{"name":"llm_providers","area":"models","purpose":"Self-hosted model servers (vLLM, Ollama…). API keys encrypted.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"name","t":"varchar(120)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"kind","t":"varchar(40)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"vllm · ollama · lmStudio · llamaCpp · openAiCompatible"},{"n":"base_url","t":"varchar(500)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"e.g. http://gpu-01:8000/v1"},{"n":"model","t":"varchar(200)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"e.g. qwen3-27b"},{"n":"api_key_encrypted","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"Fernet-encrypted; never sent to the app."},{"n":"settings_json","t":"json","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"{}","note":"Temperatures, paths, headers, vision, timeouts, max tokens."},{"n":"is_active","t":"boolean","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"false","note":"The model everyone uses by default."},{"n":"created_by","t":"uuid","pk":false,"fk":"users","nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"updated_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"Last change (UTC)."}],"idx":[]},{"name":"styles","area":"collab","purpose":"A project’s look published for others to build with. A copy of the profile, so later project edits don’t change it.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"owner_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":true,"d":null,"note":"Who published it. Only they edit it."},{"n":"name","t":"varchar(120)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"description","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"What it’s for."},{"n":"source_project_id","t":"uuid","pk":false,"fk":"projects","nul":true,"u":false,"ix":false,"d":null,"note":"The project it was copied from."},{"n":"profile_json","t":"json","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"{}","note":"Same shape as design_profiles.profile_json."},{"n":"version","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"1","note":"Goes up when the profile changes, not for a rename."},{"n":"visibility","t":"varchar(20)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"private","note":"private · everyone"},{"n":"is_official","t":"boolean","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"false","note":"Admins only; official styles list first."},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."},{"n":"updated_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"Last change (UTC)."},{"n":"deleted_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Soft delete."}],"idx":[]},{"name":"chat_shares","area":"collab","purpose":"One chat shared with one colleague, to view or to comment. Revoked, never deleted.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"chat_id","t":"uuid","pk":false,"fk":"chats","nul":false,"u":false,"ix":true,"d":null,"note":""},{"n":"user_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":false,"d":null,"note":"The colleague. Must be an active account."},{"n":"permission","t":"varchar(20)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"view","note":"view · comment. Only the owner generates, renames or deletes."},{"n":"created_by","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":false,"d":null,"note":"The owner who shared it."},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."},{"n":"revoked_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Set when access is removed. One live row per chat and person."}],"idx":["chat_id","user_id, revoked_at"]},{"name":"comments","area":"collab","purpose":"Feedback on a chat, pinned to a revision and optionally a spot on the preview. Replies point at their parent.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"chat_id","t":"uuid","pk":false,"fk":"chats","nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"revision","t":"varchar(4)","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Label (A, B…) the comment is about."},{"n":"parent_id","t":"uuid","pk":false,"fk":"comments","nul":true,"u":false,"ix":false,"d":null,"note":"Set on a reply."},{"n":"author_id","t":"uuid","pk":false,"fk":"users","nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"body","t":"text","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"Up to 4,000 characters."},{"n":"x","t":"double","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"0–1 across the preview, for a pin."},{"n":"y","t":"double","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"0–1 down the preview."},{"n":"resolved_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Owner or author resolves; either can reopen."},{"n":"resolved_by","t":"uuid","pk":false,"fk":"users","nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."},{"n":"deleted_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Author only. Soft delete."}],"idx":["chat_id, created_at"]},{"name":"audit_logs","area":"admin","purpose":"Append-only record of admin actions and admin views of someone’s history.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"actor_id","t":"uuid","pk":false,"fk":"users","nul":true,"u":false,"ix":true,"d":null,"note":"Empty for the system (e.g. a sign-up)."},{"n":"action","t":"varchar(60)","pk":false,"fk":null,"nul":false,"u":false,"ix":true,"d":null,"note":"user.approve, user.disable, limits.topup, user.view_history…"},{"n":"target_type","t":"varchar(40)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":"user · llm_provider · settings · plans · prompts · designs"},{"n":"target_id","t":"varchar(36)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"before_json","t":"json","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Values before the change."},{"n":"after_json","t":"json","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":"Values after the change."},{"n":"ip","t":"varchar(64)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"","note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":true,"d":"now","note":"When the row was made (UTC)."}],"idx":[]},{"name":"app_settings","area":"admin","purpose":"Key–value settings: sign-up open, allowed domains, retention days.","cols":[{"n":"key","t":"varchar(60)","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"signup_open · allowed_domains · retention_days"},{"n":"value_json","t":"json","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"updated_by","t":"uuid","pk":false,"fk":"users","nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"updated_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"Last change (UTC)."}],"idx":[]},{"name":"email_outbox","area":"admin","purpose":"Queued emails (approved, rejected, new request). Sent by the cron job.","cols":[{"n":"id","t":"uuid","pk":true,"fk":null,"nul":false,"u":false,"ix":false,"d":"new UUID","note":"UUID"},{"n":"to_email","t":"varchar(254)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":""},{"n":"template","t":"varchar(60)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":null,"note":"approved · rejected · signup_pending"},{"n":"payload_json","t":"json","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"{}","note":"Name, email, reason for the message."},{"n":"status","t":"varchar(20)","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"queued","note":"queued · sent · failed (after 5 tries)"},{"n":"attempts","t":"integer","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"0","note":""},{"n":"sent_at","t":"timestamptz","pk":false,"fk":null,"nul":true,"u":false,"ix":false,"d":null,"note":""},{"n":"created_at","t":"timestamptz","pk":false,"fk":null,"nul":false,"u":false,"ix":false,"d":"now","note":"When the row was made (UTC)."}],"idx":[]}]
+;
+const AREAS=[["access","Accounts and sign-in"],["usage","Usage and limits"],["studio","Studio work"],["models","AI models"],["collab","Collaboration"],["admin","Admin and system"]];
+const AREA=Object.fromEntries(AREAS);
+const SOFT=[["usage_events","chats","chat_id"],["usage_events","llm_providers","provider_id"],["messages","revisions","revision_id"],["user_limits","llm_providers","allowed_provider_ids"]];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const byName=Object.fromEntries(T.map(t=>[t.name,t]));
+const edges=[];
+for(const t of T)for(const c of t.cols)if(c.fk&&c.fk!==t.name)edges.push({from:t.name,to:c.fk,col:c.n,soft:false});
+for(const [f,to,col] of SOFT)edges.push({from:f,to,col,soft:true});
+const fields=T.reduce((a,t)=>a+t.cols.length,0);
+document.getElementById("figs").innerHTML=[[T.length,"tables"],[fields,"fields"],[edges.filter(e=>!e.soft).length,"foreign keys"],[AREAS.length,"areas"]].map(([n,l])=>`<div><b>${n}</b><span>${l}</span></div>`).join("");
+document.getElementById("legend").innerHTML=AREAS.map(([k,l])=>`<span><i style="background:var(--${k})"></i>${l}</span>`).join("");
+
+let sel=null,area=null,q="",view="graph",allFields=false;
+const gwrap=document.getElementById("gwrap"),gsvg=document.getElementById("gsvg"),treeBox=document.getElementById("tree"),tools=document.getElementById("viewtools");
+const softCols=new Set(SOFT.map(([f,,c])=>f+"."+c));
+const isKey=(t,c)=>c.pk||c.fk||c.u||softCols.has(t.name+"."+c.n);
+const AUDIT=new Set(["approved_by","updated_by","granted_by","created_by","resolved_by"]);
+const relOf=(t,col)=>{const c=t.cols.find(x=>x.n===col);return c&&c.pk?"1 : 1":"1 : many"};
+
+/* Graph view: an ER diagram, tables as boxes with their fields */
+function drawGraph(){
+  const W=Math.max(gwrap.clientWidth,1240),cols=AREAS.length,pad=20,gap=56,cw=(W-pad*2-gap*(cols-1))/cols,hh=32,rh=21,vg=26,top=40;
+  const pos={},rowY={};let H=0;
+  AREAS.forEach(([k],i)=>{let y=top;for(const t of T.filter(t=>t.area===k)){
+    const shown=t.cols.filter(c=>allFields||isKey(t,c));const hidden=t.cols.length-shown.length;
+    const h=hh+shown.length*rh+(hidden?rh:0)+6;pos[t.name]={x:pad+i*(cw+gap),y,w:cw,h,shown,hidden};
+    rowY[t.name]={};shown.forEach((c,j)=>rowY[t.name][c.n]=y+hh+j*rh+rh/2+2);y+=h+vg}H=Math.max(H,y)});
+  H+=10;
+  const lit=new Set(sel?[sel,...edges.filter(e=>e.from===sel||e.to===sel).flatMap(e=>[e.from,e.to])]:[]);
+  let s=AREAS.map(([k,l],i)=>`<text x="${pad+i*(cw+gap)}" y="24" fill="var(--${k})" font-size="14" font-weight="700">${esc(l)}</text>`).join("");
+  let lines="";
+  for(const e of edges){
+    const a=pos[e.from],b=pos[e.to];
+    const y1=rowY[e.from][e.col]??a.y+hh/2,pk=b.shown.find(c=>c.pk),y2=pk?rowY[e.to][pk.n]:b.y+hh/2;
+    let x1,x2,d;
+    if(a.x===b.x){x1=a.x+a.w;x2=b.x+b.w;const o=22+Math.min(60,Math.abs(y2-y1)*.08);d=`M${x1},${y1} C${x1+o},${y1} ${x2+o},${y2} ${x2+6},${y2}`;x2+=6}
+    else if(a.x<b.x){x1=a.x+a.w;x2=b.x;const m=Math.max(24,(x2-x1)/2);d=`M${x1},${y1} C${x1+m},${y1} ${x2-m},${y2} ${x2-6},${y2}`;x2-=6}
+    else{x1=a.x;x2=b.x+b.w;const m=Math.max(24,(x1-x2)/2);d=`M${x1},${y1} C${x1-m},${y1} ${x2+m},${y2} ${x2+6},${y2}`;x2+=6}
+    const on=sel&&(e.from===sel||e.to===sel),col=`var(--${byName[e.from].area})`;
+    lines+=`<g class="e${e.soft?" soft":""}${on?" on":""}" stroke="${col}"><title>${esc(`${e.from}.${e.col} → ${e.to}`)}</title><path d="${d}"/><circle cx="${x1}" cy="${y1}" r="3.5" fill="${col}"/><path d="M${x2},${y2-6}V${y2+6}" stroke-width="2.4"/></g>`;
+  }
+  let boxes="";
+  for(const t of T){
+    const p=pos[t.name],on=sel===t.name,dim=sel&&!lit.has(t.name),c=`var(--${t.area})`;
+    let r=`<rect class="hd" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="7" fill="var(--panel)" stroke="${c}" stroke-width="${on?3:1.6}"/>
+      <path d="M${p.x+7},${p.y}h${p.w-14}a7,7 0 0 1 7,7v${hh-7}h-${p.w}v-${hh-7}a7,7 0 0 1 7,-7z" fill="${c}"/>
+      <text x="${p.x+10}" y="${p.y+21}" font-family="JetBrains Mono,monospace" font-size="13.5" font-weight="500" fill="var(--panel)" style="stroke:none">${esc(t.name)}</text>`;
+    const maxCh=Math.max(8,Math.floor((p.w-30-58)/7.3)),cut=n=>n.length>maxCh?n.slice(0,maxCh-1)+"…":n;
+    p.shown.forEach((f,j)=>{const y=p.y+hh+j*rh+rh/2+6;const tag=f.pk?"PK":f.fk||softCols.has(t.name+"."+f.n)?"FK":f.u?"UQ":"";
+      r+=`${tag?`<text x="${p.x+8}" y="${y}" font-size="10" font-weight="700" fill="${f.pk?"var(--access)":tag==="FK"?"var(--studio)":"var(--models)"}">${tag}</text>`:""}
+      <text x="${p.x+30}" y="${y}" font-family="JetBrains Mono,monospace" font-size="12">${esc(cut(f.n))}<title>${esc(f.n)}</title></text>
+      <text x="${p.x+p.w-8}" y="${y}" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="11" fill="var(--soft)">${esc(f.t.replace("timestamptz","time").replace(/varchar\((\d+)\)/,"text $1"))}</text>`});
+    if(p.hidden)r+=`<text x="${p.x+30}" y="${p.y+hh+p.shown.length*rh+rh/2+6}" font-size="12" fill="var(--soft)">+ ${p.hidden} more fields</text>`;
+    boxes+=`<g class="t${dim?" dim":""}" tabindex="0" role="button" aria-label="${esc(t.name)}, ${t.cols.length} fields" data-t="${t.name}">${r}</g>`;
+  }
+  gsvg.setAttribute("width",W);gsvg.setAttribute("height",H);gsvg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  gsvg.style.color="var(--ink)";gsvg.setAttribute("fill","currentColor");
+  gsvg.innerHTML=s+lines+boxes;gwrap.classList.toggle("sel",!!sel);
+}
+
+/* Tree view: "has many", from the tables nothing owns */
+const owners=t=>t.cols.filter(c=>c.fk&&c.fk!==t.name&&!AUDIT.has(c.n));
+const primary=Object.fromEntries(T.map(t=>[t.name,owners(t)[0]||null]));
+const kids=p=>{
+  const out=[];
+  for(const t of T){for(const c of owners(t))if(c.fk===p)out.push({t:t.name,col:c.n,ref:primary[t.name].n!==c.n,soft:false})}
+  for(const [f,to,col] of SOFT)if(to===p)out.push({t:f,col,ref:true,soft:true});
+  return out;
+};
+const roots=T.filter(t=>!primary[t.name]).map(t=>t.name);
+let open=new Set(["users","chats","projects","messages","comments"]);
+function nodeHtml(name,via,depth,seen){
+  const t=byName[name],k=via&&via.ref?[]:kids(name),isOpen=open.has(name),lit=sel&&(sel===name||edges.some(e=>(e.from===sel&&e.to===name)||(e.to===sel&&e.from===name)));
+  const label=via?`<span class="via">via <code>${esc(name+"."+via.col)}</code></span><span class="rel">${via.soft?"id only":relOf(t,via.col)}</span>`:`<span class="via">${t.cols.length} fields · ${AREA[t.area]}</span>`;
+  const head=`<div class="node${via&&via.ref?" ref":""}${lit?" lit":""}"><button type="button" class="tg" data-tg="${name}" aria-expanded="${isOpen}" aria-label="${isOpen?"Collapse":"Expand"} ${esc(name)}" ${k.length?"":"hidden"}>${isOpen?"−":"+"}</button><button type="button" class="nm" style="--c:var(--${t.area})" data-t="${name}" aria-pressed="${sel===name}">${esc(name)}</button>${label}</div>`;
+  return `<li>${head}${k.length&&isOpen?`<ul>${k.map(c=>nodeHtml(c.t,c,depth+1)).join("")}</ul>`:""}</li>`;
+}
+function drawTree(){
+  treeBox.innerHTML=`<ul>${roots.map(r=>nodeHtml(r,null,0)).join("")}</ul>`;
+  treeBox.classList.toggle("sel",!!sel);
+}
+
+function drawMap(){
+  tools.innerHTML=view==="graph"?`<label><input type="checkbox" id="allf" ${allFields?"checked":""}> Show all fields</label>`:`<button type="button" id="xall" style="min-height:40px;padding:0 12px;border:1.5px solid var(--rule);border-radius:8px;background:var(--panel);cursor:pointer">Expand all</button> <button type="button" id="call" style="min-height:40px;padding:0 12px;border:1.5px solid var(--rule);border-radius:8px;background:var(--panel);cursor:pointer">Collapse all</button>`;
+  view==="graph"?drawGraph():drawTree();
+  const sb=document.getElementById("selbar");
+  if(!sel){sb.hidden=true;return}
+  const t=byName[sel],out=[...new Set(edges.filter(e=>e.from===sel&&e.to!==sel).map(e=>e.to))],inn=[...new Set(edges.filter(e=>e.to===sel&&e.from!==sel).map(e=>e.from))];
+  const ln=l=>l.length?l.map(n=>`<a href="#t-${n}" data-pick="${n}">${n}</a>`).join(", "):"nothing";
+  sb.hidden=false;
+  sb.innerHTML=`<span><b>${esc(sel)}</b> · ${t.cols.length} fields</span><span>Points to ${ln(out)}</span><span>Used by ${ln(inn)}</span><span style="flex:1"></span><button type="button" class="go" data-jump="${sel}">Show its fields</button><button type="button" data-clear>Clear</button>`;
+}
+const mapRO=new ResizeObserver(()=>{if(view==="graph")drawGraph()});mapRO.observe(gwrap);
+function setView(v){
+  view=v;
+  for(const [id,p] of [["graph","p-graph"],["tree","p-tree"]]){document.getElementById("v-"+id).setAttribute("aria-selected",String(v===id));document.getElementById(p).hidden=v!==id}
+  try{history.replaceState(null,"","#"+v)}catch{}
+  drawMap();
+}
+
+function hl(text){const s=esc(text);if(!q)return s;const i=s.toLowerCase().indexOf(esc(q).toLowerCase());return i<0?s:s.slice(0,i)+"<mark>"+s.slice(i,i+esc(q).length)+"</mark>"+s.slice(i+esc(q).length)}
+function keys(t,c){let k="";if(c.pk)k+=`<span class="k pk">PK</span>`;if(c.fk)k+=`<a href="#t-${c.fk}" class="k fk" style="text-decoration:none">FK ${esc(c.fk)}</a>`;if(c.u)k+=`<span class="k u">unique</span>`;if(c.ix&&!c.u)k+=`<span class="k u">index</span>`;if(c.nul)k+=`<span class="k n">null</span>`;return k}
+function card(t,rows){
+  const out=edges.filter(e=>e.from===t.name&&e.to!==t.name),inn=edges.filter(e=>e.to===t.name&&e.from!==t.name);
+  const link=(list,dir)=>list.length?`<div class="links">${dir} ${[...new Set(list.map(e=>dir==="Links to"?e.to:e.from))].map(n=>`<a href="#t-${n}" data-t="${n}">${n}</a>`).join("")}</div>`:"";
+  return `<article class="card${sel===t.name?" hi":""}" id="t-${t.name}">
+    <span class="area" style="color:var(--${t.area})">${AREA[t.area]}</span>
+    <h3>${hl(t.name)}</h3><p>${esc(t.purpose)}</p>
+    <div class="scroll"><table class="stack"><thead><tr><th style="width:24%">Field</th><th style="width:15%">Type</th><th style="width:17%">Key</th><th style="width:11%">Default</th><th>Note</th></tr></thead><tbody>
+    ${rows.map(c=>`<tr><td class="f"><code>${hl(c.n)}</code></td><td class="t"><code>${esc(c.t)}</code></td><td class="k2">${keys(t,c)}</td><td class="d">${c.d==null?"":`<code>${esc(c.d===""?"''":c.d)}</code>`}</td><td class="nt">${hl(c.note)}</td></tr>`).join("")}
+    </tbody></table></div>
+    ${t.idx.length?`<div class="idx">Combined index: ${t.idx.map(i=>`<code>(${esc(i)})</code>`).join(", ")}</div>`:""}
+    ${link(out,"Links to")}${link(inn,"Linked from")}
+  </article>`;
+}
+function render(){
+  const ql=q.toLowerCase();let shown=0,nf=0;
+  const html=T.filter(t=>!area||t.area===area).map(t=>{
+    const tableHit=!ql||t.name.includes(ql)||t.purpose.toLowerCase().includes(ql);
+    const rows=tableHit?t.cols:t.cols.filter(c=>c.n.includes(ql)||c.note.toLowerCase().includes(ql)||c.t.includes(ql));
+    if(!rows.length)return"";shown++;nf+=rows.length;return card(t,rows);
+  }).join("");
+  document.getElementById("grid").innerHTML=html;
+  document.getElementById("empty").hidden=shown>0;
+  document.getElementById("count").textContent=`${shown} tables · ${nf} fields`;
+}
+const areaBox=document.getElementById("areas");
+areaBox.innerHTML=[["","All"],...AREAS].map(([k,l])=>`<button type="button" data-a="${k}" aria-pressed="${!k}">${l}</button>`).join("");
+areaBox.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;area=b.dataset.a||null;for(const x of areaBox.children)x.setAttribute("aria-pressed",String(x===b));render()});
+document.getElementById("q").addEventListener("input",e=>{q=e.target.value.trim();render()});
+
+function pick(name,jump){
+  sel=sel===name&&!jump?null:name;
+  if(sel&&view==="tree"){let p=primary[sel];let n=sel;while(p){open.add(p.fk);n=p.fk;p=primary[n]}}
+  if(sel&&area&&byName[sel].area!==area){area=null;for(const x of areaBox.children)x.setAttribute("aria-pressed",String(!x.dataset.a))}
+  drawMap();render();
+  if(jump)document.getElementById("t-"+name)?.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth",block:"start"});
+}
+document.getElementById("v-graph").addEventListener("click",()=>setView("graph"));
+document.getElementById("v-tree").addEventListener("click",()=>setView("tree"));
+document.querySelector(".views").addEventListener("keydown",e=>{if(e.key==="ArrowRight"||e.key==="ArrowLeft"){const v=view==="graph"?"tree":"graph";setView(v);document.getElementById("v-"+v).focus()}});
+gwrap.addEventListener("click",e=>{const g=e.target.closest("[data-t]");if(g)pick(g.dataset.t)});
+gwrap.addEventListener("keydown",e=>{const g=e.target.closest("g[data-t]");if(g&&(e.key==="Enter"||e.key===" ")){e.preventDefault();pick(g.dataset.t)}});
+treeBox.addEventListener("click",e=>{
+  const tg=e.target.closest("[data-tg]");if(tg){const n=tg.dataset.tg;open.has(n)?open.delete(n):open.add(n);drawTree();treeBox.querySelector(`[data-tg="${n}"]`)?.focus();return}
+  const nm=e.target.closest("[data-t]");if(nm){pick(nm.dataset.t);treeBox.querySelector(`.nm[data-t="${nm.dataset.t}"]`)?.focus()}
+});
+tools.addEventListener("change",e=>{if(e.target.id==="allf"){allFields=e.target.checked;drawGraph()}});
+tools.addEventListener("click",e=>{if(e.target.id==="xall"){open=new Set(T.map(t=>t.name));drawTree()}if(e.target.id==="call"){open=new Set();drawTree()}});
+document.getElementById("selbar").addEventListener("click",e=>{
+  const p=e.target.closest("[data-pick]");if(p){e.preventDefault();sel=null;pick(p.dataset.pick);return}
+  if(e.target.closest("[data-jump]")){q="";document.getElementById("q").value="";pick(sel,true)}
+  if(e.target.closest("[data-clear]")){sel=null;drawMap();render()}
+});
+document.getElementById("grid").addEventListener("click",e=>{const a=e.target.closest("a[href^='#t-']");if(!a)return;e.preventDefault();q="";document.getElementById("q").value="";pick(a.getAttribute("href").slice(3),true)});
+
+// PostgreSQL DDL
+const pg=c=>({uuid:"uuid",timestamptz:"timestamptz",json:"jsonb",double:"double precision"})[c.t]||c.t;
+const def=c=>c.d==null?"":c.d==="now"?" DEFAULT now()":c.d==="new UUID"?" DEFAULT gen_random_uuid()":c.d==="true"||c.d==="false"?` DEFAULT ${c.d}`:/^\d+(\.\d+)?$/.test(c.d)?` DEFAULT ${c.d}`:` DEFAULT '${c.d.replace(/'/g,"''")}'`;
+const sql=T.map(t=>{
+  const pk=t.cols.filter(c=>c.pk).map(c=>c.n);
+  const lines=t.cols.map(c=>`  ${c.n.padEnd(22)} ${pg(c)}${c.nul||c.pk?"":" NOT NULL"}${def(c)}${c.u?" UNIQUE":""}${c.fk?` REFERENCES ${c.fk}(${c.fk==="projects"&&t.name==="design_profiles"?"id":"id"})`:""}`);
+  lines.push(`  PRIMARY KEY (${pk.join(", ")})`);
+  const ix=t.cols.filter(c=>c.ix&&!c.u).map(c=>`CREATE INDEX ix_${t.name}_${c.n} ON ${t.name} (${c.n});`).concat(t.idx.map((i,n)=>`CREATE INDEX ix_${t.name}_${n+1} ON ${t.name} (${i});`));
+  return `-- ${t.purpose}\nCREATE TABLE ${t.name} (\n${lines.join(",\n")}\n);${ix.length?"\n"+ix.join("\n"):""}`;
+}).join("\n\n");
+document.getElementById("sql").textContent=sql;
+const cp=document.getElementById("copy");
+cp.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(sql);cp.textContent="Copied"}catch{cp.textContent="Select the text below to copy"}setTimeout(()=>cp.textContent="Copy SQL",2200)});
+
+render();
+setView(location.hash==="#tree"?"tree":"graph");
+addEventListener("hashchange",()=>{const v=location.hash==="#tree"?"tree":"graph";if(v!==view)setView(v)});
+}
+</script>
+</body>
+</html>

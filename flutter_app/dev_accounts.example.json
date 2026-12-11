@@ -1,0 +1,12 @@
+{
+  "ADMIN_EMAIL": "johndeo@gmail.com",
+  "ADMIN_PASSWORD": "put-the-admin-password-here",
+  "USER_EMAIL": "catdeo@gmail.com",
+  "USER_PASSWORD": "put-the-user-password-here",
+  "LLM_DISPLAY_NAME": "Qwen on NJ server",
+  "LLM_PROVIDER": "vllm",
+  "LLM_API_URL": "http://10.0.0.5:8000/v1",
+  "LLM_MODEL": "Qwen/Qwen2.5-VL-7B-Instruct",
+  "LLM_API_KEY": "",
+  "LLM_READS_IMAGES": "true"
+}
