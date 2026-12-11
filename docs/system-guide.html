@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NJ Canvas AI system guide</title>
-<meta name="claude:search" content="A complete guide to the NJ Canvas AI studio: what it does, user and admin workflows, technology, system design, request flows, database design, the prototype, every screen with its data and logic, the full API, and a proposal for sharing design styles. A metro-line diagram traces a screen from sign-in to the admin panel. Also a system design document, architecture overview and technical handbook.">
+<meta name="claude:search" content="A complete guide to the NJ Canvas AI studio: what it does, user and admin workflows, technology, system design, request flows, database design, the prototype, every screen with its data and logic, the full API, and collaboration: shared styles, sharing screens with colleagues, comments and forks. A metro-line diagram traces a screen from sign-in to the admin panel. Also a system design document, architecture overview and technical handbook.">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 /* VOICE work: a technical handbook the team reads once and comes back to
@@ -13,7 +13,7 @@
    COLOUR white ground, black ink; line colours red, blue, amber, green mark the four parts of the system
    TYPE Figtree 800 for titles, Figtree for text, JetBrains Mono for code, routes and table names
    LAYOUT title and summary across the top, the line full width under it, then sections in one reading column with wide figures; on a phone the line turns vertical */
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--panel:light-dark(#f5f6f8,#171b22);--ink:light-dark(#111,#eef1f5);--soft:light-dark(#555b66,#a3aab5);--rule:light-dark(#dfe2e7,#2a303a);--red:#e6261f;--blue:light-dark(#0a5cff,#4d8bff);--amber:#ffb400;--green:light-dark(#00a05a,#2ccf86);--on:#fff}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--panel:light-dark(#f5f6f8,#171b22);--ink:light-dark(#111,#eef1f5);--soft:light-dark(#555b66,#a3aab5);--rule:light-dark(#dfe2e7,#2a303a);--red:#e6261f;--blue:light-dark(#0a5cff,#4d8bff);--amber:#ffb400;--green:light-dark(#00a05a,#2ccf86);--violet:light-dark(#7c3aed,#b79cff);--on:#fff}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:70px}
@@ -44,7 +44,7 @@ h1{font-size:clamp(34px,4.6vw,52px);margin:0}
     <h1>NJ Canvas AI: how the whole system works</h1>
     <p class="sum">An internal tool that turns a sentence, a screenshot or a requirements document into a working app-screen prototype, in the style of an existing NJ Flutter project, using NJ's own self-hosted Qwen model. People sign in with a User or Admin login; admins approve people, set usage limits and see everything that was made.</p>
   </div>
-  <div class="facts"><div><b>24</b><span>screens</span></div><div><b>18</b><span>database tables</span></div><div><b>2</b><span>modes: demo and server</span></div><div><b>1</b><span>codebase for web, desktop, mobile</span></div></div>
+  <div class="facts"><div><b>27</b><span>screens</span></div><div><b>21</b><span>database tables</span></div><div><b>2</b><span>modes: demo and server</span></div><div><b>1</b><span>codebase for web, desktop, mobile</span></div></div>
 </div></header>
 
 <style>
@@ -68,7 +68,7 @@ nav.toc a:hover,nav.toc a:focus-visible{background:var(--panel)}
 @media(max-width:900px){nav.toc{position:static}}
 </style>
 <nav class="toc" aria-label="Sections"><div class="scroll">
-<a href="#functions">Functionality</a><a href="#workflows">Workflows</a><a href="#tech">Technology</a><a href="#design">System design</a><a href="#flows">System workflows</a><a href="#database">Database</a><a href="#prototype">Prototype</a><a href="#pages">Every page</a><a href="#api">API</a><a href="#reference">Reference</a><a href="#security">Security</a><a href="#run">Run it</a><a href="#proposal">Proposal</a><a href="#status">Status</a>
+<a href="#functions">Functionality</a><a href="#workflows">Workflows</a><a href="#tech">Technology</a><a href="#design">System design</a><a href="#flows">System workflows</a><a href="#database">Database</a><a href="#prototype">Prototype</a><a href="#pages">Every page</a><a href="#api">API</a><a href="#reference">Reference</a><a href="#security">Security</a><a href="#run">Run it</a><a href="#proposal">Collaboration</a><a href="#status">Status</a>
 </div></nav>
 
 <style>
@@ -91,6 +91,7 @@ nav.toc a:hover,nav.toc a:focus-visible{background:var(--panel)}
     <article style="--c:var(--green)"><h3>Share and download</h3><ul><li>Prototypes page: every finished screen in one gallery</li><li>Full-screen preview, clickable</li><li>Download one HTML file, or a chat's whole history as .zip</li></ul></article>
     <article style="--c:var(--amber)"><h3>Choose the AI model</h3><ul><li>Add any OpenAI-compatible server: vLLM, Ollama, LM Studio, llama.cpp or a custom on-prem one</li><li>Custom paths, headers, temperatures, timeouts, vision on or off</li><li>Test the connection, switch models from the chat</li></ul></article>
     <article style="--c:var(--red)"><h3>Accounts</h3><ul><li>Email and password, with a User login and an Admin login tab</li><li>5 wrong passwords lock the account for 15 minutes</li><li>Default passwords must be changed (banner until done)</li><li>Usage meter: “23 / 100 this month · 4 / 20 today”</li></ul></article>
+    <article style="--c:var(--violet)"><h3>Work together</h3><ul><li>Publish a project's look as a shared <b>style</b>; anyone can start a chat on it</li><li>Admins mark NJ styles <b>official</b>; they list first</li><li>Share a chat with named colleagues to view or to comment</li><li>Comments pinned to a revision and a spot on the preview; turn open comments into the next prompt</li><li>Fork a colleague's revision into your own chat</li></ul></article>
     <article style="--c:var(--green)"><h3>Admin panel</h3><ul><li>Approve or reject sign-ups, enable or disable people, change roles, reset passwords</li><li>Set limits per person, top up a month, reset today</li><li>Overview analytics, every prompt, project and design</li><li>Audit log of every admin action</li></ul></article>
   </div>
 </div></section>
@@ -171,7 +172,7 @@ td:first-child{font-weight:700;white-space:nowrap}
   <p class="read">The app is written in layers. A screen never talks to the network or storage directly; it asks its ViewModel, which asks a repository, which asks one <b>data source</b>. There are two data sources with the same interface, so the whole app switches between demo and server mode with one setting (<code>LOCAL_MODE</code>).</p>
   <div class="arch" role="img" aria-label="Architecture: app layers, two data sources, and what each one talks to">
     <div class="col">
-      <div class="box fill" style="--c:var(--blue)"><b>Views</b><span>24 screens; draw only, adapt to window width</span></div>
+      <div class="box fill" style="--c:var(--blue)"><b>Views</b><span>27 screens; draw only, adapt to window width</span></div>
       <div class="box" style="--c:var(--blue)"><b>ViewModels</b><span>Riverpod notifiers: state, validation, actions</span></div>
       <div class="box" style="--c:var(--blue)"><b>Repositories</b><span>auth, chat, project, llm, admin</span></div>
       <div class="box" style="--c:var(--blue)"><b>Services</b><span>LlmClient, DocumentReader, ProjectScanner, FileService, Prompts</span></div>
@@ -184,7 +185,7 @@ td:first-child{font-weight:700;white-space:nowrap}
     <div class="arrow" aria-hidden="true">→</div>
     <div class="col">
       <div class="box fill" style="--c:var(--green)"><b>FastAPI backend</b><span>routers: auth, me, studio, llm, admin · services: auth, limits, audit, llm_client, email, retention</span></div>
-      <div class="box" style="--c:var(--green)"><b>PostgreSQL</b><span>18 tables (see Database)</span></div>
+      <div class="box" style="--c:var(--green)"><b>PostgreSQL</b><span>21 tables (see Database)</span></div>
       <div class="box" style="--c:var(--green)"><b>Disk</b><span>storage/uploads/&lt;user&gt;/ for uploaded images</span></div>
       <div class="box" style="--c:var(--amber)"><b>Qwen on vLLM</b><span>GPU server, OpenAI-compatible /v1/chat/completions</span></div>
       <div class="box" style="--c:var(--red)"><b>NJ SMTP relay</b><span>approval emails, sent by the cron job</span></div>
@@ -217,13 +218,14 @@ details.fl summary span{font-weight:400;color:var(--soft);font-size:15px;margin-
 .rel{font-family:"JetBrains Mono",monospace;font-size:14px;line-height:2;background:var(--panel);border-radius:10px;padding:14px 18px;margin-top:14px;overflow-x:auto;white-space:pre}
 </style>
 <section class="band" id="database" style="background:var(--panel)"><div class="wrap">
-  <h2>Database design: 18 tables in five areas</h2>
+  <h2>Database design: 21 tables in six areas</h2>
   <p class="read">Every id is a UUID and every time is stored in UTC; usage days and months are counted in India time (midnight IST). Rows that people delete are kept with <code>deleted_at</code> set, so admins can still see them; the retention job removes old prompts and uploads after 180 days. The full field-by-field reference with a graph and a tree view is in <code>docs/database.html</code>.</p>
   <div class="areas">
     <div style="--c:var(--red)"><b>Accounts and sign-in</b><code>users</code><code>refresh_tokens</code><code>login_events</code><code>password_resets</code></div>
     <div style="--c:var(--amber)"><b>Usage and limits</b><code>usage_plans</code><code>user_limits</code><code>usage_topups</code><code>usage_events</code></div>
     <div style="--c:var(--blue)"><b>Studio work</b><code>projects</code><code>design_profiles</code><code>chats</code><code>messages</code><code>attachments</code><code>revisions</code></div>
     <div style="--c:var(--green)"><b>AI models</b><code>llm_providers</code></div>
+    <div style="--c:var(--violet)"><b>Collaboration</b><code>styles</code><code>chat_shares</code><code>comments</code></div>
     <div style="--c:var(--soft)"><b>Admin and system</b><code>audit_logs</code><code>app_settings</code><code>email_outbox</code></div>
   </div>
   <h3>How they connect (“has many”)</h3>
@@ -235,10 +237,14 @@ details.fl summary span{font-weight:400;color:var(--soft);font-size:15px;margin-
  ├─ usage_events        (user_id)        one row per model call ┄ chats, llm_providers
  ├─ projects            (owner_id)
  │   └─ design_profiles (project_id, 1 : 1)
- ├─ chats               (user_id)        ── projects (project_id, optional)
+ ├─ styles              (owner_id)       a project's look, published ── projects (source_project_id)
+ ├─ chats               (user_id)        ── projects (project_id) or styles (style_id), optional
  │   ├─ messages        (chat_id)
  │   │   └─ attachments (message_id)
- │   └─ revisions       (chat_id)
+ │   ├─ revisions       (chat_id)
+ │   ├─ chat_shares     (chat_id)        who else may view or comment ── users (user_id)
+ │   └─ comments        (chat_id)        feedback on a revision ── users (author_id)
+ │       └─ comments    (parent_id)      replies
  └─ audit_logs          (actor_id)
 llm_providers  ┄ user_limits.allowed_provider_ids, usage_events.provider_id
 app_settings, email_outbox   stand alone</div>
@@ -251,6 +257,10 @@ app_settings, email_outbox   stand alone</div>
     <li>Revisions are never overwritten: a change makes a new row with the next letter.</li>
     <li><code>audit_logs</code> is only ever added to, never changed.</li>
     <li>There is always at least one active super admin: the backend refuses to disable or demote the last one.</li>
+    <li>A style is a <b>copy</b> of the profile when published, so later edits to the project don't change screens others are building. Its version goes up only when the profile changes.</li>
+    <li>Only the owner of a chat generates, renames, deletes or shares it. A share is to one active account, never yourself; sharing again changes the permission instead of adding a row; removing access sets <code>revoked_at</code>.</li>
+    <li>Without a live share, someone else's chat answers 404, as if it didn't exist.</li>
+    <li>A deleted style leaves its chats in place; they generate with no reference and say so (<code>style_removed</code>).</li>
   </ul>
 </div></section>
 
@@ -391,8 +401,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 cd ../flutter_app
 flutter run -d chrome --dart-define=LOCAL_MODE=false --dart-define=API_BASE_URL=http://&lt;server&gt;:8000</pre>
   <h3>Tests</h3>
-<pre>cd backend &amp;&amp; pytest -q          # 61 tests
-cd flutter_app &amp;&amp; flutter test   # app, admin, login and server-mode tests</pre>
+<pre>cd backend &amp;&amp; pytest -q          # 74 tests
+cd flutter_app &amp;&amp; flutter test   # app, admin, login, server-mode and collaboration tests</pre>
 </div></section>
 
 <style>
@@ -413,9 +423,9 @@ cd flutter_app &amp;&amp; flutter test   # app, admin, login and server-mode tes
 @media(max-width:860px){.verdict,.phases{grid-template-columns:1fr}}
 </style>
 <section class="band" id="proposal"><div class="wrap">
-  <span style="display:inline-block;background:var(--amber);color:#111;font-weight:800;padding:4px 10px;border-radius:6px;font-size:14px">Proposal · not built</span>
+  <span style="display:inline-block;background:var(--green);color:#fff;font-weight:800;padding:4px 10px;border-radius:6px;font-size:14px">Steps 1 and 2 built · step 3 next</span>
   <h2 style="margin-top:12px">Collaboration: share design styles, not another chat app</h2>
-  <p class="read">The idea on the table: find another person by username, send a request, and once accepted, chat and share design styles. The verdict is below, then what to build instead.</p>
+  <p class="read">The first idea was to find another person by username, send a request, and once accepted, chat and share design styles. The verdict is below, then what was built instead. Shared styles, sharing, forks and comments work today in demo and server mode; access requests and notifications are the next step.</p>
   <div class="verdict">
     <div style="--c:var(--red)"><h3>As described: not worth building</h3><ul>
       <li>Everyone already chats on Teams or email; a third chat app gets ignored within a week.</li>
@@ -431,33 +441,30 @@ cd flutter_app &amp;&amp; flutter test   # app, admin, login and server-mode tes
       <li>All three are about the <b>design</b>, so the sharing should live on the design, in context, not in a separate inbox.</li>
     </ul></div>
   </div>
-  <h3>What to build instead</h3>
+  <h3>What was built instead</h3>
   <div class="scroll"><table class="stack"><thead><tr><th style="width:20%">Feature</th><th>How it works</th><th style="width:26%">Why it beats chat</th></tr></thead><tbody>
-    <tr><td>Shared styles</td><td>Publish a project's design profile as a named <b>Style</b> (colours, type, widgets to reuse), visible to everyone, a team, or chosen people. Anyone picks it in New chat like a reference project. Versions, owner and a “used in N screens” count.</td><td>One click turns someone's work into everyone's starting point. Measurable reuse for the business-value story.</td></tr>
-    <tr><td>Official NJ styles</td><td>Admins mark styles as <b>Official</b>; they show first and can be the default for a department.</td><td>Brand consistency across NJ apps, enforced softly.</td></tr>
-    <tr><td>Share a screen</td><td>Share a chat or one revision with a person or team as <b>View</b>, <b>Comment</b> or <b>Fork</b>. Fork copies the revision and its style into the other person's own chat.</td><td>The design and its history travel together; nothing to copy and paste.</td></tr>
-    <tr><td>Comments on the design</td><td>Threaded comments pinned to a revision (optionally to a spot on the preview), with @mentions and Resolve. “Turn comments into a prompt” sends the open comments to the model as the next change.</td><td>Feedback sits on the thing it's about, and AI can act on it directly. Chat can't do that.</td></tr>
-    <tr><td>Access requests (keeps your “request” idea)</td><td>A private style or screen shows “Request access”. The owner gets a notification and approves or declines.</td><td>The request flow is kept where it protects something, not for basic contact.</td></tr>
-    <tr><td>Notifications</td><td>A bell in the app and an email (later a Teams webhook) for comments, mentions, shares and requests. No live chat server needed: the app checks every 30 seconds.</td><td>People get told in the tools they already watch.</td></tr>
+    <tr><td>Shared styles <b>· built</b></td><td>“Publish as style” on a project's analysis page saves its design profile as a named <b>Style</b> (colours, type, widgets to reuse), private or for everyone. Anyone picks it in New chat like a reference project. Version, owner and a “used in N chats” count on the Styles page.</td><td>One click turns someone's work into everyone's starting point. Measurable reuse for the business-value story.</td></tr>
+    <tr><td>Official NJ styles <b>· built</b></td><td>Admins mark styles shared with everyone as <b>Official</b>; they list first. (A default per department comes with teams.)</td><td>Brand consistency across NJ apps, enforced softly.</td></tr>
+    <tr><td>Share a screen <b>· built</b></td><td>The Share button in the workspace shares a chat with a colleague by email as <b>Can view</b> or <b>Can comment</b>. Anyone it's shared with can <b>Fork</b> a revision: it is copied, with its style, into their own chat.</td><td>The design and its history travel together; nothing to copy and paste.</td></tr>
+    <tr><td>Comments on the design <b>· built</b></td><td>Threaded comments pinned to a revision and optionally to a spot on the preview (numbered pins), with Reply, Resolve and Reopen. “Turn open comments into a prompt” sends them to the model as the next change and can resolve them. @mentions come with notifications.</td><td>Feedback sits on the thing it's about, and AI can act on it directly. Chat can't do that.</td></tr>
+    <tr><td>Access requests (keeps your “request” idea) <b>· next</b></td><td>A private style or screen shows “Request access”. The owner gets a notification and approves or declines.</td><td>The request flow is kept where it protects something, not for basic contact.</td></tr>
+    <tr><td>Notifications <b>· next</b></td><td>A bell in the app and an email (later a Teams webhook) for comments, mentions, shares and requests. No live chat server needed: the app checks every 30 seconds.</td><td>People get told in the tools they already watch.</td></tr>
   </tbody></table></div>
-  <h3>New tables</h3>
-<div class="rel" role="img" aria-label="Proposed tables">styles            id, owner_id → users, name, description, source_project_id → projects,
-                  profile_json, version, visibility (private · team · everyone), is_official, created_at
-style_versions    id, style_id → styles, version, profile_json, note, created_at
-teams             id, name, department          team_members  team_id → teams, user_id → users, role
-shares            id, resource_type (style · chat · revision), resource_id, grantee_user_id | grantee_team_id,
-                  permission (view · comment · fork), created_by → users, created_at, revoked_at
-access_requests   id, resource_type, resource_id, requester_id → users, note, status (pending · approved · declined),
-                  decided_by → users, decided_at
-comments          id, chat_id → chats, revision_id → revisions, parent_id → comments, author_id → users,
-                  body, anchor_json (x, y on the preview), resolved_at, created_at, deleted_at
-notifications     id, user_id → users, kind, payload_json, read_at, created_at</div>
-  <h3>New endpoints</h3>
-  <p class="read" style="font-size:15px"><code>GET/POST /api/styles</code>, <code>PATCH /api/styles/{id}</code>, <code>POST /api/styles/{id}/publish</code>, <code>POST /api/shares</code>, <code>DELETE /api/shares/{id}</code>, <code>POST /api/access-requests</code>, <code>POST /api/access-requests/{id}/approve|decline</code>, <code>GET/POST /api/chats/{id}/comments</code>, <code>POST /api/comments/{id}/resolve</code>, <code>POST /api/chats/{id}/fork</code>, <code>GET /api/notifications</code>, <code>POST /api/notifications/read</code>, <code>PUT /api/admin/styles/{id}/official</code>. Every share, fork and access decision goes to the audit log.</p>
+  <h3>Tables as built (migration 5ab7a6090186)</h3>
+<div class="rel" role="img" aria-label="Collaboration tables">styles        id, owner_id → users, name, description, source_project_id → projects, profile_json,
+              version, visibility (private · everyone), is_official, created_at, updated_at, deleted_at
+chats         + style_id → styles (a style instead of a project)
+chat_shares   id, chat_id → chats, user_id → users, permission (view · comment), created_by → users,
+              created_at, revoked_at
+comments      id, chat_id → chats, revision (A, B…), parent_id → comments, author_id → users, body,
+              x, y (0–1 on the preview), resolved_at, resolved_by → users, created_at, deleted_at
+Next (step 3) teams, team_members, access_requests, notifications</div>
+  <h3>Endpoints as built</h3>
+  <p class="read" style="font-size:15px">All are listed in the API reference above under Collaboration. Shares, unshares, forks, publishing, deleting and official changes go to the audit log.</p>
   <h3>Build it in three steps</h3>
   <div class="phases">
-    <div style="--c:var(--green)"><b>1 · Shared and official styles</b>Styles table, publish from a project, pick in New chat, admin marks official. About 3–4 days. Best hackathon value.</div>
-    <div style="--c:var(--blue)"><b>2 · Share, fork, comment</b>Shares, fork, comments with @mentions, “turn comments into a prompt”. About 5–6 days.</div>
+    <div style="--c:var(--green)"><b>1 · Shared and official styles · done</b>Styles table, publish from a project, pick in New chat, admin marks official.</div>
+    <div style="--c:var(--green)"><b>2 · Share, fork, comment · done</b>Shares, fork, comments with pins and “turn comments into a prompt”. @mentions wait for step 3.</div>
     <div style="--c:var(--amber)"><b>3 · Requests and notifications</b>Access requests, bell, email; Teams webhook if IT allows. About 3–4 days.</div>
   </div>
   <p class="read" style="margin-top:16px">If direct messages are still wanted after this, keep them inside a design (a comment thread with one person) rather than as a separate chat product.</p>
@@ -466,11 +473,11 @@ notifications     id, user_id → users, kind, payload_json, read_at, created_at
 <section class="band" id="status"><div class="wrap">
   <h2>Status: what is done, what is known, what is next</h2>
   <div class="st">
-    <div style="--c:var(--green)"><b>Done</b><ul><li>Flutter studio with real Qwen calls, uploads and downloads</li><li>User and Admin login, demo accounts, usage limits and meter</li><li>Full admin panel</li><li>FastAPI backend, 18-table database, migration, 61 passing tests</li><li>Design canvas with admin screens</li></ul></div>
+    <div style="--c:var(--green)"><b>Done</b><ul><li>Flutter studio with real Qwen calls, uploads and downloads</li><li>User and Admin login, demo accounts, usage limits and meter</li><li>Full admin panel</li><li>FastAPI backend, 21-table database, two migrations, 74 passing tests</li><li>Shared styles, sharing, comments and forks (demo and server mode)</li><li>Design canvas with admin and collaboration screens</li></ul></div>
     <div style="--c:var(--amber)"><b>Known gaps</b><ul><li>The Flutter tests pass the analyzer but must still be run on a machine with Flutter</li><li>In server mode, Undo and Restore of a revision show in the app but are not yet saved on the server</li><li>Two browser tabs generating at once can go slightly over a limit</li><li>The app has no sign-up form yet (the backend route is ready)</li></ul></div>
-    <div style="--c:var(--blue)"><b>Next</b><ul><li>HTML → Flutter code with an analyze-and-fix loop</li><li>NJ single sign-on next to email and password</li><li>Sign-up form and forgot-password emails</li><li>Answers that stream as they are written in server mode</li></ul></div>
+    <div style="--c:var(--blue)"><b>Next</b><ul><li>Collaboration step 3: access requests, notifications, teams</li><li>HTML → Flutter code with an analyze-and-fix loop</li><li>NJ single sign-on next to email and password</li><li>Sign-up form and forgot-password emails</li><li>Answers that stream as they are written in server mode</li></ul></div>
   </div>
-  <p style="margin-top:22px;color:var(--soft);font-size:14px">Sources in the repository: <code>docs/superpowers/specs/2026-12-10-admin-panel-design.md</code>, <code>docs/superpowers/plans/2026-12-10-admin-panel.md</code>, <code>docs/it-install-request.md</code>, <code>docs/database.html</code>, <code>backend/</code>, <code>flutter_app/</code>.</p>
+  <p style="margin-top:22px;color:var(--soft);font-size:14px">Sources in the repository: <code>docs/superpowers/specs/2026-12-10-admin-panel-design.md</code>, <code>docs/superpowers/specs/2026-12-11-collaboration-design.md</code>, <code>docs/superpowers/plans/2026-12-10-admin-panel.md</code>, <code>docs/it-install-request.md</code>, <code>docs/database.html</code>, <code>backend/</code>, <code>flutter_app/</code>.</p>
 </div></section>
 
 <script>
@@ -534,6 +541,14 @@ const FLOWS=[
   ["DB","users","status = active, approved_by, approved_at."],
   ["DB","email_outbox, audit_logs","Queue the “approved” email; log who approved whom."],
   ["Cron","python -m app.jobs","Every few minutes: sends queued emails through SMTP and deletes data older than the retention setting."]]],
+ ["Share and comment","owner and colleague",[
+  ["App","Share dialog","The owner types a colleague's email and picks Can view or Can comment."],
+  ["Backend","POST /api/chats/{id}/shares","Owner only. The email must be an active account and not the owner's own; sharing again changes the permission."],
+  ["DB","chat_shares, audit_logs","One live row per chat and person; “chat.share” is logged."],
+  ["App","Shared with me → /shared/:id","The colleague sees every revision, the comments and the pins; generate is not offered."],
+  ["Backend","POST /api/chats/{id}/comments","Refused for view-only (403). Saves revision, x and y for a pin."],
+  ["App","Comments tab → Turn into a prompt","The owner checks the combined request, sends it as the next change, and the comments are resolved."],
+  ["Backend","POST /api/chats/{id}/fork","Anyone with access copies one revision, with its style, into a new chat of their own; “chat.fork” is logged."]]],
  ["Give someone more","limits, admin",[
   ["App","AdminUserDetailView","Limits panel: per month / per day, + 20 generations, Reset today."],
   ["Backend","PUT /users/{id}/limits","Changes only the fields sent (user_limits)."],
@@ -549,16 +564,19 @@ const PAGES=[
  ["studio","New chat (Welcome)","/new","Describe a screen, attach files, pick a reference project and model, start.","Creates a chat titled from the first words of the prompt, then sends the prompt in the workspace. Shows recent chats and quick starts (Screenshot, SRS).","nj.chats, nj.projects, nj.llm.*","POST /api/chats, GET /api/projects, GET /api/llm/providers","chats, projects, llm_providers","Prompt text; up to 25 MB per file; reference project (or none); model chip.","No model set up → the chip says so and links to AI model settings. No projects → “No reference project”. Empty prompt → Generate stays off."],
  ["studio","Screenshot to UI","/new/screenshot","Upload a screenshot; the model recreates it in the project's style.","Needs a model with vision on; the image is sent as a data URL with the prompt. Counts as one generation.","nj.chats, nj.usage","POST /api/chats, POST /api/generate-ui","chats, messages, attachments, revisions, usage_events","One image (PNG, JPG, WebP), optional notes, reference project.","Model without vision → a warning to choose a vision model. Over the limit → the limit sentence, no model call."],
  ["studio","SRS to UI","/new/srs","Upload an SRS/BRD; pick the screens to build; answer open questions.","Text is read on the device (Word, Excel, PowerPoint, PDF, text, up to 60,000 characters). The model returns JSON: summary, screens, questions. Reading counts as one generation (kind srs); each screen built counts as one more.","nj.usage","POST /api/analyze-brd, then POST /api/generate-ui per screen","usage_events (srs), chats, revisions","A document; ticks on the screens wanted; Generate selected or Generate full flow.","A warning not to upload client personal data. Scanned PDFs with no text → “No text could be read”. Bad JSON → “The model didn't answer with a screen list. Try again.”"],
- ["studio","Workspace","/chat/:id","Chat with the model, watch the prototype update, see code and files, undo, regenerate, download.","Each send: limit check → model → new revision. Progress steps show while it works. The usage meter shows this month and today. Model chip switches or tests the model.","nj.chats, nj.usage","POST /api/generate-ui, GET /api/chats/:id, GET /api/me/usage","chats, messages, attachments, revisions, usage_events","Message text, attachments, device size (phone, tablet, desktop), zoom.","Model error → the message shows “That didn't work: …” and nothing is saved as a revision. Limit → the limit sentence. No revision yet → an empty drafting grid."],
+ ["studio","Workspace","/chat/:id","Chat with the model, watch the prototype update, see code, files and comments, undo, regenerate, share, download.","Each send: limit check → model → new revision. Progress steps show while it works. The usage meter shows this month and today. Model chip switches or tests the model.","nj.chats, nj.usage","POST /api/generate-ui, GET /api/chats/:id, GET /api/me/usage","chats, messages, attachments, revisions, usage_events","Message text, attachments, device size (phone, tablet, desktop), zoom.","Model error → the message shows “That didn't work: …” and nothing is saved as a revision. Limit → the limit sentence. No revision yet → an empty drafting grid."],
  ["studio","Versions","/chat/:id/versions","List every revision, compare two side by side, restore one.","Revisions are never overwritten; restore makes the old one current. In server mode the restore is not yet saved on the server.","nj.chats","GET /api/chats/:id","revisions","Pick revision A and B to compare; Restore; Open in workspace.","One revision only → compare is off. Unknown chat → back to the chat list."],
  ["studio","Full-screen preview","/chat/:id/preview","Click through the prototype at full size.","Web: sandboxed frame. Android, iOS, macOS: WebView. Windows, Linux: opens in the browser.","nj.chats","GET /api/chats/:id","revisions (html)","Device size, Exit full screen.","Nothing generated yet → “Nothing generated yet — back to the chat”."],
  ["studio","Projects","/projects","Import a Flutter project's .dart files; see its status; delete it.","ProjectScanner runs on the device: finds Color(0xFF…), text styles, EdgeInsets, BorderRadius, widget classes and the state-management package.","nj.projects, nj.profile.<id>","POST /api/projects, GET /api/projects, DELETE /api/projects/:id","projects, design_profiles","Project name and its .dart files (a lib folder works best).","No Dart files → a message to pick the project's lib files. Delete asks first; chats that used it keep their screens."],
- ["studio","Project analysis","/projects/:id","See the design system: colours, type, spacing, widgets; choose which widgets to reuse.","The reuse choices go into every prompt made with this project.","nj.profile.<id>","GET /api/projects/:id/profile, PATCH /api/projects/:id/widgets/:name","design_profiles (profile_json)","Reuse on/off per widget; Import again.","Profile missing → “That project has no design profile.”"],
+ ["studio","Project analysis","/projects/:id","See the design system: colours, type, spacing, widgets; choose which widgets to reuse; publish it as a shared style.","The reuse choices go into every prompt made with this project. Publish as style copies the profile into a new style (private or everyone).","nj.profile.<id>","GET /api/projects/:id/profile, PATCH /api/projects/:id/widgets/:name","design_profiles (profile_json)","Reuse on/off per widget; Import again.","Profile missing → “That project has no design profile.”"],
  ["studio","Prototypes","/prototypes","Gallery of every chat that has a screen; open, download HTML or .zip.","Shows each chat's current revision.","nj.chats","GET /api/chats","chats, revisions","Open, Download, Download all as .zip.","No screens yet → a prompt to start a new chat."],
  ["studio","Chat history","/history","Search and filter all chats; archive or delete.","Delete in server mode sets deleted_at, so admins can still see it.","nj.chats","GET /api/chats, PATCH /api/chats/:id, DELETE /api/chats/:id","chats (archived, deleted_at)","Search text, filters (input type, project), archive, delete.","Nothing matches → “No chats match”."],
  ["studio","Settings","/settings","Profile, theme, preview defaults, sign out, link to AI models.","Sign out revokes the refresh token on the server.","nj.session","POST /api/auth/logout","refresh_tokens (revoked_at)","Theme (dark/light), default device size.","—"],
  ["studio","AI models","/settings/ai-model","List model servers, choose the active one, add or remove.","In server mode only admins can change them; everyone can pick from the list.","nj.llm.providers, nj.llm.active","GET /api/llm/providers, POST /api/llm/active, DELETE /api/llm/providers/:id","llm_providers","Use this model, Edit, Remove, Add provider.","None yet → presets for vLLM, Ollama, LM Studio, llama.cpp and custom."],
  ["studio","AI model editor","/settings/ai-model/:id","Name, kind, base URL, model, API key, paths, headers, temperatures, vision, timeouts; Test connection.","Test reads the server's model list and says if the model is there. The key is encrypted and never sent back.","nj.llm.providers, nj.llm.keys","POST/PATCH /api/llm/providers, POST /api/llm/test","llm_providers (api_key_encrypted, settings_json)","Base URL must start with http(s); timeouts and token limits are numbers.","Test result: Connected, or “Connected, but the model isn't in the server's list”, or “Couldn't reach …”. Browser blocked by CORS → advice to start vLLM with --allowed-origins."],
+ ["together","Shared styles","/styles","Browse styles (All, Official, Mine), start a chat on one, share or hide yours, delete; admins mark official.","Lists my styles and everyone's, official first. Using one sets it as the reference for the next new chat instead of a project. Deleting leaves its chats with no reference.","nj.styles, nj.chats","GET /api/styles, PATCH/DELETE /api/styles/:id, PUT /api/admin/styles/:id/official","styles, chats (use count), audit_logs","Filter; Use in a new chat; Rename or describe; Share with everyone / Make it only mine; Mark as official (admin); Delete.","None yet → how to publish one. Official on a private style → “Only a style shared with everyone can be official.”"],
+ ["together","Shared with me","/shared","Chats colleagues shared with me, with owner, permission and last change.","Only live shares; a revoked share or deleted chat disappears.","nj.shares, nj.chats","GET /api/shared-with-me","chat_shares, chats, users","Click a row to open it.","Nothing yet → “When a colleague shares a chat with your email, it appears here.”"],
+ ["together","Shared chat","/shared/:id","See any revision of a colleague's chat, comment with pins, fork a revision into my own chats.","View-only people read comments but can't add them. Fork copies one revision and its style into a new chat “<title> (copy)”.","nj.shares, nj.comments, nj.chats","GET /api/shared/:id, GET/POST /api/chats/:id/comments, POST /api/chats/:id/fork","chats, revisions, chat_shares, comments","Device size, revision picker, comment box with Pin, Reply, Resolve, Fork.","Not shared or deleted → “This chat isn't shared with you, or it was deleted.” View-only → “Ask the owner for comment access.”"],
  ["admin","Admin overview","/admin","Active people, generations today and this month, success rate, average time, pending approvals, chart, top users and models, failures.","Counted from usage events in India time; 7, 30 or 90 days.","nj.usage, nj.accounts","GET /api/admin/overview?days=","usage_events, users","Period: 7, 30 or 90 days. Waiting-for-approval card opens Users.","Nothing yet → zeros and “No generations yet this month.”"],
  ["admin","Users","/admin/users","Filter All / Pending / Active / Disabled, search, approve, reject, enable.","Approve emails the person; disable ends their sessions; the last super admin can't be removed.","nj.accounts, nj.audit","GET /api/admin/users, POST …/approve | reject | enable | disable","users, email_outbox, refresh_tokens, audit_logs","Status tab, search by name or email.","“Nobody is waiting for approval.”, “No one matches.”, “Only a super admin can change another admin.”"],
  ["admin","User detail","/admin/users/:id","Role, reset password, disable; usage; limits, + 20 top-up, reset today; sign-ins; chats.","Only a super admin changes roles. Reset gives a one-time password. Opening chats is audited.","nj.accounts, nj.topups, nj.logins, nj.chats","GET /api/admin/users/:id, PATCH, PUT …/limits, POST …/topups, …/reset-today, …/reset-password, GET …/chats, …/logins","users, user_limits, usage_topups, login_events, chats, messages, audit_logs","Per month and per day (empty = default plan); role menu (super admin only).","Disable asks to confirm. “There must be at least one active super admin.” Reset shows the one-time password with Copy."],
@@ -568,8 +586,8 @@ const PAGES=[
  ["admin","Usage and limits","/admin/limits","Default plan: per month, per day, max upload; who is closest to their limit.","Changing the plan changes everyone without their own limits.","nj.settings","GET/PUT /api/admin/plans","usage_plans","Whole numbers; upload at least 1 MB.","“Enter whole numbers (upload at least 1 MB).”, “Exactly one plan must be the default.”"],
  ["admin","Audit log","/admin/audit","Who changed what, when.","Read-only; nobody can edit or delete it.","nj.audit","GET /api/admin/audit","audit_logs","Filter by action (server).","“Nothing yet.”"],
  ["admin","Admin settings","/admin/settings","Sign-up on or off, allowed email domains, how long to keep prompts and uploads.","Super admin only.","nj.settings","GET/PUT /api/admin/settings","app_settings","Domains separated by commas; retention at least 7 days.","Plain admins see “Only a super admin can change these settings.”"]];
-const GROUPS=[["all","All 24"],["account","Account"],["studio","Studio"],["admin","Admin"]];
-const COLOR={account:"var(--red)",studio:"var(--blue)",admin:"var(--green)"};
+const GROUPS=[["all","All "+PAGES.length],["account","Account"],["studio","Studio"],["together","Together"],["admin","Admin"]];
+const COLOR={account:"var(--red)",studio:"var(--blue)",together:"var(--violet)",admin:"var(--green)"};
 let grp="all";
 const pf=document.getElementById("pfilter"),pb=document.getElementById("pagebox");
 const renderPages=()=>{
@@ -589,7 +607,7 @@ const API=[
  ["me","GET","/api/me","signed in","Who I am.","users"],
  ["me","GET","/api/me/usage","signed in","Used and allowed this month and today.","usage_events, user_limits, usage_plans, usage_topups"],
  ["studio","GET","/api/chats","signed in","My chats with messages and revisions.","chats, messages, attachments, revisions"],
- ["studio","POST","/api/chats","signed in","Start a chat.","chats"],
+ ["studio","POST","/api/chats","signed in","Start a chat, on a project or a shared style.","chats, styles"],
  ["studio","GET","/api/chats/{id}","owner","One chat.","chats, messages, revisions"],
  ["studio","PATCH","/api/chats/{id}","owner","Rename or archive.","chats"],
  ["studio","DELETE","/api/chats/{id}","owner","Delete (kept for admins with deleted_at).","chats"],
@@ -600,6 +618,21 @@ const API=[
  ["studio","GET","/api/projects/{id}/profile","owner","The design profile.","design_profiles"],
  ["studio","PATCH","/api/projects/{id}/widgets/{name}","owner","Reuse a widget or not.","design_profiles"],
  ["studio","DELETE","/api/projects/{id}","owner","Delete a project.","projects"],
+ ["collab","GET","/api/styles","signed in","My styles and everyone's, official first, with use counts.","styles, chats, users"],
+ ["collab","POST","/api/styles","signed in","Publish a project's profile as a style (copy).","styles, design_profiles, audit_logs"],
+ ["collab","PATCH","/api/styles/{id}","owner","Rename, describe, change who can use it; a profile change bumps the version.","styles"],
+ ["collab","DELETE","/api/styles/{id}","owner or admin","Delete; its chats fall back to no reference.","styles, audit_logs"],
+ ["collab","PUT","/api/admin/styles/{id}/official","admin","Mark or unmark official (everyone styles only).","styles, audit_logs"],
+ ["collab","GET","/api/chats/{id}/shares","owner","Who the chat is shared with.","chat_shares, users"],
+ ["collab","POST","/api/chats/{id}/shares","owner","Share with an active colleague by email, view or comment.","chat_shares, users, audit_logs"],
+ ["collab","DELETE","/api/shares/{id}","owner","Remove access.","chat_shares, audit_logs"],
+ ["collab","GET","/api/shared-with-me","signed in","Chats shared with me, with owner and permission.","chat_shares, chats, users"],
+ ["collab","GET","/api/shared/{id}","owner or shared","One chat with revisions and my permission.","chats, revisions, chat_shares"],
+ ["collab","POST","/api/chats/{id}/fork","owner or shared","Copy one revision into a new chat of mine.","chats, revisions, messages, audit_logs"],
+ ["collab","GET","/api/chats/{id}/comments","owner or shared","All comments and replies, oldest first.","comments, users"],
+ ["collab","POST","/api/chats/{id}/comments","owner or comment","Comment or reply; optional revision and pin.","comments"],
+ ["collab","POST","/api/comments/{id}/resolve · /reopen","owner or author","Resolve or reopen.","comments"],
+ ["collab","DELETE","/api/comments/{id}","author","Delete my comment.","comments"],
  ["models","GET","/api/llm/providers","signed in","Model servers (no keys) and the active one.","llm_providers"],
  ["models","POST","/api/llm/providers","admin","Add a model server; key encrypted.","llm_providers, audit_logs"],
  ["models","PATCH","/api/llm/providers/{id}","admin","Change one.","llm_providers, audit_logs"],
@@ -631,7 +664,7 @@ const API=[
  ["admin","GET","/api/admin/audit","admin","The audit log, filtered.","audit_logs, users"],
  ["admin","GET","/api/admin/settings","admin","Sign-up and retention settings.","app_settings"],
  ["admin","PUT","/api/admin/settings","super admin","Change them.","app_settings, audit_logs"]];
-const AG=[["all","All "+API.length],["auth","Sign-in"],["me","Me"],["studio","Studio"],["models","AI models"],["admin","Admin"]];
+const AG=[["all","All "+API.length],["auth","Sign-in"],["me","Me"],["studio","Studio"],["collab","Collaboration"],["models","AI models"],["admin","Admin"]];
 let ag="all";const af=document.getElementById("afilter"),ab=document.getElementById("apibody");
 const renderApi=()=>{af.innerHTML=AG.map(([k,l])=>`<button type="button" data-g="${k}" aria-pressed="${ag===k}">${l}</button>`).join("");
   ab.innerHTML=API.filter(r=>ag==="all"||r[0]===ag).map(([,m,p,w,d,t])=>`<tr><td data-l="Method">${m}</td><td data-l="Path">${esc(p)}</td><td data-l="Who">${esc(w)}</td><td data-l="What it does">${esc(d)}</td><td data-l="Tables">${esc(t)}</td></tr>`).join("")};
@@ -639,7 +672,7 @@ af.addEventListener("click",e=>{const b=e.target.closest("button");if(b){ag=b.da
 renderApi();
 
 /* Messages */
-const MSG=[["401","Please sign in. · no or bad token"],["401","Your session has expired. Please sign in again. · refresh refused"],["401","Wrong email or password. · sign-in"],["403","Account locked. Try again in 15 minutes. · 5 wrong passwords"],["403","This account isn't an admin. · Admin tab"],["403","This account is disabled. Ask an admin."],["403","Your account is waiting for admin approval."],["403","Only admins can do this. / Only a super admin can do this."],["403","Your account can't use this AI model. Ask an admin."],["404","That chat / project / user / AI model wasn't found."],["409","An account with this email already exists. · sign-up"],["422","Your current password is wrong."],["422","Use at least 10 characters with a letter, a number and a symbol."],["422","There must be at least one active super admin."],["422","No AI model is set up yet. Ask an admin to add one."],["422","<file> is bigger than 25 MB."],["429","You've used 20 of 20 generations today. Ask an admin for more."],["429","You've used 100 of 100 generations this month. Ask an admin for more."],["502","The model failed: <reason> · model server down or timed out"],["502","The model didn't answer with a screen list. Try again."]];
+const MSG=[["401","Please sign in. · no or bad token"],["401","Your session has expired. Please sign in again. · refresh refused"],["401","Wrong email or password. · sign-in"],["403","Account locked. Try again in 15 minutes. · 5 wrong passwords"],["403","This account isn't an admin. · Admin tab"],["403","This account is disabled. Ask an admin."],["403","Your account is waiting for admin approval."],["403","Only admins can do this. / Only a super admin can do this."],["403","Your account can't use this AI model. Ask an admin."],["404","That chat / project / user / AI model wasn't found."],["409","An account with this email already exists. · sign-up"],["422","Your current password is wrong."],["422","Use at least 10 characters with a letter, a number and a symbol."],["422","There must be at least one active super admin."],["422","No AI model is set up yet. Ask an admin to add one."],["422","<file> is bigger than 25 MB."],["429","You've used 20 of 20 generations today. Ask an admin for more."],["429","You've used 100 of 100 generations this month. Ask an admin for more."],["403","You can view this chat but not comment on it."],["403","Only the chat owner or the comment's author can do this. / Only the author can delete a comment."],["404","No active account uses that email. · share"],["404","That style wasn't found. · private, deleted or not yours"],["422","You already own this chat. · share with yourself"],["422","Only a style shared with everyone can be official."],["422","There is no screen to fork yet."],["502","The model failed: <reason> · model server down or timed out"],["502","The model didn't answer with a screen list. Try again."]];
 document.getElementById("msgbody").innerHTML=MSG.map(([c,m])=>`<tr><td data-l="Code"><code>${c}</code></td><td data-l="Message">${esc(m)}</td></tr>`).join("");
 }
 </script>
