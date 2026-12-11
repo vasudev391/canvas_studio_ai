@@ -138,6 +138,8 @@ class Message(IdMixin, Base):
     text: Mapped[str] = mapped_column(Text, default="")
     revision_id: Mapped[str | None] = mapped_column(String(36))
     error: Mapped[str] = mapped_column(Text, default="")
+    # A design plan waiting for approval: summary, questions, status, answers.
+    plan_json: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

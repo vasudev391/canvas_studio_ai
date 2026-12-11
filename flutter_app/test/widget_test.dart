@@ -78,6 +78,7 @@ void main() {
     final chat = await container.read(chatsViewModelProvider.notifier).create(prompt: 'Login screen', input: InputKind.prompt);
 
     final doc = DocumentReader.read(id: 'd1', name: 'brd.txt', bytes: Uint8List.fromList(utf8.encode('Users sign in with mobile number and OTP.')));
+    container.read(planFirstProvider.notifier).set(false); // build straight away (plan first has its own tests)
     final ws = container.read(workspaceViewModelProvider(chat.id).notifier)..addAttachments([doc]);
     await ws.send('Create the login screen');
 
@@ -151,6 +152,7 @@ void main() {
     addTearDown(container.dispose);
     await container.read(aiModelsViewModelProvider.notifier).save(qwen, makeActive: true);
     final chat = await container.read(chatsViewModelProvider.notifier).create(prompt: 'Login', input: InputKind.prompt);
+    container.read(planFirstProvider.notifier).set(false);
     await container.read(workspaceViewModelProvider(chat.id).notifier).send('Create the login screen');
     final sub = container.listen(myUsageProvider, (_, __) {}); // keeps the autoDispose provider alive
     addTearDown(sub.close);

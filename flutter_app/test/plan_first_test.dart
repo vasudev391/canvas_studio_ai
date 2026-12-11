@@ -1,0 +1,135 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:nj_ui_studio/core/config/dev_accounts.dart';
+import 'package:nj_ui_studio/core/di/providers.dart';
+import 'package:nj_ui_studio/data/models/models.dart';
+import 'package:nj_ui_studio/data/sources/key_value_store.dart';
+import 'package:nj_ui_studio/data/sources/llm_probe.dart';
+import 'package:nj_ui_studio/data/sources/local_admin_store.dart';
+import 'package:nj_ui_studio/data/sources/local_studio_data_source.dart';
+import 'package:nj_ui_studio/features/ai_model/view_model/ai_model_view_model.dart';
+import 'package:nj_ui_studio/features/auth/view_model/session_view_model.dart';
+import 'package:nj_ui_studio/features/chat/view_model/chats_view_model.dart';
+import 'package:nj_ui_studio/features/workspace/view_model/workspace_view_model.dart';
+import 'package:nj_ui_studio/services/llm_client.dart';
+
+const accounts = DevAccounts(adminPassword: 'Test-Admin-Pass1!', userPassword: 'Test-User-Pass1!');
+
+const planJson = {
+  'summary': 'A loan-against-funds form for partners.',
+  'from_images': 'Blue header, amount card, tenure chips.',
+  'screens': [
+    {'name': 'Loan form', 'purpose': 'Pick amount and tenure'},
+  ],
+  'approach': 'Single scrolling form with a sticky Continue button.',
+  'questions': [
+    {'question': 'Which platform first?', 'options': ['Mobile', 'Web']},
+    {'question': 'Show EMI live?', 'options': ['Yes', 'No']},
+  ],
+};
+
+/// A model server that answers a plan request with [plan] and a build
+/// request with an HTML screen. Every request body goes into [sent].
+MockClient modelServer(List<Map<String, dynamic>> sent, {Object plan = planJson}) => MockClient((req) async {
+      if (req.url.path.endsWith('/models')) return http.Response(jsonEncode({'data': [{'id': 'qwen-vl'}]}), 200);
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      sent.add(body);
+      final planning = jsonEncode(body['messages']).contains('Do not design yet');
+      final answer = planning ? (plan is String ? plan : jsonEncode(plan)) : 'Built it.\n```html\n<!DOCTYPE html><html><body><h1>Loan</h1></body></html>\n```';
+      final sse = 'data: ${jsonEncode({'choices': [{'delta': {'content': answer}}]})}\n\ndata: [DONE]\n';
+      return http.Response(sse, 200, headers: {'content-type': 'text/event-stream'});
+    });
+
+Future<ProviderContainer> make(List<Map<String, dynamic>> sent, {Object plan = planJson, DevModel model = const DevModel(apiUrl: 'http://10.0.0.5:8000/v1/', model: 'qwen-vl', apiKey: 'sk-env')}) async {
+  final client = modelServer(sent, plan: plan);
+  final kv = MemoryStore();
+  final c = ProviderContainer(overrides: [
+    dataSourceProvider.overrideWithValue(
+      LocalStudioDataSource(llm: LlmClient(client), probe: LlmProbe(client), store: kv, accounts: LocalAdminStore(kv, seed: accounts), envModel: model),
+    ),
+  ]);
+  await c.read(sessionViewModelProvider.notifier).signIn(email: 'catdeo@gmail.com', password: 'Test-User-Pass1!');
+  return c;
+}
+
+final png = Attachment(id: 'i1', name: 'screen.png', mime: 'image/png', size: 4, bytes: Uint8List.fromList([137, 80, 78, 71]));
+
+void main() {
+  test('the env-file model is saved, active, reads images and keeps its key private', () async {
+    final c = await make([]);
+    addTearDown(c.dispose);
+    final s = await c.read(aiModelsViewModelProvider.future);
+    final m = s.providers.single;
+    expect(m.id, DevModel.id);
+    expect(s.activeId, DevModel.id);
+    expect((m.name, m.kind, m.baseUrl, m.model), ('Qwen on NJ server', LlmKind.vllm, 'http://10.0.0.5:8000/v1', 'qwen-vl'));
+    expect(m.vision, isTrue);
+    expect(m.hasApiKey, isTrue);
+    expect(m.apiKey, isNull);
+  });
+
+  test('new models read images by default', () {
+    expect(LlmProvider.blank(LlmKind.ollama).vision, isTrue);
+  });
+
+  test('first request gets a plan and nothing is built until approved', () async {
+    final sent = <Map<String, dynamic>>[];
+    final c = await make(sent);
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'Loan', input: InputKind.prompt);
+    final ws = c.read(workspaceViewModelProvider(chat.id).notifier)..addAttachments([png]);
+    await ws.send('Build the loan screen');
+
+    var now = c.read(chatByIdProvider(chat.id))!;
+    expect(now.revisions, isEmpty);
+    final plan = now.messages.last.plan!;
+    expect(plan.waiting, isTrue);
+    expect(plan.questions.first.options, ['Mobile', 'Web']);
+    expect(jsonEncode(sent.single['messages']), contains('image_url')); // the model saw the screenshot
+
+    await ws.approve(now.messages.length - 1, ['Mobile', '']);
+    now = c.read(chatByIdProvider(chat.id))!;
+    expect(now.revisions.single.html, contains('<h1>Loan</h1>'));
+    expect(now.messages.firstWhere((m) => m.plan != null).plan!.status, PlanStatus.approved);
+    final build = jsonEncode(sent.last['messages']);
+    expect(build, contains('Build the loan screen'));
+    expect(build, contains('Which platform first? → Mobile'));
+    expect(build, isNot(contains('Show EMI live? →'))); // unanswered
+    expect(build, contains('image_url')); // the screenshot went with the build too
+  });
+
+  test('a small follow-up edit builds straight away', () async {
+    final sent = <Map<String, dynamic>>[];
+    final c = await make(sent);
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'Loan', input: InputKind.prompt);
+    final ws = c.read(workspaceViewModelProvider(chat.id).notifier);
+    await ws.send('Build the loan screen');
+    await ws.approve(c.read(chatByIdProvider(chat.id))!.messages.length - 1, const []);
+    await ws.send('Make the button green');
+    expect(c.read(chatByIdProvider(chat.id))!.revisions, hasLength(2));
+    expect(jsonEncode(sent.last['messages']), isNot(contains('Do not design yet')));
+  });
+
+  test('a plan that isn’t JSON says so and can be retried', () async {
+    final c = await make([], plan: 'Sure, here is my plan in words.');
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'Loan', input: InputKind.prompt);
+    await c.read(workspaceViewModelProvider(chat.id).notifier).send('Build the loan screen');
+    final last = c.read(chatByIdProvider(chat.id))!.messages.last;
+    expect(last.error, isTrue);
+    expect(last.text, contains('The model didn’t send a plan'));
+  });
+
+  test('the agreed plan reads as one request', () {
+    final p = DesignPlan.fromJson(planJson).approved(['Web', 'Yes']);
+    expect(p.toPrompt(), contains('Summary: A loan-against-funds form'));
+    expect(p.toPrompt(), contains('Screens: Loan form – Pick amount and tenure'));
+    expect(p.toPrompt(), contains('- Show EMI live? → Yes'));
+  });
+}

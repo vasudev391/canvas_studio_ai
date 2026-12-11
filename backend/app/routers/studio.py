@@ -14,10 +14,10 @@ from app.db import utcnow
 from app.deps import current_user, get_session, get_settings
 from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, Revision, Style, User
 from app.routers.llm import get_provider
-from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, ProjectIn, WidgetPatch
+from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, PlanIn, ProjectIn, WidgetPatch
 from app.serializers import chat_json, project_json, revision_json
 from app.services import limits
-from app.services.llm_client import SRS_SYSTEM, extract_html, extract_json, system_prompt
+from app.services.llm_client import PLAN_SYSTEM, SRS_SYSTEM, clean_plan, extract_html, extract_json, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
@@ -117,41 +117,123 @@ def _call(request: Request, settings: Settings, provider, messages, temperature)
     return fn(provider, messages, temperature)
 
 
-@router.post("/generate-ui")
-def generate(body: GenerateIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
-    chat = _own_chat(session, user, body.chat_id)
-    limits.check(session, user)
-    provider = get_provider(session, body.provider_id, user)
-
-    profile, project_name = None, None
+def _reference(session: Session, chat: Chat) -> tuple[dict | None, str | None]:
+    """The design profile to follow: a shared style, else the reference project."""
     if chat.style_id:
         st = session.get(Style, chat.style_id)
         if st is not None and st.deleted_at is None:
-            profile, project_name = st.profile_json, f"{st.name} (shared style)"
-    elif chat.project_id:
+            return st.profile_json, f"{st.name} (shared style)"
+        return None, None
+    if chat.project_id:
         row = session.get(DesignProfileRow, chat.project_id)
-        profile = row.profile_json if row else None
         proj = session.get(Project, chat.project_id)
-        project_name = proj.name if proj else None
+        return (row.profile_json if row else None), (proj.name if proj else None)
+    return None, None
 
-    previous = session.scalar(select(Revision).where(Revision.chat_id == chat.id).order_by(Revision.created_at.desc(), Revision.id.desc()))
-    vision = bool((provider.settings_json or {}).get("vision"))
-    text = body.prompt
-    for f in body.files:
+
+def _content(text: str, files: list[FileIn], vision: bool) -> list | str:
+    """The user turn: text plus documents, and screenshots when the model reads images."""
+    for f in files:
         if f.text:
             text += f"\n\n--- {f.name} ---\n{f.text[:DOC_CHARS]}"
-    if previous:
-        text = f"Current prototype (change it as asked, keep the rest):\n```html\n{previous.html}\n```\n\n{text}"
-    content: list | str = text
-    images = [f for f in body.files if f.data_url and f.mime.startswith("image/")]
+    images = [f for f in files if f.data_url and f.mime.startswith("image/")]
     if vision and images:
-        content = [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": f.data_url}} for f in images]
-    messages = [{"role": "system", "content": system_prompt(profile, project_name)}, {"role": "user", "content": content}]
+        return [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": f.data_url}} for f in images]
+    return text
+
+
+def _stored_files(session: Session, message_id: str) -> list[FileIn]:
+    """Files saved with an earlier message: documents as text, images from storage."""
+    out = []
+    for a in session.scalars(select(AttachmentRow).where(AttachmentRow.message_id == message_id)):
+        data_url = None
+        if a.storage_path and a.mime.startswith("image/") and Path(a.storage_path).is_file():
+            data_url = f"data:{a.mime};base64," + base64.b64encode(Path(a.storage_path).read_bytes()).decode()
+        out.append(FileIn(name=a.file_name, mime=a.mime, data_url=data_url, text=a.text_excerpt or None))
+    return out
+
+
+def _usage(usage: dict) -> dict:
+    return {"prompt_tokens": int(usage.get("prompt_tokens", 0)), "completion_tokens": int(usage.get("completion_tokens", 0))}
+
+
+@router.post("/plan-ui")
+def plan(body: PlanIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
+    """Reads the request, documents and screenshots and answers with a plan
+    and questions. Builds nothing; the owner approves through /generate-ui."""
+    chat = _own_chat(session, user, body.chat_id)
+    limits.check(session, user)  # no point planning what can't be built
+    provider = get_provider(session, body.provider_id, user)
+    profile, project_name = _reference(session, chat)
+    vision = bool((provider.settings_json or {}).get("vision"))
+    text = f"Request: {body.prompt}"
+    if project_name:
+        text += f"\nThe screens must follow the reference \"{project_name}\"."
+    messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": _content(text, body.files, vision)}]
 
     user_msg = Message(chat_id=chat.id, sender="user", text=body.prompt)
     session.add(user_msg)
     session.flush()
     _save_files(session, settings, user, user_msg.id, body.files)
+
+    temp = float(((provider.settings_json or {}).get("temperature") or {}).get("questions", 0.2))
+    start = time.perf_counter()
+    try:
+        answer, usage = _call(request, settings, provider, messages, temp)
+    except Exception as e:  # noqa: BLE001
+        session.add(Message(chat_id=chat.id, sender="ai", text=f"The model failed: {e}", error=str(e)[:2000]))
+        session.commit()
+        limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=False, error=str(e), seconds=time.perf_counter() - start, chat_id=chat.id)
+        raise HTTPException(502, f"The model failed: {e}")
+    seconds = time.perf_counter() - start
+    data = extract_json(answer)
+    if not data or not (data.get("summary") or data.get("questions")):
+        msg = "The model didn't send a plan. Try again, or turn off Plan first."
+        session.add(Message(chat_id=chat.id, sender="ai", text=msg, error="no plan"))
+        session.commit()
+        limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=False, error="No JSON plan", seconds=seconds, chat_id=chat.id, **_usage(usage))
+        raise HTTPException(502, msg)
+    planned = {**clean_plan(data), "user_message_id": user_msg.id}
+    ai = Message(chat_id=chat.id, sender="ai", text=planned["summary"], plan_json=planned)
+    session.add(ai)
+    chat.updated_at = utcnow()
+    session.commit()
+    limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=True, seconds=seconds, chat_id=chat.id, **_usage(usage))
+    return {"message_id": ai.id, "plan": planned, "steps": [f"Read {len(body.files)} file{'' if len(body.files) == 1 else 's'}"] if body.files else []}
+
+
+@router.post("/generate-ui")
+def generate(body: GenerateIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
+    chat = _own_chat(session, user, body.chat_id)
+    limits.check(session, user)
+    provider = get_provider(session, body.provider_id, user)
+    profile, project_name = _reference(session, chat)
+    vision = bool((provider.settings_json or {}).get("vision"))
+
+    files, text, plan_msg = body.files, body.prompt, None
+    if body.plan_message_id:
+        plan_msg = session.get(Message, body.plan_message_id)
+        if plan_msg is None or plan_msg.chat_id != chat.id or not plan_msg.plan_json:
+            raise HTTPException(404, "That plan wasn't found.")
+        if plan_msg.plan_json.get("status") == "approved":
+            raise HTTPException(409, "This plan was already built.")
+        agreed = {**plan_msg.plan_json, "answers": [a[:500] for a in body.answers]}
+        original = session.get(Message, agreed.get("user_message_id") or "")
+        files = _stored_files(session, original.id) if original else []
+        text = "\n\n".join(x for x in [original.text if original else "", plan_text(agreed), body.prompt] if x.strip())
+        plan_msg.plan_json = {**agreed, "status": "approved"}
+
+    previous = session.scalar(select(Revision).where(Revision.chat_id == chat.id).order_by(Revision.created_at.desc(), Revision.id.desc()))
+    if previous:
+        text = f"Current prototype (change it as asked, keep the rest):\n```html\n{previous.html}\n```\n\n{text}"
+    messages = [{"role": "system", "content": system_prompt(profile, project_name)}, {"role": "user", "content": _content(text, files, vision)}]
+
+    shown = body.prompt.strip() or ("Approved the plan. Build it." if plan_msg else "")
+    user_msg = Message(chat_id=chat.id, sender="user", text=shown)
+    session.add(user_msg)
+    session.flush()
+    if not plan_msg:
+        _save_files(session, settings, user, user_msg.id, body.files)
 
     temp = float(((provider.settings_json or {}).get("temperature") or {}).get("html", 0.15))
     start = time.perf_counter()
@@ -159,6 +241,8 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
         answer, usage = _call(request, settings, provider, messages, temp)
     except Exception as e:  # noqa: BLE001 — shown to the user, recorded for admins
         seconds = time.perf_counter() - start
+        if plan_msg:  # let them approve again
+            plan_msg.plan_json = {**plan_msg.plan_json, "status": "waiting"}
         session.add(Message(chat_id=chat.id, sender="ai", text=f"The model failed: {e}", error=str(e)[:2000]))
         chat.updated_at = utcnow()
         session.commit()
@@ -170,7 +254,7 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
     revision = None
     if html:
         count = session.scalar(select(func.count(Revision.id)).where(Revision.chat_id == chat.id)) or 0
-        revision = Revision(chat_id=chat.id, label=_label(count), note=(note or body.prompt)[:255], html=html, model=provider.model, seconds=round(seconds, 1), created_by=user.id)
+        revision = Revision(chat_id=chat.id, label=_label(count), note=(note or shown or "Built from the plan")[:255], html=html, model=provider.model, seconds=round(seconds, 1), created_by=user.id)
         session.add(revision)
     reply = note or ("Done." if html else answer[:2000])
     session.add(Message(chat_id=chat.id, sender="ai", text=reply, revision_id=revision.label if revision else None, error="" if html else "no html"))
@@ -178,7 +262,7 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
     session.commit()
     limits.record(
         session, user, kind="generate", provider_id=provider.id, model=provider.model, success=bool(html), error="" if html else "No HTML in the answer",
-        prompt_tokens=int(usage.get("prompt_tokens", 0)), completion_tokens=int(usage.get("completion_tokens", 0)), seconds=seconds, chat_id=chat.id,
+        seconds=seconds, chat_id=chat.id, **_usage(usage),
     )
     return {"reply": reply, "revision": revision_json(revision) if revision else None}
 

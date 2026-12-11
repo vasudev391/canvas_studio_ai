@@ -76,9 +76,25 @@ Their passwords are **never in the repository** (it is public). Put them in a lo
 file that git ignores:
 
 ```bash
-cp dev_accounts.example.json dev_accounts.json   # then type the two passwords in it
-flutter run -d chrome --dart-define-from-file=dev_accounts.json
+cp dev_accounts.example.env dev_accounts.env   # then fill in the passwords and the model
+flutter run -d chrome --dart-define-from-file=dev_accounts.env
 ```
+
+The same file sets the AI model everyone starts with, so nobody has to type it in
+Settings: `LLM_DISPLAY_NAME`, `LLM_PROVIDER` (vllm, ollama, lmStudio, llamaCpp or
+openAiCompatible), `LLM_API_URL`, `LLM_MODEL`, `LLM_API_KEY` and `LLM_READS_IMAGES`
+(true unless the model can't read screenshots). When `LLM_API_URL` is set, the model
+is saved and made active on start, and kept in step with the file. (The older
+`dev_accounts.json` still works with the same keys.)
+
+### Plan first
+
+The first message in a chat, and any message with an image or document, gets a plan
+before anything is built: what the model understood, what it sees in the screenshot,
+the screens and approach, and 3–6 questions with tap-to-answer options. Press
+**Approve and build** to generate; reply in the chat instead to get a new plan. Small
+follow-up edits build straight away. Turn it off with the **Plan first** chip in the
+composer.
 
 In local mode this is a **demo**: accounts, usage and the audit log are saved in this
 browser only (the admin panel shows a DEMO badge). Both accounts must change their

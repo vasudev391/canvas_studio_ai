@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../core/config/dev_accounts.dart';
 import '../../core/network/api_client.dart' show ApiException;
 import '../../services/llm_client.dart';
 import '../../services/project_scanner.dart';
@@ -17,7 +18,9 @@ import 'studio_data_source.dart';
 ///
 /// Uploaded files themselves are not saved (too large); their names are.
 class LocalStudioDataSource implements StudioDataSource {
-  LocalStudioDataSource({required this.llm, required this.probe, KeyValueStore? store, LocalAdminStore? accounts}) : _prefs = store ?? PrefsStore() {
+  LocalStudioDataSource({required this.llm, required this.probe, KeyValueStore? store, LocalAdminStore? accounts, DevModel? envModel})
+      : _prefs = store ?? PrefsStore(),
+        _envModel = envModel ?? DevModel.fromEnvironment() {
     this.accounts = accounts ?? LocalAdminStore(_prefs);
     collab = LocalCollabStore(_prefs, this.accounts);
   }
@@ -25,6 +28,10 @@ class LocalStudioDataSource implements StudioDataSource {
   final LlmClient llm;
   final LlmProbe probe;
   final KeyValueStore _prefs;
+
+  /// The model from dev_accounts.env (LLM_* keys), if one is given.
+  final DevModel _envModel;
+  Future<void>? _envSynced;
 
   /// Demo accounts, usage limits and the audit log (same device storage).
   late final LocalAdminStore accounts;
@@ -153,19 +160,73 @@ class LocalStudioDataSource implements StudioDataSource {
     await _writeList(_kChats, [for (final j in await _readList(_kChats)) if (j['id'] != id || !_mine(j, me)) j]);
   }
 
+  /// Reference profile and its name: a shared style wins over a project; a
+  /// deleted style means no reference.
+  Future<(DesignProfile?, String?)> _reference(Chat chat) async {
+    final style = chat.styleId == null ? null : await collab.profileFor(chat.styleId!);
+    if (style != null) return (style.$1, '${style.$2} (shared style)');
+    if (chat.styleId != null || chat.projectId == null) return (null, null);
+    return (await designProfile(chat.projectId!), (await projects()).where((p) => p.id == chat.projectId).firstOrNull?.name);
+  }
+
   @override
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async* {
+  Future<(String?, DesignPlan)> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
+    final me = await _me();
+    await accounts.checkLimit(me.id); // no point planning what can't be built
+    final (_, projectName) = await _reference(chat);
+    final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).toList();
+    final text = StringBuffer('Request: $prompt');
+    if (projectName != null) text.write('\nThe screens must follow the reference "$projectName".');
+    for (final d in attachments.where((a) => a.text != null)) {
+      text
+        ..writeln('\n\n--- Attached document: ${d.name} ---')
+        ..writeln(d.text)
+        ..writeln('--- end of ${d.name} ---');
+    }
+    final started = DateTime.now();
+    final String answer;
+    try {
+      answer = await llm.complete(
+        provider: provider,
+        apiKey: await _key(provider.id),
+        temperature: provider.tempQuestions,
+        json: true,
+        messages: [
+          {'role': 'system', 'content': Prompts.planSystem},
+          {
+            'role': 'user',
+            'content': provider.vision && images.isNotEmpty
+                ? [
+                    {'type': 'text', 'text': text.toString()},
+                    for (final img in images) {'type': 'image_url', 'image_url': {'url': img.dataUrl}},
+                  ]
+                : text.toString(),
+          },
+        ],
+      );
+    } catch (e) {
+      await accounts.recordUsage(me.id, kind: 'plan', model: provider.model, success: false, error: e.toString(), chatId: chat.id);
+      rethrow;
+    }
+    final seconds = DateTime.now().difference(started).inMilliseconds / 1000;
+    final j = extractJson(stripThinking(answer));
+    final ok = j != null && ((j['summary']?.toString() ?? '').isNotEmpty || j['questions'] is List);
+    await accounts.recordUsage(me.id, kind: 'plan', model: provider.model, success: ok, error: ok ? '' : 'No JSON plan', seconds: seconds, chatId: chat.id);
+    if (!ok) throw const ApiException('The model didn’t send a plan. Try again, or turn off Plan first.');
+    return (null, DesignPlan.fromJson(j));
+  }
+
+  @override
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) async* {
     final me = await _me();
     await accounts.checkLimit(me.id); // over the limit: no model call
     final key = await _key(provider.id);
-    // A shared style wins over a project; a deleted style means no reference.
-    final style = chat.styleId == null ? null : await collab.profileFor(chat.styleId!);
-    final profile = style?.$1 ?? (chat.styleId != null || chat.projectId == null ? null : await designProfile(chat.projectId!));
-    final projectName = style != null
-        ? '${style.$2} (shared style)'
-        : chat.styleId != null || chat.projectId == null
-            ? null
-            : (await projects()).where((p) => p.id == chat.projectId).firstOrNull?.name;
+    if (approval != null) {
+      // Build from the agreed plan, with the files of the planned message.
+      prompt = [approval.originalPrompt, approval.plan.toPrompt(), prompt].where((s) => s.trim().isNotEmpty).join('\n\n');
+      attachments = approval.originalAttachments;
+    }
+    final (profile, projectName) = await _reference(chat);
 
     final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).toList();
     final docs = attachments.where((a) => a.text != null).toList();
@@ -234,7 +295,7 @@ class LocalStudioDataSource implements StudioDataSource {
       return;
     }
     yield const GenerationEvent.step('Checked the HTML');
-    final rev = Revision(id: _nextRevisionId(chat), note: _short(prompt), time: DateTime.now(), html: html, model: provider.model, seconds: seconds);
+    final rev = Revision(id: _nextRevisionId(chat), note: approval != null ? 'Built from the plan' : _short(prompt), time: DateTime.now(), html: html, model: provider.model, seconds: seconds);
     yield GenerationEvent.done(revision: rev, reply: note.isEmpty ? 'Done.' : note);
   }
 
@@ -279,10 +340,34 @@ class LocalStudioDataSource implements StudioDataSource {
     return s == null ? {} : Map<String, String>.from(jsonDecode(s) as Map);
   }
 
-  Future<String?> _key(String id) async => (await _keys())[id];
+  Future<String?> _key(String id) async {
+    await _syncEnvModel();
+    return (await _keys())[id];
+  }
+
+  /// Keeps the dev_accounts.env model saved and in step with that file.
+  Future<void> _syncEnvModel() => _envSynced ??= () async {
+        if (!_envModel.isSet) return;
+        final list = await _readList(_kLlms);
+        final i = list.indexWhere((j) => j['id'] == DevModel.id);
+        final saved = _envModel.apply(i < 0 ? null : LlmProvider.fromJson(list[i]));
+        final json = saved.copyWith(apiKey: null).toJson(includeId: true)..['source'] = 'env';
+        if (i < 0) {
+          list.add(json);
+        } else {
+          list[i] = json;
+        }
+        await _writeList(_kLlms, list);
+        if (_envModel.apiKey.isNotEmpty) {
+          final keys = await _keys()..[DevModel.id] = _envModel.apiKey;
+          await _prefs.setString(_kKeys, jsonEncode(keys));
+        }
+        if (await _prefs.getString(_kActive) == null) await _prefs.setString(_kActive, DevModel.id);
+      }();
 
   @override
   Future<LlmSettings> llmSettings() async {
+    await _syncEnvModel();
     final keys = await _keys();
     final list = [for (final j in await _readList(_kLlms)) LlmProvider.fromJson(j)];
     return LlmSettings(providers: [for (final p in list) p.copyWith(hasApiKey: keys.containsKey(p.id))], activeId: await _prefs.getString(_kActive));

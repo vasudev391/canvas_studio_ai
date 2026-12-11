@@ -27,6 +27,16 @@ class GenerateIn(BaseModel):
     prompt: str = Field(max_length=20000)
     provider_id: str | None = None
     files: list[FileIn] = []
+    # Approving a plan: build from it, with the answers to its questions.
+    plan_message_id: str | None = None
+    answers: list[str] = Field(default=[], max_length=20)
+
+
+class PlanIn(BaseModel):
+    chat_id: str
+    prompt: str = Field(max_length=20000)
+    provider_id: str | None = None
+    files: list[FileIn] = []
 
 
 class AnalyzeIn(BaseModel):

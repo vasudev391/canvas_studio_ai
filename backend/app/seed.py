@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.db import utcnow
-from app.models import UsagePlan, User
+from app.models import LlmProviderRow, UsagePlan, User
+from app.services.secrets import encrypt
 from app.services.security import hash_password, normalize_email
 
 
@@ -38,4 +39,23 @@ def run(session: Session, settings: Settings) -> None:
                 approved_at=utcnow(),
             )
         )
+    _env_model(session, settings)
     session.commit()
+
+
+def _env_model(session: Session, settings: Settings) -> None:
+    """The model from backend/.env, kept in step with it on every start."""
+    if not settings.llm_api_url:
+        return
+    rows = session.scalars(select(LlmProviderRow)).all()
+    p = next((r for r in rows if (r.settings_json or {}).get("source") == "env"), None)
+    if p is None:
+        p = LlmProviderRow(name="", kind="", base_url="", model="", settings_json={}, is_active=not any(r.is_active for r in rows))
+        session.add(p)
+    p.name = settings.llm_display_name or "Qwen on NJ server"
+    p.kind = settings.llm_provider or "vllm"
+    p.base_url = settings.llm_api_url.rstrip("/")
+    p.model = settings.llm_model
+    p.settings_json = {**(p.settings_json or {}), "source": "env", "vision": settings.llm_reads_images}
+    if settings.llm_api_key:
+        p.api_key_encrypted = encrypt(settings.llm_api_key, settings.key_encryption_key or settings.jwt_secret)

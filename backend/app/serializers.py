@@ -50,7 +50,7 @@ def chat_json(session: Session, c: Chat, full: bool = True) -> dict:
             atts.setdefault(a.message_id, []).append(attachment_json(a))
     revs = session.scalars(select(Revision).where(Revision.chat_id == c.id).order_by(Revision.created_at, Revision.id)).all()
     out["messages"] = [
-        {"sender": m.sender, "text": m.text, "revision": m.revision_id, "attachments": atts.get(m.id, []), "error": bool(m.error), "created_at": iso(m.created_at)}
+        {"id": m.id, "sender": m.sender, "text": m.text, "revision": m.revision_id, "attachments": atts.get(m.id, []), "error": bool(m.error), "created_at": iso(m.created_at), "plan": m.plan_json}
         for m in msgs
     ]
     out["revisions"] = [revision_json(r) for r in revs]

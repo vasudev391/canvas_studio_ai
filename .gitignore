@@ -8,4 +8,5 @@ __pycache__/
 .venv/
 # Flutter demo passwords
 flutter_app/dev_accounts.json
+flutter_app/dev_accounts.env
 .superpowers/

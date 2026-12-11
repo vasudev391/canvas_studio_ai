@@ -23,6 +23,7 @@ Check it: open http://localhost:8000/api/health → `{"ok": true}`. API docs: ht
 |---|---|
 | `JWT_SECRET` | Long random text: `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
 | `DEFAULT_ADMIN_PASSWORD`, `DEFAULT_USER_PASSWORD` | Passwords for `johndeo@gmail.com` (super admin) and `catdeo@gmail.com` (user). Accounts are created on first start only if set. Both must change their password at first sign-in. |
+| `LLM_DISPLAY_NAME`, `LLM_PROVIDER`, `LLM_API_URL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_READS_IMAGES` | The AI model everyone starts with. When `LLM_API_URL` is set it is created on start, made active if no other model is, and updated whenever this file changes. `LLM_READS_IMAGES` defaults to true. The key is stored encrypted. |
 | `DATABASE_URL` | SQLite for the demo (default). PostgreSQL: `postgresql+psycopg://user:pass@host:5432/nj_studio` |
 | `CORS_ORIGINS` | Where the Flutter web app runs, e.g. `["http://localhost:8080"]` |
 | `SMTP_*`, `APP_URL` | NJ mail relay for approval emails. Leave empty and emails just wait in the queue. |

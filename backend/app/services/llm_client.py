@@ -91,6 +91,58 @@ Answer ONLY with JSON in this shape:
 Use at most 12 screens and 5 questions."""
 
 
+PLAN_SYSTEM = """You are a senior Flutter UI designer at NJ Group. Do not design yet.
+First understand the request: read the user's message, every attached document (SRS / BRD) and every screenshot.
+Answer ONLY with JSON in this shape:
+{"summary": "2-4 sentences: what the user wants and who it is for",
+ "from_images": "what you see in the screenshots: layout, sections, components, colours (empty string if none)",
+ "screens": [{"name": "Screen name", "purpose": "what the person does there"}],
+ "approach": "2-4 sentences: how you will design it (layout, navigation, components, style)",
+ "questions": [{"question": "a question whose answer changes the design", "options": ["short option", "short option"]}]}
+Ask 3 to 6 questions about things the request leaves open: platform, navigation, which data to show, empty/error states, branding.
+Give each question 2 to 4 short options. Use at most 8 screens. Never invent client names or personal data."""
+
+
+def plan_text(plan: dict) -> str:
+    """The agreed plan, written into the build request."""
+    lines = ["Agreed design plan (follow it):", f"Summary: {plan.get('summary', '')}"]
+    if plan.get("from_images"):
+        lines.append(f"From the screenshots: {plan['from_images']}")
+    screens = [f"{s.get('name', '')} – {s.get('purpose', '')}" for s in plan.get("screens") or [] if isinstance(s, dict)]
+    if screens:
+        lines.append("Screens: " + "; ".join(screens))
+    if plan.get("approach"):
+        lines.append(f"Approach: {plan['approach']}")
+    answers = plan.get("answers") or []
+    qa = [f"- {q.get('question', '')} → {answers[i]}" for i, q in enumerate(plan.get("questions") or []) if i < len(answers) and answers[i].strip()]
+    if qa:
+        lines.append("Answers to your questions:")
+        lines += qa
+    return "\n".join(lines)
+
+
+def clean_plan(data: dict) -> dict:
+    """Keeps only the fields the app shows, with safe types."""
+    def s(v, n=2000):
+        return str(v or "")[:n]
+
+    questions = []
+    for q in (data.get("questions") or [])[:6]:
+        if isinstance(q, dict) and q.get("question"):
+            questions.append({"question": s(q["question"], 300), "options": [s(o, 80) for o in (q.get("options") or [])[:4] if str(o).strip()]})
+        elif isinstance(q, str) and q.strip():
+            questions.append({"question": s(q, 300), "options": []})
+    return {
+        "summary": s(data.get("summary")),
+        "from_images": s(data.get("from_images")),
+        "screens": [{"name": s(x.get("name"), 120), "purpose": s(x.get("purpose"), 300)} for x in (data.get("screens") or [])[:8] if isinstance(x, dict)],
+        "approach": s(data.get("approach")),
+        "questions": questions,
+        "status": "waiting",
+        "answers": [],
+    }
+
+
 def system_prompt(profile: dict | None, project_name: str | None) -> str:
     if not profile or not (profile.get("colors") or profile.get("widgets")):
         return SYSTEM + "- No reference project is selected: use a clean, neutral, professional style."

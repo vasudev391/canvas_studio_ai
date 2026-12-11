@@ -25,6 +25,19 @@ You read software requirement documents (SRS / BRD) and list the app screens the
 Answer ONLY with JSON in this shape:
 {"summary": "one sentence", "screens": [{"code": "S1", "name": "Screen name", "summary": "fields · buttons · validations · where it goes next", "refs": "requirement ids or section"}], "questions": ["what the document does not say"]}
 Use at most 12 screens and 5 questions.''';
+
+  /// Plan first: understand the request before designing anything.
+  static const planSystem = '''
+You are a senior Flutter UI designer at NJ Group. Do not design yet.
+First understand the request: read the user's message, every attached document (SRS / BRD) and every screenshot.
+Answer ONLY with JSON in this shape:
+{"summary": "2-4 sentences: what the user wants and who it is for",
+ "from_images": "what you see in the screenshots: layout, sections, components, colours (empty string if none)",
+ "screens": [{"name": "Screen name", "purpose": "what the person does there"}],
+ "approach": "2-4 sentences: how you will design it (layout, navigation, components, style)",
+ "questions": [{"question": "a question whose answer changes the design", "options": ["short option", "short option"]}]}
+Ask 3 to 6 questions about things the request leaves open: platform, navigation, which data to show, empty/error states, branding.
+Give each question 2 to 4 short options. Use at most 8 screens. Never invent client names or personal data.''';
 }
 
 /// Pulls the HTML document out of a model answer and the text around it.

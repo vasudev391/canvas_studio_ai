@@ -327,6 +327,7 @@ class GenStep {
 
 class ChatMessage {
   const ChatMessage({
+    this.id,
     required this.sender,
     required this.text,
     this.revision,
@@ -334,7 +335,9 @@ class ChatMessage {
     this.steps = const [],
     this.pending = false,
     this.error = false,
+    this.plan,
   });
+  final String? id; // the server's id (needed to approve a plan)
   final Sender sender;
   final String text;
   final String? revision;
@@ -342,8 +345,10 @@ class ChatMessage {
   final List<GenStep> steps;
   final bool pending;
   final bool error;
+  final DesignPlan? plan; // the AI's plan, waiting for approval or approved
 
-  ChatMessage copyWith({String? text, String? revision, List<GenStep>? steps, bool? pending, bool? error}) => ChatMessage(
+  ChatMessage copyWith({String? id, String? text, String? revision, List<GenStep>? steps, bool? pending, bool? error, DesignPlan? plan}) => ChatMessage(
+        id: id ?? this.id,
         sender: sender,
         text: text ?? this.text,
         revision: revision ?? this.revision,
@@ -351,25 +356,126 @@ class ChatMessage {
         steps: steps ?? this.steps,
         pending: pending ?? this.pending,
         error: error ?? this.error,
+        plan: plan ?? this.plan,
       );
 
   Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
         'sender': sender.name,
         'text': text,
         if (revision != null) 'revision': revision,
         'attachments': [for (final a in attachments) a.toJson()],
         'steps': [for (final s in steps) s.label],
         if (error) 'error': true,
+        if (plan != null) 'plan': plan!.toJson(),
       };
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
+        id: j['id']?.toString(),
         sender: _enum(Sender.values, j['sender'], Sender.ai),
         text: j['text'] as String? ?? '',
         revision: j['revision'] as String?,
         attachments: [for (final a in (j['attachments'] as List? ?? const [])) Attachment.fromJson(a as Map<String, dynamic>)],
         steps: [for (final s in _strings(j['steps'])) GenStep(s, done: true)],
         error: j['error'] as bool? ?? false,
+        plan: j['plan'] is Map ? DesignPlan.fromJson(Map<String, dynamic>.from(j['plan'] as Map)) : null,
       );
+}
+
+// ------------------------------------------------------------- Plan first
+
+/// One question the model asks before designing, with tap-to-pick answers.
+class PlanQuestion {
+  const PlanQuestion(this.question, [this.options = const []]);
+  final String question;
+  final List<String> options;
+
+  Map<String, dynamic> toJson() => {'question': question, 'options': options};
+  factory PlanQuestion.fromJson(Object? j) => j is Map
+      ? PlanQuestion(j['question']?.toString() ?? '', [for (final o in (j['options'] as List? ?? const [])) o.toString()])
+      : PlanQuestion(j?.toString() ?? '');
+}
+
+class PlanScreen {
+  const PlanScreen(this.name, this.purpose);
+  final String name;
+  final String purpose;
+  Map<String, dynamic> toJson() => {'name': name, 'purpose': purpose};
+}
+
+enum PlanStatus { waiting, approved }
+
+/// What the model understood before building: nothing is generated until
+/// the person approves it (with answers to [questions]).
+class DesignPlan {
+  const DesignPlan({
+    required this.summary,
+    this.fromImages = '',
+    this.screens = const [],
+    this.approach = '',
+    this.questions = const [],
+    this.status = PlanStatus.waiting,
+    this.answers = const [],
+  });
+  final String summary;
+  final String fromImages; // what it saw in the screenshots
+  final List<PlanScreen> screens;
+  final String approach;
+  final List<PlanQuestion> questions;
+  final PlanStatus status;
+  final List<String> answers; // same order as questions; '' = not answered
+
+  bool get waiting => status == PlanStatus.waiting;
+
+  DesignPlan approved(List<String> answers) => DesignPlan(
+      summary: summary, fromImages: fromImages, screens: screens, approach: approach, questions: questions, status: PlanStatus.approved, answers: answers);
+  DesignPlan reopened() => DesignPlan(summary: summary, fromImages: fromImages, screens: screens, approach: approach, questions: questions);
+
+  Map<String, dynamic> toJson() => {
+        'summary': summary,
+        'from_images': fromImages,
+        'screens': [for (final s in screens) s.toJson()],
+        'approach': approach,
+        'questions': [for (final q in questions) q.toJson()],
+        'status': status.name,
+        'answers': answers,
+      };
+
+  factory DesignPlan.fromJson(Map<String, dynamic> j) => DesignPlan(
+        summary: j['summary']?.toString() ?? '',
+        fromImages: j['from_images']?.toString() ?? '',
+        screens: [
+          for (final s in (j['screens'] as List? ?? const []))
+            if (s is Map) PlanScreen(s['name']?.toString() ?? '', (s['purpose'] ?? s['summary'])?.toString() ?? ''),
+        ],
+        approach: j['approach']?.toString() ?? '',
+        questions: [for (final q in (j['questions'] as List? ?? const [])) PlanQuestion.fromJson(q)].where((q) => q.question.isNotEmpty).take(6).toList(),
+        status: _enum(PlanStatus.values, j['status'], PlanStatus.waiting),
+        answers: _strings(j['answers']),
+      );
+
+  /// The agreed plan, written into the build request (same as the backend).
+  String toPrompt() {
+    final b = StringBuffer('Agreed design plan (follow it):\nSummary: $summary');
+    if (fromImages.isNotEmpty) b.write('\nFrom the screenshots: $fromImages');
+    if (screens.isNotEmpty) b.write('\nScreens: ${screens.map((s) => '${s.name} – ${s.purpose}').join('; ')}');
+    if (approach.isNotEmpty) b.write('\nApproach: $approach');
+    final qa = [
+      for (final (i, q) in questions.indexed)
+        if (i < answers.length && answers[i].trim().isNotEmpty) '- ${q.question} → ${answers[i].trim()}',
+    ];
+    if (qa.isNotEmpty) b.write('\nAnswers to your questions:\n${qa.join('\n')}');
+    return b.toString();
+  }
+}
+
+/// A plan the person approved, sent with the build request.
+class PlanApproval {
+  const PlanApproval({required this.messageId, required this.plan, required this.originalPrompt, this.originalAttachments = const []});
+  final String? messageId; // server mode: the plan message
+  final DesignPlan plan; // with answers
+  final String originalPrompt; // demo mode: rebuilt into the request
+  final List<Attachment> originalAttachments;
 }
 
 /// One saved generation. Never overwritten; restoring makes a new one.
@@ -610,6 +716,7 @@ class LlmProvider {
         kind: kind,
         baseUrl: kind.defaultBaseUrl,
         model: kind == LlmKind.ollama ? 'qwen3:8b' : '',
+        vision: true, // most current Qwen models read images; turn off if yours can't
       );
 
   LlmProvider copyWith({

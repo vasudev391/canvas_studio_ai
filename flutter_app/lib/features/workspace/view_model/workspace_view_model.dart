@@ -98,6 +98,10 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
   void addAttachments(List<Attachment> files) => state = state.copyWith(attachments: [...state.attachments, ...files]);
   void removeAttachment(String id) => state = state.copyWith(attachments: [for (final a in state.attachments) if (a.id != id) a]);
 
+  /// Whether this message should get a plan first: the first request in a
+  /// chat, or any request with files. Small follow-up edits build at once.
+  bool needsPlan(Chat chat, List<Attachment> files) => ref.read(planFirstProvider) && (chat.revisions.isEmpty || files.isNotEmpty);
+
   Future<void> send(String prompt) async {
     var text = prompt.trim();
     final files = state.attachments.where((a) => a.bytes != null).toList();
@@ -105,31 +109,113 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     if ((text.isEmpty && files.isEmpty) || state.generating || chat == null) return;
     if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Build the screen described in the attached file';
 
-    final llm = (await ref.read(aiModelsViewModelProvider.future)).active;
-    if (!ref.mounted) return;
-    if (llm == null) {
-      state = state.copyWith(error: 'No AI model is set up. Add one in Settings → AI model.');
-      return;
-    }
+    final llm = await _llm();
+    if (llm == null) return;
+    final planFirst = needsPlan(chat, files);
 
-    const pending = ChatMessage(sender: Sender.ai, text: '', pending: true);
-    _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.user, text: text, attachments: files), pending]));
+    _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.user, text: text, attachments: files), _pending]));
     state = state.copyWith(generating: true, received: 0, attachments: const [], error: null);
 
-    void setLast(ChatMessage Function(ChatMessage) f) =>
-        _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages.take(c.messages.length - 1), f(c.messages.last)]));
+    if (planFirst) {
+      await _plan(chat, text, files, llm);
+    } else {
+      await _build(ref.read(chatRepositoryProvider).generate(chat: chat, prompt: text, attachments: files, provider: llm));
+    }
+  }
 
+  /// Approves the plan in message [index] and builds the screen from it.
+  /// [answers] follow the plan's questions ('' = not answered).
+  Future<void> approve(int index, List<String> answers) async {
+    final chat = _chat;
+    if (chat == null || state.generating || index >= chat.messages.length) return;
+    final msg = chat.messages[index];
+    final plan = msg.plan;
+    if (plan == null || !plan.waiting) return;
+    final llm = await _llm();
+    if (llm == null) return;
+    // The request the plan was made for, and its files.
+    final original = chat.messages.take(index).lastWhere((m) => m.sender == Sender.user, orElse: () => const ChatMessage(sender: Sender.user, text: ''));
+    final agreed = plan.approved(answers);
+    final summary = [
+      'Approved the plan. Build it.',
+      for (final (i, q) in plan.questions.indexed)
+        if (i < answers.length && answers[i].trim().isNotEmpty) '• ${q.question} ${answers[i].trim()}',
+    ].join('\n');
+
+    _chats.modify(chatId, (c) => c.copyWith(messages: [
+          for (final (i, m) in c.messages.indexed) i == index ? m.copyWith(plan: agreed) : m,
+          ChatMessage(sender: Sender.user, text: summary),
+          _pending,
+        ]));
+    state = state.copyWith(generating: true, received: 0, error: null);
+    final ok = await _build(ref.read(chatRepositoryProvider).generate(
+          chat: chat,
+          prompt: '',
+          provider: llm,
+          approval: PlanApproval(messageId: msg.id, plan: agreed, originalPrompt: original.text, originalAttachments: original.attachments.where((a) => a.bytes != null || a.text != null).toList()),
+        ));
+    if (!ok && ref.mounted) {
+      // Let them approve again.
+      _chats.modify(chatId, (c) => c.copyWith(messages: [for (final (i, m) in c.messages.indexed) i == index ? m.copyWith(plan: plan.reopened()) : m]));
+      await _chats.persist(chatId);
+    }
+  }
+
+  static const _pending = ChatMessage(sender: Sender.ai, text: '', pending: true);
+
+  Future<LlmProvider?> _llm() async {
+    final llm = (await ref.read(aiModelsViewModelProvider.future)).active;
+    if (!ref.mounted) return null;
+    if (llm == null) state = state.copyWith(error: 'No AI model is set up. Add one in Settings → AI model.');
+    return llm;
+  }
+
+  void _setLast(ChatMessage Function(ChatMessage) f) =>
+      _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages.take(c.messages.length - 1), f(c.messages.last)]));
+
+  void _step(String label) => _setLast((m) => m.copyWith(steps: [...m.steps.map((s) => s.finished()), GenStep(label)]));
+
+  void _failed(Object e) {
+    // Over a limit, the message already says what happened and what to do.
+    final text = e is LimitReached ? e.message : 'That didn’t work: ${e is ApiException ? e.message : e}';
+    _setLast((m) => m.copyWith(text: text, pending: false, error: true, steps: m.steps.map((s) => s.finished()).toList()));
+    state = state.copyWith(error: e is ApiException ? e.message : e.toString());
+  }
+
+  Future<void> _finish() async {
+    if (!ref.mounted) return;
+    state = state.copyWith(generating: false);
+    ref.invalidate(myUsageProvider);
+    await _chats.persist(chatId);
+  }
+
+  Future<void> _plan(Chat chat, String text, List<Attachment> files, LlmProvider llm) async {
     try {
-      final stream = ref.read(chatRepositoryProvider).generate(chat: chat, prompt: text, attachments: files, provider: llm);
+      if (files.isNotEmpty) _step('Read ${files.length} file${files.length == 1 ? '' : 's'}');
+      if (files.any((f) => f.kind == AttachmentKind.image) && !llm.vision) _step('Images skipped: ${llm.name} is not set to read images');
+      _step('Asked ${llm.name} for a plan and questions');
+      final (id, plan) = await ref.read(chatRepositoryProvider).plan(chat: chat, prompt: text, attachments: files, provider: llm);
+      if (!ref.mounted) return;
+      _setLast((m) => m.copyWith(id: id, text: plan.summary, plan: plan, pending: false, steps: m.steps.map((s) => s.finished()).toList()));
+    } catch (e) {
+      if (ref.mounted) _failed(e);
+    } finally {
+      await _finish();
+    }
+  }
+
+  /// Streams a build into the last (pending) message. Returns whether it worked.
+  Future<bool> _build(Stream<GenerationEvent> stream) async {
+    try {
       await for (final e in stream) {
-        if (!ref.mounted) return;
+        if (!ref.mounted) return false;
         if (e.received != null) {
           state = state.copyWith(received: e.received);
         } else if (!e.isDone) {
-          setLast((m) => m.copyWith(steps: [...m.steps.map((s) => s.finished()), GenStep(e.step!)]));
+          _step(e.step!);
         } else {
           final rev = e.revision;
-          setLast((m) => m.copyWith(text: e.reply, revision: rev?.id, steps: m.steps.map((s) => s.finished()).toList(), pending: false));
+          _setLast((m) => m.copyWith(text: e.reply, revision: rev?.id, steps: m.steps.map((s) => s.finished()).toList(), pending: false));
           _chats.modify(chatId, (c) => c.copyWith(
                 revisions: rev == null || c.revisions.any((r) => r.id == rev.id) ? c.revisions : [...c.revisions, rev],
                 updated: DateTime.now(),
@@ -137,18 +223,12 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
           state = state.copyWith(viewingRevisionId: null);
         }
       }
+      return true;
     } catch (e) {
-      if (!ref.mounted) return;
-      // Over a limit, the message already says what happened and what to do.
-      final text = e is LimitReached ? e.message : 'That didn’t work: ${e is ApiException ? e.message : e}';
-      setLast((m) => m.copyWith(text: text, pending: false, error: true, steps: m.steps.map((s) => s.finished()).toList()));
-      state = state.copyWith(error: e is ApiException ? e.message : e.toString());
+      if (ref.mounted) _failed(e);
+      return false;
     } finally {
-      if (ref.mounted) {
-        state = state.copyWith(generating: false);
-        ref.invalidate(myUsageProvider);
-        await _chats.persist(chatId);
-      }
+      await _finish();
     }
   }
 
@@ -174,6 +254,16 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
 
   Future<void> regenerate() => send('Make a different version of the last change');
 }
+
+/// Plan first: ask the model for a summary and questions, and build only
+/// after approval. On by default; the switch is in the chat composer.
+class PlanFirstViewModel extends Notifier<bool> {
+  @override
+  bool build() => true;
+  void set(bool on) => state = on;
+}
+
+final planFirstProvider = NotifierProvider<PlanFirstViewModel, bool>(PlanFirstViewModel.new);
 
 final workspaceViewModelProvider = NotifierProvider.family<WorkspaceViewModel, WorkspaceState, String>(WorkspaceViewModel.new);
 
