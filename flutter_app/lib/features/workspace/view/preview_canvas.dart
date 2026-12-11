@@ -132,55 +132,67 @@ class PreviewCanvas extends ConsumerWidget {
       child: LayoutBuilder(builder: (context, box) {
         final dev = settings.device.size;
         final showChrome = box.maxWidth > 520;
-        final availW = box.maxWidth - (showChrome ? 96 : 24);
-        final availH = box.maxHeight - (showChrome ? 72 : 24);
+        // Room for the dimension lines (left and top) and a margin all round.
+        final padL = showChrome ? 40.0 : 12.0, padT = showChrome ? 32.0 : 12.0, pad = showChrome ? 24.0 : 12.0;
+        final availW = math.max(1.0, box.maxWidth - padL - pad);
+        final availH = math.max(1.0, box.maxHeight - padT - pad);
         final fit = math.min(1.0, math.min(availW / dev.width, availH / dev.height));
         final scale = (fit * settings.zoom).clamp(0.2, 2.0);
+        final w = dev.width * scale, h = dev.height * scale;
         final viewingOld = shown != null && shown.id != chat?.current?.id;
+        final labels = showChrome && w >= 90 && h >= 90;
 
-        return Stack(children: [
-          Center(
-            // OverflowBox keeps the device at its real size; AnimatedScale
-            // then shrinks it to fit, so the page lays out as on that device.
-            child: OverflowBox(
-              maxWidth: double.infinity,
-              maxHeight: double.infinity,
-              child: AnimatedScale(
-                scale: scale,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutCubic,
-                  width: dev.width,
-                  height: dev.height,
-                  child: Stack(clipBehavior: Clip.none, children: [
-                    if (showChrome) ...[
-                      Positioned(left: 0, right: 0, top: -24, child: _Dimension('${dev.width.round()} px', horizontal: true, color: c.reference)),
-                      Positioned(top: 0, bottom: 0, left: -32, child: _Dimension('${dev.height.round()} px', horizontal: false, color: c.reference)),
-                    ],
-                    Positioned.fill(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(settings.device == PreviewDevice.mobile ? 28 : 10),
-                          border: Border.all(color: const Color(0xFF23272D), width: 6),
-                          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 12))],
+        // The device lays out at its real size (so the page renders as on that
+        // device), then FittedBox scales it. The board is at least as big as
+        // the canvas; zoomed in further, it scrolls instead of spilling over
+        // the toolbar and chat panel.
+        final board = SizedBox(
+          width: math.max(box.maxWidth, w + padL + pad),
+          height: math.max(box.maxHeight, h + padT + pad),
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(padL, padT, pad, pad),
+              child: SizedBox(
+                width: w,
+                height: h,
+                child: Stack(clipBehavior: Clip.none, children: [
+                  if (labels) ...[
+                    Positioned(left: 0, right: 0, top: -24, child: _Dimension('${dev.width.round()} px', horizontal: true, color: c.reference)),
+                    Positioned(top: 0, bottom: 0, left: -32, child: _Dimension('${dev.height.round()} px', horizontal: false, color: c.reference)),
+                  ],
+                  Positioned.fill(
+                    child: FittedBox(
+                      fit: BoxFit.fill,
+                      child: SizedBox(
+                        width: dev.width,
+                        height: dev.height,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(settings.device == PreviewDevice.mobile ? 28 : 10),
+                            border: Border.all(color: const Color(0xFF23272D), width: 6),
+                            boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 12))],
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: shown == null
+                              ? _EmptyPreview(generating: ws.generating, received: ws.received)
+                              : Stack(children: [
+                                  Positioned.fill(child: HtmlPreview(html: shown.html)),
+                                  Positioned.fill(child: CommentPinsLayer(chatId: chatId, revisionId: shown.id)),
+                                ]),
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: shown == null
-                            ? _EmptyPreview(generating: ws.generating, received: ws.received)
-                            : Stack(children: [
-                                Positioned.fill(child: HtmlPreview(html: shown.html)),
-                                Positioned.fill(child: CommentPinsLayer(chatId: chatId, revisionId: shown.id)),
-                              ]),
                       ),
                     ),
-                  ]),
-                ),
+                  ),
+                ]),
               ),
             ),
           ),
+        );
+
+        return ClipRect(
+          child: Stack(children: [
+          Positioned.fill(child: _ZoomScroll(child: board)),
           if (ws.generating) Positioned(top: 0, left: 0, right: 0, child: LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent)),
           if (ws.generating && shown != null)
             Positioned(
@@ -206,11 +218,46 @@ class PreviewCanvas extends ConsumerWidget {
                 ]),
               ),
             ),
-          if (box.maxWidth > 760 && chat != null && shown != null) Positioned(right: 16, bottom: 16, child: TitleBlock(chat: chat, revision: shown)),
-        ]);
+          if (box.maxWidth > 760 && chat != null && shown != null && settings.zoom <= 1) Positioned(right: 16, bottom: 16, child: TitleBlock(chat: chat, revision: shown)),
+        ]),
+        );
       }),
     );
   }
+}
+
+/// Scrolls the drafting board both ways when the device is zoomed past the
+/// canvas. Its own controllers, so the scrollbars belong to this view only.
+class _ZoomScroll extends StatefulWidget {
+  const _ZoomScroll({required this.child});
+  final Widget child;
+  @override
+  State<_ZoomScroll> createState() => _ZoomScrollState();
+}
+
+class _ZoomScrollState extends State<_ZoomScroll> {
+  final _h = ScrollController();
+  final _v = ScrollController();
+
+  @override
+  void dispose() {
+    _h.dispose();
+    _v.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+        controller: _v,
+        child: SingleChildScrollView(
+          controller: _v,
+          child: Scrollbar(
+            controller: _h,
+            notificationPredicate: (n) => n.depth == 0,
+            child: SingleChildScrollView(controller: _h, scrollDirection: Axis.horizontal, child: widget.child),
+          ),
+        ),
+      );
 }
 
 class _EmptyPreview extends StatelessWidget {

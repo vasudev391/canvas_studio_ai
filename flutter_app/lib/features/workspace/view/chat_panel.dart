@@ -61,13 +61,20 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
           padding: const EdgeInsets.only(left: 8, right: 6),
           decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
           child: Row(children: [
-            for (final t in _Tab.values)
-              _TabButton(
-                label: switch (t) { _Tab.chat => 'Chat', _Tab.code => 'Code', _Tab.files => 'Files', _Tab.comments => openComments == 0 ? 'Comments' : 'Comments $openComments' },
-                on: tab == t,
-                onTap: () => setState(() => tab = t),
+            // Scrolls sideways if the panel is too narrow for every tab.
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  for (final t in _Tab.values)
+                    _TabButton(
+                      label: switch (t) { _Tab.chat => 'Chat', _Tab.code => 'Code', _Tab.files => 'Files', _Tab.comments => openComments == 0 ? 'Comments' : 'Comments $openComments' },
+                      on: tab == t,
+                      onTap: () => setState(() => tab = t),
+                    ),
+                ]),
               ),
-            const Spacer(),
+            ),
             if (widget.onSent == null) StudioIconButton(icon: Icons.keyboard_double_arrow_right, tooltip: 'Collapse chat panel', size: 30, onPressed: ref.read(previewSettingsProvider.notifier).toggleChatPanel),
           ]),
         ),
