@@ -43,7 +43,7 @@ class AdminShell extends ConsumerWidget {
             margin: const EdgeInsets.only(left: 8),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
             decoration: BoxDecoration(color: c.warning, borderRadius: BorderRadius.circular(10)),
-            child: Text('$pending', semanticsLabel: '$pending waiting for approval', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.onAccent)),
+            child: Text('$pending', semanticsLabel: '$pending waiting for approval', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.onAccent)),
           );
 
     final header = Container(
@@ -77,7 +77,7 @@ class AdminShell extends ConsumerWidget {
               const SizedBox(width: 8),
               Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text(user.name, style: const TextStyle(fontSize: 12)),
-                Text(user.role.label, style: TextStyle(fontSize: 11, color: c.text3)),
+                Text(user.role.label, style: TextStyle(fontSize: 12, color: c.text3)),
               ]),
             ]),
           ),

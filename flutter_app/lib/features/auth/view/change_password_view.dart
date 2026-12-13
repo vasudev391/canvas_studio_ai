@@ -7,12 +7,17 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../view_model/session_view_model.dart';
 
+/// Hidden for the rest of this session once the person closes the banner.
+final _bannerClosed = ValueNotifier(false);
+
 /// Shown on every page until a default or reset password is changed.
 class PasswordBanner extends ConsumerWidget {
   const PasswordBanner({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final must = ref.watch(sessionViewModelProvider.select((s) => s.user?.mustChangePassword ?? false));
+  Widget build(BuildContext context, WidgetRef ref) => ValueListenableBuilder(valueListenable: _bannerClosed, builder: (context, closed, _) => _build(context, ref, closed));
+
+  Widget _build(BuildContext context, WidgetRef ref, bool closed) {
+    final must = !closed && ref.watch(sessionViewModelProvider.select((s) => s.user?.mustChangePassword ?? false));
     final c = StudioColors.of(context);
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),
@@ -22,10 +27,15 @@ class PasswordBanner extends ConsumerWidget {
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               color: c.warning.withAlpha(28),
-              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 6, children: [
-                Icon(Icons.key_outlined, size: 16, color: c.warning),
-                Text("Change your password — you're using the one you were given.", style: TextStyle(fontSize: 13, color: c.text)),
-                StudioButton(label: 'Change password', dense: true, onPressed: () => context.push(Routes.changePassword)),
+              child: Row(children: [
+                Expanded(
+                  child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 6, children: [
+                    Icon(Icons.key_outlined, size: 16, color: c.warning),
+                    Text("Change your password — you're using the one you were given.", style: TextStyle(fontSize: 13, color: c.text)),
+                    StudioButton(label: 'Change password', dense: true, onPressed: () => context.push(Routes.changePassword)),
+                  ]),
+                ),
+                StudioIconButton(icon: Icons.close, tooltip: 'Remind me later', onPressed: () => _bannerClosed.value = true),
               ]),
             ),
     );

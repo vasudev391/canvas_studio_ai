@@ -236,7 +236,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
                       if (hasImages && llm != null && !llm.vision)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
-                          child: Text('${llm.name} is not set to read images. Turn on “Reads images” in its settings if the model supports it.', style: TextStyle(fontSize: 11, color: c.warning)),
+                          child: Text('${llm.name} is not set to read images. Turn on “Reads images” in its settings if the model supports it.', style: TextStyle(fontSize: 12, color: c.warning)),
                         ),
                     ]),
                   ),

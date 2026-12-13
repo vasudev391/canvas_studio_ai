@@ -85,7 +85,7 @@ class CommentPinsLayer extends ConsumerWidget {
             ),
           ),
         for (final p in pins)
-          dot(Offset(p.x!, p.y!), Tooltip(message: '${p.authorName}: ${p.body}', child: Text('${numbers[p.id]}', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)))),
+          dot(Offset(p.x!, p.y!), Tooltip(message: '${p.authorName}: ${p.body}', child: Text('${numbers[p.id]}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)))),
         if (draft.at != null) dot(draft.at!, const Icon(Icons.add, size: 14, color: Colors.white), color: c.warning),
       ]);
     });
@@ -397,7 +397,7 @@ class _CommentBody extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                   decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(8)),
-                  child: Text('#$number', style: TextStyle(fontSize: 10, color: c.onAccent, fontWeight: FontWeight.w700)),
+                  child: Text('#$number', style: TextStyle(fontSize: 11, color: c.onAccent, fontWeight: FontWeight.w700)),
                 ),
               if (cm.resolved && showRevision) Text('RESOLVED', style: mono(context, size: 10, color: c.success)),
             ]),

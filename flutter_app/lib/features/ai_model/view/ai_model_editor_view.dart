@@ -247,7 +247,7 @@ class _EditorState extends ConsumerState<_Editor> {
         _Temp(label: 'Clarifying questions', value: d.tempQuestions, onChanged: (v) => vm.edit((p) => p.copyWith(tempQuestions: v))),
         _Temp(label: 'HTML prototype', value: d.tempHtml, onChanged: (v) => vm.edit((p) => p.copyWith(tempHtml: v))),
         _Temp(label: 'HTML → Flutter code', value: d.tempFlutter, onChanged: (v) => vm.edit((p) => p.copyWith(tempFlutter: v))),
-        Text('Lower = more predictable. Keep code generation low.', style: TextStyle(fontSize: 11, color: c.text3)),
+        Text('Lower = more predictable. Keep code generation low.', style: TextStyle(fontSize: 12, color: c.text3)),
         const SizedBox(height: 16),
         Row(children: [
           Expanded(child: Text('Reasoning effort', style: TextStyle(color: c.text2))),

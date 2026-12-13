@@ -188,7 +188,7 @@ class _Header extends ConsumerWidget {
             constraints: const BoxConstraints(maxWidth: 280),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(chat.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(shared.permission == SharePermission.owner ? 'Your chat' : 'from ${shared.ownerName}', style: TextStyle(fontSize: 11, color: c.text3)),
+              Text(shared.permission == SharePermission.owner ? 'Your chat' : 'from ${shared.ownerName}', style: TextStyle(fontSize: 12, color: c.text3)),
             ]),
           ),
           const SizedBox(width: 12),

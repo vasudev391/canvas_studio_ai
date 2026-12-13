@@ -136,7 +136,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(user.name, style: const TextStyle(fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
-                        Text(user.department, style: TextStyle(fontSize: 11, color: c.text3), overflow: TextOverflow.ellipsis),
+                        Text(user.department, style: TextStyle(fontSize: 12, color: c.text3), overflow: TextOverflow.ellipsis),
                       ]),
                     ),
                   ]),
