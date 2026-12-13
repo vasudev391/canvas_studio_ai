@@ -54,7 +54,7 @@ ThemeData buildStudioTheme(Brightness brightness) {
       backgroundColor: c.bg1,
       indicatorColor: c.accentTint,
       height: 64,
-      labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11, color: c.text2)),
+      labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12, color: c.text2)),
     ),
     checkboxTheme: CheckboxThemeData(
       fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? c.accent : Colors.transparent),

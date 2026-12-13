@@ -55,7 +55,7 @@ class StudioColors extends ThemeExtension<StudioColors> {
     lineStrong: Color(0xFF3A4048),
     text: Color(0xFFE8E4DA),
     text2: Color(0xFFA3A9B1),
-    text3: Color(0xFF858C95),
+    text3: Color(0xFF9AA1AA),
     accent: Color(0xFFFF6B3D),
     onAccent: Color(0xFF14171B),
     reference: Color(0xFF6CB4E0),

@@ -90,7 +90,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
             Expanded(
               child: Text(
                 p.questions.isEmpty ? 'Not right? Reply below and I’ll plan again.' : '$answered of ${p.questions.length} answered. Not right? Reply below and I’ll plan again.',
-                style: TextStyle(fontSize: 11, color: c.text3, height: 1.4),
+                style: TextStyle(fontSize: 12, color: c.text3, height: 1.4),
               ),
             ),
             const SizedBox(width: 10),
