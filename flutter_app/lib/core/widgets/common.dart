@@ -361,7 +361,7 @@ class PageBody extends StatelessWidget {
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(pad, pad * 0.8, pad, pad),
           child: Align(
-            alignment: Alignment.topLeft,
+            alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxWidth),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),

@@ -246,7 +246,7 @@ class _TracePainter extends CustomPainter {
     }
     final tp = TextPainter(textDirection: TextDirection.ltr);
     void label0(String s, Offset o, Color col) {
-      tp.text = TextSpan(text: s, style: TextStyle(fontFamily: kMono, fontFamilyFallback: kMonoFallback, fontSize: 11, color: col));
+      tp.text = TextSpan(text: s, style: TextStyle(fontFamily: kMono, fontFamilyFallback: kMonoFallback, fontSize: 12, color: col));
       tp.layout();
       tp.paint(canvas, o);
     }
