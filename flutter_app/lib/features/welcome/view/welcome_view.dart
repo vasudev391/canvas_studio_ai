@@ -114,7 +114,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
                     child: TextField(
                       controller: _prompt,
                       autofocus: true,
-                      minLines: 5,
+                      minLines: variant == HomeVariant.launchpad ? 3 : 5,
                       maxLines: 10,
                       style: const TextStyle(fontSize: 16, height: 1.6),
                       decoration: InputDecoration(
@@ -167,7 +167,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
     final notice = noModel ? _ModelNotice(onSetUp: () => context.go(Routes.aiModels)) : null;
 
     final chips = Wrap(spacing: 8, runSpacing: 8, alignment: variant == HomeVariant.launchpad ? WrapAlignment.center : WrapAlignment.start, children: [
-      for (final e in _examples)
+      for (final e in _examples.take(4))
         ActionChip(
           avatar: Icon(e.icon, size: 16, color: c.text2),
           label: Text(e.name, style: TextStyle(fontSize: 13, color: c.text2)),
@@ -240,22 +240,49 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
           }),
         ]);
       case HomeVariant.launchpad:
-        return PageBody(maxWidth: 900, children: [
-          SizedBox(height: h > 800 ? h * 0.1 : 16),
-          Center(child: greeting),
-          const SizedBox(height: 12),
-          title,
-          const SizedBox(height: 8),
-          Text('Describe it, upload a screenshot or an SRS. You approve a plan, then get a working screen.',
-              textAlign: TextAlign.center, style: TextStyle(fontSize: 15, color: c.text2)),
-          const SizedBox(height: 26),
+        final sub = Text('Describe it, upload a screenshot or an SRS. Approve the plan, get a working screen.', style: TextStyle(fontSize: 15, color: c.text2));
+        return PageBody(maxWidth: 1440, children: [
+          SizedBox(height: h > 800 ? 24 : 8),
+          LayoutBuilder(builder: (context, box) {
+            final head = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [greeting, const SizedBox(height: 8), title, const SizedBox(height: 6), sub]);
+            if (box.maxWidth < 1000) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [head, const SizedBox(height: 16), const _StepStrip()]);
+            return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Expanded(child: head), const SizedBox(width: 24), const _StepStrip()]);
+          }),
+          const SizedBox(height: 20),
           if (notice != null) ...[notice, const SizedBox(height: 12)],
           input,
+          const SizedBox(height: 28),
+          Row(children: [
+            const Expanded(child: MonoLabel('Start from an example')),
+            Text('Click one to fill in the request', style: TextStyle(fontSize: 12, color: c.text3)),
+          ]),
+          const SizedBox(height: 12),
+          _ExampleGrid(onPick: useExample, wide: true),
           const SizedBox(height: 32),
-          const Center(child: MonoLabel('Or start from an example')),
-          const SizedBox(height: 14),
-          _ExampleGrid(onPick: useExample),
-          if (lists.isNotEmpty) ...[const SizedBox(height: 40), ..._spaced(lists, 28)],
+          LayoutBuilder(builder: (context, box) {
+            final left = _Panel(
+              title: 'Recent chats',
+              action: ('All chats', () => context.go(Routes.history)),
+              emptyIcon: Icons.chat_bubble_outline,
+              empty: 'No chats yet. Your first request starts one.',
+              rows: [
+                for (final ch in liveChats.take(5))
+                  (null, ch.title, ch.current == null ? timeAgo(ch.updated) : 'REV ${ch.current!.id} · ${timeAgo(ch.updated)}', () => context.go(Routes.chat(ch.id))),
+              ],
+            );
+            final right = _Panel(
+              title: 'Reference projects',
+              action: ('Import', () => context.go(Routes.projects)),
+              emptyIcon: Icons.folder_open_outlined,
+              empty: 'Import your Flutter project so new screens use its colours and widgets.',
+              emptyButton: ('Import a project', () => context.go(Routes.projects)),
+              rows: [
+                for (final p in projectList) (Diamond(active: p.id == active?.id), p.name, '${p.widgetCount} widgets', () => context.go(Routes.analysis(p.id))),
+              ],
+            );
+            if (box.maxWidth < 760) return Column(children: [left, const SizedBox(height: 16), right]);
+            return IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: left), const SizedBox(width: 16), Expanded(child: right)]));
+          }),
         ]);
     }
   }
@@ -284,12 +311,20 @@ class _Example {
 const _examples = [
   _Example('Login with OTP', 'Phone number, 6-digit code, resend timer', Icons.lock_outline,
       'A login screen with OTP: phone number field, Send OTP button, then a 6-digit code entry with a resend timer and an error state for a wrong code.'),
-  _Example('SIP calculator', 'Monthly amount, years, return, growth chart', Icons.calculate_outlined,
+  _Example('SIP calculator', 'Amount, years, return, growth chart', Icons.calculate_outlined,
       'A SIP calculator: monthly amount, number of years and expected return as sliders, with the invested amount, gains and total value, and a growth chart.'),
   _Example('Transaction history', 'Filters by date, type and amount', Icons.receipt_long_outlined,
       'A transaction history screen: list grouped by date, filters for date range, type and amount, a search box and an empty state.'),
   _Example('Goal planner', 'Target amount, date and monthly saving', Icons.flag_outlined,
       'A goal planner: pick a goal, set the target amount and date, and see the monthly saving needed with a progress ring.'),
+  _Example('Portfolio dashboard', 'Total value, day change, holdings list', Icons.pie_chart_outline,
+      'A portfolio dashboard: total value and day change at the top, an allocation donut, and a holdings list with gain or loss per fund.'),
+  _Example('KYC onboarding', 'PAN, Aadhaar, selfie, 4 steps', Icons.badge_outlined,
+      'A 4-step KYC onboarding flow: PAN, Aadhaar with OTP, selfie capture and review, with a progress bar and clear error messages.'),
+  _Example('Fund details', 'NAV chart, returns, risk, Invest button', Icons.show_chart,
+      'A mutual fund details screen: NAV chart with 1M/1Y/5Y tabs, returns, risk level, fund manager, expense ratio and a sticky Invest button.'),
+  _Example('Bill payments', 'Billers, saved cards, payment status', Icons.payments_outlined,
+      'A bill payments screen: categories of billers, saved billers, amount due, pay with a saved card and a success or failure status.'),
 ];
 
 class _ModelNotice extends StatelessWidget {
@@ -392,10 +427,9 @@ class _ExampleCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(e.name, style: const TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
-                Text(e.detail, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: c.text2)),
+                Text(e.detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: c.text2)),
               ]),
             ),
-            Icon(Icons.arrow_forward, size: 16, color: c.text3),
           ]),
         ),
       ),
@@ -410,19 +444,20 @@ class _ExamplePanel extends StatelessWidget {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const MonoLabel('Start from an example'),
         const SizedBox(height: 12),
-        for (final e in _examples) Padding(padding: const EdgeInsets.only(bottom: 10), child: _ExampleCard(e: e, onTap: () => onPick(e))),
+        for (final e in _examples.take(4)) Padding(padding: const EdgeInsets.only(bottom: 10), child: _ExampleCard(e: e, onTap: () => onPick(e))),
       ]);
 }
 
 class _ExampleGrid extends StatelessWidget {
-  const _ExampleGrid({required this.onPick});
+  const _ExampleGrid({required this.onPick, this.wide = false});
   final void Function(_Example) onPick;
+  final bool wide;
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final cols = box.maxWidth >= 640 ? 2 : 1;
+        final cols = wide && box.maxWidth >= 900 ? 4 : box.maxWidth >= 560 ? 2 : 1;
         final w = (box.maxWidth - 12 * (cols - 1)) / cols;
         return Wrap(spacing: 12, runSpacing: 12, children: [
-          for (final e in _examples) SizedBox(width: w, child: _ExampleCard(e: e, onTap: () => onPick(e))),
+          for (final e in wide ? _examples : _examples.take(4)) SizedBox(width: w, child: _ExampleCard(e: e, onTap: () => onPick(e))),
         ]);
       });
 }
@@ -584,5 +619,87 @@ class _RecentList extends StatelessWidget {
           ),
         ),
     ]);
+  }
+}
+
+/// Describe → Approve → Get the screen, on one line.
+class _StepStrip extends StatelessWidget {
+  const _StepStrip();
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    const steps = ['Describe', 'Approve the plan', 'Get the screen'];
+    return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      for (final (i, s) in steps.indexed) ...[
+        if (i > 0) Icon(Icons.arrow_forward, size: 14, color: c.text3),
+        Container(
+          padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
+          decoration: BoxDecoration(color: c.bg1, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(20)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 22,
+              height: 22,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: c.accent.withAlpha(30), shape: BoxShape.circle),
+              child: Text('${i + 1}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.accent)),
+            ),
+            const SizedBox(width: 8),
+            Text(s, style: TextStyle(fontSize: 13, color: c.text2)),
+          ]),
+        ),
+      ],
+    ]);
+  }
+}
+
+/// A bordered list with a title, or a friendly empty state when there is nothing in it.
+class _Panel extends StatelessWidget {
+  const _Panel({required this.title, required this.action, required this.rows, required this.empty, required this.emptyIcon, this.emptyButton});
+  final String title;
+  final (String, VoidCallback) action;
+  final List<(Widget?, String, String, VoidCallback)> rows;
+  final String empty;
+  final IconData emptyIcon;
+  final (String, VoidCallback)? emptyButton;
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    return Container(
+      decoration: BoxDecoration(color: c.bg1, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+          child: Row(children: [
+            Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+            StudioButton(label: action.$1, dense: true, kind: BtnKind.ghost, onPressed: action.$2),
+          ]),
+        ),
+        if (rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
+            child: Row(children: [
+              Icon(emptyIcon, size: 28, color: c.text3),
+              const SizedBox(width: 14),
+              Expanded(child: Text(empty, style: TextStyle(fontSize: 14, height: 1.5, color: c.text2))),
+              if (emptyButton != null) ...[const SizedBox(width: 12), StudioButton(label: emptyButton!.$1, dense: true, onPressed: emptyButton!.$2)],
+            ]),
+          ),
+        for (final r in rows)
+          InkWell(
+            onTap: r.$4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line.withAlpha(140)))),
+              child: Row(children: [
+                if (r.$1 != null) ...[r.$1!, const SizedBox(width: 12)],
+                Expanded(child: Text(r.$2, overflow: TextOverflow.ellipsis)),
+                Text(r.$3, style: mono(context, size: 11, color: c.text3)),
+              ]),
+            ),
+          ),
+      ]),
+    );
   }
 }
