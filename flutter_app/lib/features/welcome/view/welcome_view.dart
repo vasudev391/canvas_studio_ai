@@ -26,6 +26,7 @@ class WelcomeView extends ConsumerStatefulWidget {
 
 class _WelcomeViewState extends ConsumerState<WelcomeView> {
   final _prompt = TextEditingController();
+  String _category = 'All';
 
   @override
   void initState() {
@@ -114,7 +115,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
                     child: TextField(
                       controller: _prompt,
                       autofocus: true,
-                      minLines: variant == HomeVariant.launchpad ? 3 : 5,
+                      minLines: switch (variant) { HomeVariant.launchpad => 3, HomeVariant.command => 9, HomeVariant.gallery => 2, _ => 5 },
                       maxLines: 10,
                       style: const TextStyle(fontSize: 16, height: 1.6),
                       decoration: InputDecoration(
@@ -284,8 +285,106 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
             return IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: left), const SizedBox(width: 16), Expanded(child: right)]));
           }),
         ]);
+      case HomeVariant.command:
+        final sub = Text('Describe it, upload a screenshot or an SRS. Approve the plan, get a working screen.', style: TextStyle(fontSize: 15, color: c.text2));
+        return PageBody(maxWidth: 1440, children: [
+          SizedBox(height: h > 800 ? 24 : 8),
+          LayoutBuilder(builder: (context, box) {
+            final main = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              greeting,
+              const SizedBox(height: 8),
+              title,
+              const SizedBox(height: 6),
+              sub,
+              const SizedBox(height: 18),
+              if (notice != null) ...[notice, const SizedBox(height: 12)],
+              input,
+              const SizedBox(height: 16),
+              const _StepStrip(),
+              const SizedBox(height: 20),
+              _panel(context, recent: false, rows: liveChats, projectList: projectList, active: active),
+            ]);
+            final side = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _ExampleList(onPick: useExample),
+              const SizedBox(height: 16),
+              _panel(context, recent: true, rows: liveChats, projectList: projectList, active: active),
+            ]);
+            if (box.maxWidth < 1000) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [main, const SizedBox(height: 24), side]);
+            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(flex: 7, child: main),
+              const SizedBox(width: 24),
+              Expanded(flex: 4, child: side),
+            ]);
+          }),
+        ]);
+      case HomeVariant.gallery:
+        final cats = ['All', ...{for (final e in _examples) e.category}];
+        final shown = [for (final e in _examples) if (_category == 'All' || e.category == _category) e];
+        return PageBody(maxWidth: 1440, children: [
+          SizedBox(height: h > 800 ? 20 : 8),
+          LayoutBuilder(builder: (context, box) {
+            final head = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [greeting, const SizedBox(height: 8), title]);
+            if (box.maxWidth < 1000) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [head, const SizedBox(height: 12), const _StepStrip()]);
+            return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Expanded(child: head), const SizedBox(width: 24), const _StepStrip()]);
+          }),
+          const SizedBox(height: 16),
+          if (notice != null) ...[notice, const SizedBox(height: 12)],
+          input,
+          const SizedBox(height: 24),
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            const Padding(padding: EdgeInsets.only(right: 6), child: Text('Templates', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+            for (final k in cats)
+              ChoiceChip(
+                label: Text(k, style: TextStyle(fontSize: 13, color: _category == k ? c.onAccent : c.text2)),
+                selected: _category == k,
+                showCheckmark: false,
+                selectedColor: c.accent,
+                backgroundColor: Colors.transparent,
+                side: BorderSide(color: _category == k ? c.accent : c.lineStrong),
+                shape: const StadiumBorder(),
+                onSelected: (_) => setState(() => _category = k),
+              ),
+          ]),
+          const SizedBox(height: 14),
+          LayoutBuilder(builder: (context, box) {
+            final cols = box.maxWidth >= 1100 ? 4 : box.maxWidth >= 720 ? 3 : box.maxWidth >= 480 ? 2 : 1;
+            final w = (box.maxWidth - 14 * (cols - 1)) / cols;
+            return Wrap(spacing: 14, runSpacing: 14, children: [
+              for (final e in shown) SizedBox(width: w, child: _TemplateCard(e: e, index: _examples.indexOf(e), onTap: () => useExample(e))),
+            ]);
+          }),
+          const SizedBox(height: 28),
+          LayoutBuilder(builder: (context, box) {
+            final left = _panel(context, recent: true, rows: liveChats, projectList: projectList, active: active);
+            final right = _panel(context, recent: false, rows: liveChats, projectList: projectList, active: active);
+            if (box.maxWidth < 760) return Column(children: [left, const SizedBox(height: 16), right]);
+            return IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: left), const SizedBox(width: 16), Expanded(child: right)]));
+          }),
+        ]);
     }
   }
+
+  Widget _panel(BuildContext context, {required bool recent, required List<Chat> rows, required List<ReferenceProject> projectList, ReferenceProject? active}) => recent
+      ? _Panel(
+          title: 'Recent chats',
+          action: ('All chats', () => context.go(Routes.history)),
+          emptyIcon: Icons.chat_bubble_outline,
+          empty: 'No chats yet. Your first request starts one.',
+          rows: [
+            for (final ch in rows.take(5))
+              (null, ch.title, ch.current == null ? timeAgo(ch.updated) : 'REV ${ch.current!.id} · ${timeAgo(ch.updated)}', () => context.go(Routes.chat(ch.id))),
+          ],
+        )
+      : _Panel(
+          title: 'Reference projects',
+          action: ('Import', () => context.go(Routes.projects)),
+          emptyIcon: Icons.folder_open_outlined,
+          empty: 'Import your Flutter project so new screens use its colours and widgets.',
+          emptyButton: ('Import a project', () => context.go(Routes.projects)),
+          rows: [
+            for (final p in projectList) (Diamond(active: p.id == active?.id), p.name, '${p.widgetCount} widgets', () => context.go(Routes.analysis(p.id))),
+          ],
+        );
 
   List<Widget> _spaced(List<Widget> items, double gap) => [
         for (final (i, w) in items.indexed) ...[if (i > 0) SizedBox(height: gap), w],
@@ -293,16 +392,17 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
 }
 
 /// Which home layout to show. Preview only: read from 'nj.variant' (a, b or c).
-enum HomeVariant { focused, split, launchpad }
+enum HomeVariant { focused, split, launchpad, command, gallery }
 
 final homeVariantProvider = FutureProvider<HomeVariant>((ref) async {
   final v = await PrefsStore().getString('nj.variant');
-  return switch (v) { 'b' => HomeVariant.split, 'c' => HomeVariant.launchpad, _ => HomeVariant.focused };
+  return switch (v) { 'b' => HomeVariant.split, 'c' => HomeVariant.launchpad, 'c2' => HomeVariant.command, 'c3' => HomeVariant.gallery, _ => HomeVariant.focused };
 });
 
 class _Example {
-  const _Example(this.name, this.detail, this.icon, this.prompt);
+  const _Example(this.name, this.detail, this.icon, this.prompt, this.category);
   final String name;
+  final String category;
   final String detail;
   final IconData icon;
   final String prompt;
@@ -310,21 +410,21 @@ class _Example {
 
 const _examples = [
   _Example('Login with OTP', 'Phone number, 6-digit code, resend timer', Icons.lock_outline,
-      'A login screen with OTP: phone number field, Send OTP button, then a 6-digit code entry with a resend timer and an error state for a wrong code.'),
+      'A login screen with OTP: phone number field, Send OTP button, then a 6-digit code entry with a resend timer and an error state for a wrong code.', 'Onboarding'),
   _Example('SIP calculator', 'Amount, years, return, growth chart', Icons.calculate_outlined,
-      'A SIP calculator: monthly amount, number of years and expected return as sliders, with the invested amount, gains and total value, and a growth chart.'),
+      'A SIP calculator: monthly amount, number of years and expected return as sliders, with the invested amount, gains and total value, and a growth chart.', 'Investing'),
   _Example('Transaction history', 'Filters by date, type and amount', Icons.receipt_long_outlined,
-      'A transaction history screen: list grouped by date, filters for date range, type and amount, a search box and an empty state.'),
+      'A transaction history screen: list grouped by date, filters for date range, type and amount, a search box and an empty state.', 'Payments'),
   _Example('Goal planner', 'Target amount, date and monthly saving', Icons.flag_outlined,
-      'A goal planner: pick a goal, set the target amount and date, and see the monthly saving needed with a progress ring.'),
+      'A goal planner: pick a goal, set the target amount and date, and see the monthly saving needed with a progress ring.', 'Investing'),
   _Example('Portfolio dashboard', 'Total value, day change, holdings list', Icons.pie_chart_outline,
-      'A portfolio dashboard: total value and day change at the top, an allocation donut, and a holdings list with gain or loss per fund.'),
+      'A portfolio dashboard: total value and day change at the top, an allocation donut, and a holdings list with gain or loss per fund.', 'Dashboards'),
   _Example('KYC onboarding', 'PAN, Aadhaar, selfie, 4 steps', Icons.badge_outlined,
-      'A 4-step KYC onboarding flow: PAN, Aadhaar with OTP, selfie capture and review, with a progress bar and clear error messages.'),
+      'A 4-step KYC onboarding flow: PAN, Aadhaar with OTP, selfie capture and review, with a progress bar and clear error messages.', 'Onboarding'),
   _Example('Fund details', 'NAV chart, returns, risk, Invest button', Icons.show_chart,
-      'A mutual fund details screen: NAV chart with 1M/1Y/5Y tabs, returns, risk level, fund manager, expense ratio and a sticky Invest button.'),
+      'A mutual fund details screen: NAV chart with 1M/1Y/5Y tabs, returns, risk level, fund manager, expense ratio and a sticky Invest button.', 'Investing'),
   _Example('Bill payments', 'Billers, saved cards, payment status', Icons.payments_outlined,
-      'A bill payments screen: categories of billers, saved billers, amount due, pay with a saved card and a success or failure status.'),
+      'A bill payments screen: categories of billers, saved billers, amount due, pay with a saved card and a success or failure status.', 'Payments'),
 ];
 
 class _ModelNotice extends StatelessWidget {
@@ -700,6 +800,109 @@ class _Panel extends StatelessWidget {
             ),
           ),
       ]),
+    );
+  }
+}
+
+/// Compact list of all examples, for a side column.
+class _ExampleList extends StatelessWidget {
+  const _ExampleList({required this.onPick});
+  final void Function(_Example) onPick;
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    return Container(
+      decoration: BoxDecoration(color: c.bg1, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+          child: Row(children: [
+            const Expanded(child: Text('Start from an example', style: TextStyle(fontWeight: FontWeight.w600))),
+            Text('fills in the request', style: TextStyle(fontSize: 12, color: c.text3)),
+          ]),
+        ),
+        for (final e in _examples)
+          InkWell(
+            onTap: () => onPick(e),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+              child: Row(children: [
+                Icon(e.icon, size: 18, color: c.accent),
+                const SizedBox(width: 12),
+                Text(e.name, style: const TextStyle(fontWeight: FontWeight.w500)),
+                const SizedBox(width: 10),
+                Expanded(child: Text(e.detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: c.text3))),
+              ]),
+            ),
+          ),
+        const SizedBox(height: 6),
+      ]),
+    );
+  }
+}
+
+/// A template with a small wireframe of the screen it makes.
+class _TemplateCard extends StatelessWidget {
+  const _TemplateCard({required this.e, required this.index, required this.onTap});
+  final _Example e;
+  final int index;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    return Material(
+      color: c.bg1,
+      shape: RoundedRectangleBorder(side: BorderSide(color: c.line), borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Container(height: 128, color: c.bg2, alignment: Alignment.center, child: _Wireframe(kind: index % 4)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: Row(children: [
+              Icon(e.icon, size: 18, color: c.accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(e.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(e.detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: c.text2)),
+                ]),
+              ),
+              Text(e.category, style: mono(context, size: 11, color: c.text3)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// A tiny phone sketch: four layouts so the gallery does not look repeated.
+class _Wireframe extends StatelessWidget {
+  const _Wireframe({required this.kind});
+  final int kind;
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    Widget bar(double w, {double h = 6, Color? col}) => Container(width: w, height: h, decoration: BoxDecoration(color: col ?? c.lineStrong, borderRadius: BorderRadius.circular(3)));
+    Widget box(double h, {Color? col}) => Container(height: h, decoration: BoxDecoration(color: col ?? c.line, borderRadius: BorderRadius.circular(4)));
+    final accent = c.accent.withAlpha(150);
+    final body = switch (kind) {
+      0 => [bar(40), const SizedBox(height: 8), box(14), const SizedBox(height: 6), box(14), const Spacer(), box(14, col: accent)],
+      1 => [box(26, col: c.accent.withAlpha(60)), const SizedBox(height: 6), Row(children: [Expanded(child: box(18)), const SizedBox(width: 4), Expanded(child: box(18))]), const SizedBox(height: 6), bar(30), const SizedBox(height: 4), bar(44)],
+      2 => [Row(children: [bar(18, col: accent), const SizedBox(width: 4), bar(18), const SizedBox(width: 4), bar(18)]), const SizedBox(height: 8), for (var i = 0; i < 4; i++) ...[box(10), const SizedBox(height: 4)]],
+      _ => [Center(child: Container(width: 34, height: 34, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: accent, width: 5)))), const SizedBox(height: 8), bar(48), const SizedBox(height: 4), bar(30), const Spacer(), box(12, col: accent)],
+    };
+    return Container(
+      width: 70,
+      height: 108,
+      padding: const EdgeInsets.all(7),
+      decoration: BoxDecoration(color: c.bg1, border: Border.all(color: c.lineStrong, width: 1.5), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: body),
     );
   }
 }
