@@ -5,6 +5,7 @@ import type { Ctx } from "../context";
 import { llmProviders, userLimits, type User } from "../db/schema";
 import { HttpError } from "../errors";
 import { encrypt, keySecret } from "./secrets";
+import { insertRow, updateRow } from "../db/rows";
 
 export type ProviderRow = typeof llmProviders.$inferSelect;
 
@@ -67,17 +68,14 @@ export async function list(ctx: Ctx) {
 const summary = (p: Pick<ProviderRow, "name" | "base_url" | "model">) => ({ name: p.name, base_url: p.base_url, model: p.model });
 
 export async function create(ctx: Ctx, admin: User, body: ProviderInput, ip = "") {
-  const [p] = await ctx.db
-    .insert(llmProviders)
-    .values({ ...applied(ctx, { settings_json: {} }, body), created_by: admin.id })
-    .returning();
+  const p = await insertRow(ctx.db, llmProviders, { ...applied(ctx, { settings_json: {} }, body), created_by: admin.id });
   await audit.log(ctx, admin.id, "model.create", "llm_provider", p.id, { after: summary(p), ip });
   return providerJson(p);
 }
 
 export async function edit(ctx: Ctx, admin: User, id: string, body: ProviderInput, ip = "") {
   const before = await byId(ctx, id);
-  const [p] = await ctx.db.update(llmProviders).set(applied(ctx, before, body)).where(eq(llmProviders.id, id)).returning();
+  const p = await updateRow(ctx.db, llmProviders, id, applied(ctx, before, body));
   await audit.log(ctx, admin.id, "model.update", "llm_provider", p.id, { before: summary(before), after: summary(p), ip });
   return providerJson(p);
 }

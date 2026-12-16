@@ -5,6 +5,7 @@ import { auditLogs, chats, emailOutbox, messages, usageEvents, userLimits, users
 import { starts } from "@/server/limits";
 import { ADMIN_EMAIL, ADMIN_PW, bearer, testApp, USER_EMAIL, USER_PW, type TestApp } from "./helpers";
 import { userId } from "./studio-helpers";
+import { insertRow } from "@/server/db/rows";
 
 let app: TestApp;
 let admin: string;
@@ -20,7 +21,7 @@ const post = (path: string, body?: unknown, token = admin) => app.client.post(pa
 const actions = async () => new Set((await app.ctx.db.select().from(auditLogs)).map((a) => a.action));
 
 async function pending(email = "vrushti@njgroup.in", name = "Vrushti Bhatt"): Promise<string> {
-  const [u] = await app.ctx.db.insert(users).values({ email, name, password_hash: await hashPassword("Pending-pass1!"), status: "pending" }).returning();
+  const u = await insertRow(app.ctx.db, users, { email, name, password_hash: await hashPassword("Pending-pass1!"), status: "pending" });
   return u.id;
 }
 
@@ -29,7 +30,7 @@ async function makeAdmin(email = "abhishek@njgroup.in", role = "admin") {
 }
 
 async function chatWithPrompt(uid: string, prompt = "Make a loan form", title = "Loan") {
-  const [c] = await app.ctx.db.insert(chats).values({ user_id: uid, title }).returning();
+  const c = await insertRow(app.ctx.db, chats, { user_id: uid, title });
   await app.ctx.db.insert(messages).values([
     { chat_id: c.id, sender: "user", text: prompt },
     { chat_id: c.id, sender: "ai", text: "Done" },
@@ -172,7 +173,7 @@ describe("admin history", () => {
 
   it("filters prompts by IST day", async () => {
     const uid = await userId(app, USER_EMAIL);
-    const [c] = await app.ctx.db.insert(chats).values({ user_id: uid, title: "Night" }).returning();
+    const c = await insertRow(app.ctx.db, chats, { user_id: uid, title: "Night" });
     // 00:10 IST on 5 Dec = 18:40 UTC on 4 Dec
     await app.ctx.db.insert(messages).values({ chat_id: c.id, sender: "user", text: "late prompt", created_at: new Date("2026-12-04T18:40:00Z") });
     expect((await get("/api/admin/prompts?from=2026-12-05&to=2026-12-05")).total).toBe(1);

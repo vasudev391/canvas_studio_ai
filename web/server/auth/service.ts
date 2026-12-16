@@ -7,6 +7,7 @@ import { HttpError } from "../errors";
 import { userJson } from "../users/json";
 import { checkPasswordRule, hashPassword, newToken, normalizeEmail, sha256, verifyPassword } from "./passwords";
 import { accessToken, decodeAccess } from "./tokens";
+import { insertRow, updateRow } from "../db/rows";
 
 export const ADMIN_ROLES = ["admin", "super_admin"] as const;
 export const isAdmin = (u: Pick<User, "role">) => (ADMIN_ROLES as readonly string[]).includes(u.role);
@@ -109,11 +110,7 @@ export async function login(
   if (err) return fail(`status ${user.status}`, err);
   if (input.as_admin && !isAdmin(user)) return fail("not admin", new HttpError(403, NOT_ADMIN));
 
-  const [fresh] = await ctx.db
-    .update(users)
-    .set({ last_login_at: now, last_active_at: now, failed_logins: 0, locked_until: null })
-    .where(eq(users.id, user.id))
-    .returning();
+  const fresh = await updateRow(ctx.db, users, user.id, { last_login_at: now, last_active_at: now, failed_logins: 0, locked_until: null });
   const refresh = await issueRefresh(ctx, fresh, caller);
   await event(true, input.as_admin ? "admin" : "user", user.id);
   return tokens(ctx, fresh, refresh);
@@ -160,11 +157,7 @@ export async function changePassword(
   if (!(await verifyPassword(input.current, user.password_hash))) throw new HttpError(422, "Your current password is wrong.");
   const msg = checkPasswordRule(input.new);
   if (msg) throw new HttpError(422, msg);
-  const [fresh] = await ctx.db
-    .update(users)
-    .set({ password_hash: await hashPassword(input.new), must_change_password: false })
-    .where(eq(users.id, user.id))
-    .returning();
+  const fresh = await updateRow(ctx.db, users, user.id, { password_hash: await hashPassword(input.new), must_change_password: false });
   await revokeAll(ctx, user.id); // signs out every other session
   return tokens(ctx, fresh, await issueRefresh(ctx, fresh, caller));
 }
@@ -185,9 +178,7 @@ export async function signup(
   const msg = checkPasswordRule(input.password);
   if (msg) throw new HttpError(422, msg);
   if (await userByEmail(ctx, email)) throw new HttpError(409, "An account with this email already exists.");
-  const [user] = await ctx.db
-    .insert(users)
-    .values({
+  const user = await insertRow(ctx.db, users, {
       email,
       name: input.name.trim(),
       password_hash: await hashPassword(input.password),
@@ -196,8 +187,7 @@ export async function signup(
       department: (input.department ?? "").trim(),
       reason: (input.reason ?? "").trim(),
       created_at: ctx.now(),
-    })
-    .returning();
+    });
   const admins = await ctx.db
     .select()
     .from(users)

@@ -9,6 +9,7 @@ import * as htmlFiles from "../files/html";
 import { chatJson } from "../studio/json";
 import { iso } from "../users/json";
 import { chatAccess, ownChat } from "./access";
+import { insertRow, updateRow } from "../db/rows";
 
 type Share = typeof chatShares.$inferSelect;
 
@@ -40,9 +41,9 @@ export async function share(ctx: Ctx, user: User, chatId: string, body: { email:
     .select()
     .from(chatShares)
     .where(and(eq(chatShares.chat_id, c.id), eq(chatShares.user_id, target.id), isNull(chatShares.revoked_at)));
-  const [sh] = existing
-    ? await ctx.db.update(chatShares).set({ permission: body.permission }).where(eq(chatShares.id, existing.id)).returning()
-    : await ctx.db.insert(chatShares).values({ chat_id: c.id, user_id: target.id, permission: body.permission, created_by: user.id }).returning();
+  const sh = existing
+    ? await updateRow(ctx.db, chatShares, existing.id, { permission: body.permission })
+    : await insertRow(ctx.db, chatShares, { chat_id: c.id, user_id: target.id, permission: body.permission, created_by: user.id });
   await log(ctx, user.id, "chat.share", "chat", c.id, { after: { with: email, permission: body.permission }, ip });
   return shareJson(ctx, sh);
 }
@@ -101,10 +102,7 @@ export async function fork(ctx: Ctx, user: User, chatId: string, revision: strin
     if (!st || st.deleted_at || (st.owner_id !== user.id && st.visibility !== "everyone")) styleId = null;
   }
   const [owner] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, c.user_id));
-  const [created] = await ctx.db
-    .insert(chats)
-    .values({ user_id: user.id, style_id: styleId, title: `${c.title} (copy)`.slice(0, 200), input_kind: c.input_kind })
-    .returning();
+  const created = await insertRow(ctx.db, chats, { user_id: user.id, style_id: styleId, title: `${c.title} (copy)`.slice(0, 200), input_kind: c.input_kind });
   const file = htmlFiles.save(ctx.settings, created, htmlFiles.read(rev)); // the fork gets its own file, under the new owner
   await ctx.db.insert(revisions).values({
     ...file,

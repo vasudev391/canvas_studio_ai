@@ -7,6 +7,7 @@ import { chats, designProfiles, projects, styles, users, type User } from "../db
 import { HttpError } from "../errors";
 import { iso } from "../users/json";
 import { STYLE_404 } from "./access";
+import { insertRow, updateRow } from "../db/rows";
 
 type Style = typeof styles.$inferSelect;
 
@@ -79,17 +80,14 @@ export async function create(
     const [row] = await ctx.db.select().from(designProfiles).where(eq(designProfiles.project_id, p.id));
     profile = { ...(row?.profile_json ?? {}) };
   }
-  const [s] = await ctx.db
-    .insert(styles)
-    .values({
+  const s = await insertRow(ctx.db, styles, {
       owner_id: user.id,
       name: body.name.trim(),
       description: body.description.trim(),
       source_project_id: body.source_project_id ?? null,
       profile_json: profile,
       visibility: body.visibility,
-    })
-    .returning();
+    });
   await log(ctx, user.id, "style.publish", "style", s.id, { after: { name: s.name, visibility: s.visibility }, ip });
   return out(ctx, s);
 }
@@ -110,7 +108,7 @@ export async function edit(
     set.version = s.version + 1;
   }
   if (!Object.keys(set).length) return out(ctx, s);
-  const [updated] = await ctx.db.update(styles).set(set).where(eq(styles.id, id)).returning();
+  const updated = await updateRow(ctx.db, styles, id, set);
   return out(ctx, updated);
 }
 
@@ -125,7 +123,7 @@ export async function setOfficial(ctx: Ctx, admin: User, id: string, official: b
   const s = await byId(ctx, id);
   if (!s) throw new HttpError(404, STYLE_404);
   if (s.visibility !== "everyone" && official) throw new HttpError(422, "Only a style shared with everyone can be official.");
-  const [updated] = await ctx.db.update(styles).set({ is_official: official }).where(eq(styles.id, id)).returning();
+  const updated = await updateRow(ctx.db, styles, id, { is_official: official });
   await log(ctx, admin.id, "style.official", "style", s.id, { before: { official: s.is_official }, after: { official }, ip });
   return out(ctx, updated);
 }

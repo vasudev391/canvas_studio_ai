@@ -6,6 +6,7 @@ import { runJobs } from "@/server/jobs";
 import { purgeOld } from "@/server/retention";
 import { ADMIN_EMAIL, ADMIN_PW, bearer, testApp, USER_EMAIL, type TestApp } from "./helpers";
 import { userId } from "./studio-helpers";
+import { insertRow } from "@/server/db/rows";
 
 const FORM = { name: "Vrushti Bhatt", email: "Vrushti@NJGroup.in", password: "Signup-pass-1!", department: "IT", reason: "Hackathon team" };
 const DAY = 86_400_000;
@@ -99,9 +100,9 @@ describe("email outbox", () => {
 describe("retention", () => {
   it("purges old messages and uploads", async () => {
     const uid = await userId(app, USER_EMAIL);
-    const [c] = await app.ctx.db.insert(chats).values({ user_id: uid, title: "Old" }).returning();
+    const c = await insertRow(app.ctx.db, chats, { user_id: uid, title: "Old" });
     const longAgo = new Date(Date.now() - 200 * DAY);
-    const [old] = await app.ctx.db.insert(messages).values({ chat_id: c.id, sender: "user", text: "old", created_at: longAgo }).returning();
+    const old = await insertRow(app.ctx.db, messages, { chat_id: c.id, sender: "user", text: "old", created_at: longAgo });
     await app.ctx.db.insert(messages).values({ chat_id: c.id, sender: "user", text: "new" });
     await app.ctx.db.insert(attachments).values({ message_id: old.id, user_id: uid, file_name: "old.pdf", created_at: longAgo });
     expect(await purgeOld(app.ctx, 180)).toBe(2);
@@ -111,7 +112,7 @@ describe("retention", () => {
 
   it("runs as part of the background jobs with the admin's retention setting", async () => {
     const uid = await userId(app, USER_EMAIL);
-    const [c] = await app.ctx.db.insert(chats).values({ user_id: uid, title: "Old" }).returning();
+    const c = await insertRow(app.ctx.db, chats, { user_id: uid, title: "Old" });
     await app.ctx.db.insert(messages).values({ chat_id: c.id, sender: "user", text: "40 days", created_at: new Date(Date.now() - 40 * DAY) });
     expect(await runJobs(app.ctx)).toEqual({ sent: 0, removed: 0 });
     await app.ctx.db.insert(appSettings).values({ key: "retention_days", value_json: 30 });

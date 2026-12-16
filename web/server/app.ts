@@ -2,6 +2,7 @@ import "server-only";
 import { loadSettings, type Settings } from "./config";
 import type { Ctx } from "./context";
 import { openDatabase } from "./db/client";
+import { stamp } from "./db/clock";
 import { makeComplete, makeProbe } from "./llm/client";
 import { keySecret } from "./llm/secrets";
 import { seed } from "./seed";
@@ -12,7 +13,7 @@ export async function createCtx(settings: Settings, now: () => Date = () => new 
   const ctx: Ctx & { close(): Promise<void> } = {
     db,
     settings,
-    now,
+    now: () => stamp(now()),
     close,
     llm: makeComplete(keySecret(settings)),
     llmProbe: makeProbe(keySecret(settings)),

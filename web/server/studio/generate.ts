@@ -13,6 +13,7 @@ import { PLAN_SYSTEM, SRS_SYSTEM, cleanPlan, extractHtml, extractJson, planText,
 import { getProvider, type ProviderRow } from "../llm/providers";
 import { revisionJson } from "./json";
 import type { FileInput } from "./schemas";
+import { insertRow } from "../db/rows";
 
 const DOC_CHARS = 60000;
 
@@ -94,7 +95,7 @@ const settingsOf = (p: ProviderRow) => (p.settings_json ?? {}) as Record<string,
 const temperature = (p: ProviderRow, key: string, d: number) => Number(((settingsOf(p).temperature ?? {}) as Record<string, unknown>)[key] ?? d);
 
 async function addMessage(ctx: Ctx, values: Omit<typeof messages.$inferInsert, "created_at">) {
-  const [m] = await ctx.db.insert(messages).values({ ...values, created_at: ctx.now() }).returning();
+  const m = await insertRow(ctx.db, messages, { ...values, created_at: ctx.now() });
   return m;
 }
 
@@ -211,9 +212,7 @@ export async function generate(
   if (html) {
     const [{ n }] = await ctx.db.select({ n: count() }).from(revisions).where(eq(revisions.chat_id, chat.id));
     const file = htmlFiles.save(ctx.settings, chat, html);
-    [revision] = await ctx.db
-      .insert(revisions)
-      .values({
+    revision = await insertRow(ctx.db, revisions, {
         ...file,
         chat_id: chat.id,
         label: label(Number(n)),
@@ -222,8 +221,7 @@ export async function generate(
         seconds: Math.round(took * 10) / 10,
         created_by: user.id,
         created_at: ctx.now(),
-      })
-      .returning();
+    });
   }
   const reply = note || (html ? "Done." : answer.slice(0, 2000));
   await addMessage(ctx, { chat_id: chat.id, sender: "ai", text: reply, revision_id: revision?.label ?? null, error: html ? "" : "no html" });

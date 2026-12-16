@@ -19,5 +19,5 @@ export async function put(ctx: Ctx, key: string, value: unknown, actorId: string
   await ctx.db
     .insert(appSettings)
     .values({ key, value_json: value, updated_by: actorId })
-    .onConflictDoUpdate({ target: appSettings.key, set: { value_json: value, updated_by: actorId, updated_at: ctx.now() } });
+    .onDuplicateKeyUpdate({ set: { value_json: value, updated_by: actorId, updated_at: ctx.now() } });
 }

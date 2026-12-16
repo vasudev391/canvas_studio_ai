@@ -1,5 +1,6 @@
 /** Admin: what a user (or everyone) made. Reading someone's history is audited. */
-import { and, count, desc, eq, gte, ilike, isNull, lt, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, isNull, like, lt, notExists, or, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/mysql-core";
 import { log } from "../audit";
 import type { Ctx } from "../context";
 import { attachments, chats, loginEvents, messages, projects, revisions, users, type User } from "../db/schema";
@@ -25,23 +26,22 @@ export async function userChats(ctx: Ctx, actor: User, uid: string, p: Page, ip 
 
 /** The latest revision of every chat (of one user, or of everyone), newest first. */
 async function designs(ctx: Ctx, uid: string | null, p: Page) {
-  const latest = ctx.db
-    .selectDistinctOn([revisions.chat_id], { id: revisions.id })
-    .from(revisions)
-    .orderBy(revisions.chat_id, desc(revisions.created_at), desc(revisions.id))
-    .as("latest");
-  const where = uid ? eq(chats.user_id, uid) : undefined;
+  // A revision is a chat's latest when no later one exists for the same chat.
+  const later = alias(revisions, "later");
+  const newer = ctx.db
+    .select({ id: later.id })
+    .from(later)
+    .where(and(eq(later.chat_id, revisions.chat_id), or(gt(later.created_at, revisions.created_at), and(eq(later.created_at, revisions.created_at), gt(later.id, revisions.id)))));
+  const where = and(notExists(newer), uid ? eq(chats.user_id, uid) : undefined);
   const [{ n }] = await ctx.db
     .select({ n: count() })
     .from(revisions)
-    .innerJoin(latest, eq(latest.id, revisions.id))
     .innerJoin(chats, eq(chats.id, revisions.chat_id))
     .where(where);
   const { offset, limit } = window(p);
   const rows = await ctx.db
     .select({ rev: revisions, chat: chats, user: users })
     .from(revisions)
-    .innerJoin(latest, eq(latest.id, revisions.id))
     .innerJoin(chats, eq(chats.id, revisions.chat_id))
     .innerJoin(users, eq(users.id, chats.user_id))
     .where(where)
@@ -105,7 +105,7 @@ export async function userLogins(ctx: Ctx, uid: string, p: Page) {
 
 export async function prompts(ctx: Ctx, actor: User, f: Page & { q?: string; user?: string; from?: string; to?: string }, ip = "") {
   const where: SQL[] = [eq(messages.sender, "user")];
-  if (f.q?.trim()) where.push(ilike(messages.text, `%${f.q.trim()}%`));
+  if (f.q?.trim()) where.push(like(messages.text, `%${f.q.trim()}%`));
   if (f.user) where.push(eq(chats.user_id, f.user));
   const start = parseDate(f.from, ctx.settings.TIMEZONE);
   if (start) where.push(gte(messages.created_at, start));

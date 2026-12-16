@@ -9,8 +9,8 @@ const bool = z
  * Same names as the FastAPI backend's .env, so one file works for both during the move.
  */
 export const settingsSchema = z.object({
-  // Empty = embedded PGlite in memory; "pglite:<dir>" = PGlite on disk; postgres://… = a real server.
-  DATABASE_URL: z.string().default(""),
+  // MySQL 8: mysql://user:password@host:3306/database (docker-compose starts one for development).
+  DATABASE_URL: z.string().regex(/^mysql:\/\//, "Set DATABASE_URL to mysql://user:password@host:3306/database in web/.env.local."),
   JWT_SECRET: z.string().min(32, "Set JWT_SECRET (at least 32 characters) in web/.env.local."),
   KEY_ENCRYPTION_KEY: z.string().default(""), // for model-server API keys; derived from JWT_SECRET if empty
   ACCESS_MINUTES: z.coerce.number().int().positive().default(15),

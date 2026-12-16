@@ -1,29 +1,37 @@
 /**
  * Every table, ported one to one from backend/app/models (FastAPI). Column names stay
  * snake_case so the JSON the API returns keeps the shapes the Flutter app reads.
+ *
+ * MySQL 8 (utf8mb4). Ids and timestamps are set by the app (UTC, millisecond precision),
+ * so a row's values are known without reading it back: MySQL has no INSERT ... RETURNING.
  */
 import {
   boolean,
-  doublePrecision,
+  datetime,
+  double,
   index,
-  integer,
-  jsonb,
-  pgTable,
+  int,
+  json,
+  longtext,
+  mediumtext,
+  mysqlTable,
   text,
-  timestamp,
   varchar,
-  type AnyPgColumn,
-} from "drizzle-orm/pg-core";
+  type AnyMySqlColumn,
+} from "drizzle-orm/mysql-core";
+import { stamp } from "./clock";
 
 const id = () =>
   varchar("id", { length: 36 })
     .primaryKey()
     .$defaultFn(() => crypto.randomUUID());
-const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
-const createdAt = () => ts("created_at").notNull().defaultNow();
-const userRef = (name: string) => varchar(name, { length: 36 }).references((): AnyPgColumn => users.id);
+const ts = (name: string) => datetime(name, { mode: "date", fsp: 3 });
+const now = () => stamp();
+const createdAt = () => ts("created_at").notNull().$defaultFn(now);
+const userRef = (name: string) => varchar(name, { length: 36 }).references((): AnyMySqlColumn => users.id);
+const jsonObject = (name: string) => json(name).$type<Record<string, unknown>>().notNull().$defaultFn(() => ({}));
 
-export const users = pgTable("users", {
+export const users = mysqlTable("users", {
   id: id(),
   email: varchar("email", { length: 254 }).notNull().unique(),
   name: varchar("name", { length: 120 }).notNull(),
@@ -31,9 +39,9 @@ export const users = pgTable("users", {
   role: varchar("role", { length: 20 }).notNull().default("user"), // user | admin | super_admin
   status: varchar("status", { length: 20 }).notNull().default("pending"), // pending | active | disabled | rejected
   department: varchar("department", { length: 120 }).notNull().default(""),
-  reason: text("reason").notNull().default(""),
+  reason: text("reason").notNull().$defaultFn(() => ""),
   must_change_password: boolean("must_change_password").notNull().default(false),
-  failed_logins: integer("failed_logins").notNull().default(0),
+  failed_logins: int("failed_logins").notNull().default(0),
   locked_until: ts("locked_until"),
   approved_by: userRef("approved_by"),
   approved_at: ts("approved_at"),
@@ -43,7 +51,7 @@ export const users = pgTable("users", {
   deleted_at: ts("deleted_at"),
 }, (t) => [index("ix_users_status").on(t.status)]);
 
-export const refreshTokens = pgTable("refresh_tokens", {
+export const refreshTokens = mysqlTable("refresh_tokens", {
   id: id(),
   user_id: userRef("user_id").notNull(),
   token_hash: varchar("token_hash", { length: 64 }).notNull().unique(),
@@ -54,7 +62,7 @@ export const refreshTokens = pgTable("refresh_tokens", {
   created_at: createdAt(),
 }, (t) => [index("ix_refresh_tokens_user_id").on(t.user_id)]);
 
-export const loginEvents = pgTable("login_events", {
+export const loginEvents = mysqlTable("login_events", {
   id: id(),
   user_id: userRef("user_id"),
   email_tried: varchar("email_tried", { length: 254 }).notNull(),
@@ -65,38 +73,38 @@ export const loginEvents = pgTable("login_events", {
   created_at: createdAt(),
 }, (t) => [index("ix_login_events_user_id").on(t.user_id)]);
 
-export const usagePlans = pgTable("usage_plans", {
+export const usagePlans = mysqlTable("usage_plans", {
   id: id(),
   name: varchar("name", { length: 60 }).notNull(),
-  monthly_generations: integer("monthly_generations").notNull(),
-  daily_generations: integer("daily_generations").notNull(),
-  max_upload_mb: integer("max_upload_mb").notNull(),
+  monthly_generations: int("monthly_generations").notNull(),
+  daily_generations: int("daily_generations").notNull(),
+  max_upload_mb: int("max_upload_mb").notNull(),
   is_default: boolean("is_default").notNull().default(false),
 });
 
-export const userLimits = pgTable("user_limits", {
+export const userLimits = mysqlTable("user_limits", {
   user_id: varchar("user_id", { length: 36 }).primaryKey().references(() => users.id),
   plan_id: varchar("plan_id", { length: 36 }).references(() => usagePlans.id),
-  monthly_override: integer("monthly_override"),
-  daily_override: integer("daily_override"),
-  allowed_provider_ids: jsonb("allowed_provider_ids").$type<string[] | null>(),
+  monthly_override: int("monthly_override"),
+  daily_override: int("daily_override"),
+  allowed_provider_ids: json("allowed_provider_ids").$type<string[] | null>(),
   updated_by: userRef("updated_by"),
-  updated_at: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
+  updated_at: ts("updated_at").notNull().$defaultFn(now).$onUpdate(now),
   // Set by "reset today": usage before this moment does not count toward today's cap.
   day_reset_at: ts("day_reset_at"),
 });
 
-export const usageTopups = pgTable("usage_topups", {
+export const usageTopups = mysqlTable("usage_topups", {
   id: id(),
   user_id: userRef("user_id").notNull(),
   month: varchar("month", { length: 7 }).notNull(), // YYYY-MM (IST)
-  extra_generations: integer("extra_generations").notNull(),
+  extra_generations: int("extra_generations").notNull(),
   reason: varchar("reason", { length: 255 }).notNull().default(""),
   granted_by: userRef("granted_by"),
   created_at: createdAt(),
 }, (t) => [index("ix_usage_topups_user_id").on(t.user_id)]);
 
-export const usageEvents = pgTable("usage_events", {
+export const usageEvents = mysqlTable("usage_events", {
   id: id(),
   user_id: userRef("user_id").notNull(),
   chat_id: varchar("chat_id", { length: 36 }),
@@ -104,46 +112,46 @@ export const usageEvents = pgTable("usage_events", {
   model: varchar("model", { length: 120 }).notNull().default(""),
   kind: varchar("kind", { length: 20 }).notNull(), // generate | srs | test
   success: boolean("success").notNull(),
-  error: text("error").notNull().default(""),
-  prompt_tokens: integer("prompt_tokens").notNull().default(0),
-  completion_tokens: integer("completion_tokens").notNull().default(0),
-  seconds: doublePrecision("seconds").notNull().default(0),
+  error: text("error").notNull().$defaultFn(() => ""),
+  prompt_tokens: int("prompt_tokens").notNull().default(0),
+  completion_tokens: int("completion_tokens").notNull().default(0),
+  seconds: double("seconds").notNull().default(0),
   created_at: createdAt(),
 }, (t) => [index("ix_usage_user_time").on(t.user_id, t.created_at)]);
 
-export const projects = pgTable("projects", {
+export const projects = mysqlTable("projects", {
   id: id(),
   owner_id: userRef("owner_id").notNull(),
   name: varchar("name", { length: 200 }).notNull(),
   state_management: varchar("state_management", { length: 60 }).notNull().default(""),
-  widget_count: integer("widget_count").notNull().default(0),
+  widget_count: int("widget_count").notNull().default(0),
   created_at: createdAt(),
   deleted_at: ts("deleted_at"),
 }, (t) => [index("ix_projects_owner_id").on(t.owner_id)]);
 
-export const designProfiles = pgTable("design_profiles", {
+export const designProfiles = mysqlTable("design_profiles", {
   project_id: varchar("project_id", { length: 36 }).primaryKey().references(() => projects.id),
-  profile_json: jsonb("profile_json").$type<Record<string, unknown>>().notNull().default({}),
-  scanned_files: integer("scanned_files").notNull().default(0),
-  updated_at: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
+  profile_json: jsonObject("profile_json"),
+  scanned_files: int("scanned_files").notNull().default(0),
+  updated_at: ts("updated_at").notNull().$defaultFn(now).$onUpdate(now),
 });
 
-export const styles = pgTable("styles", {
+export const styles = mysqlTable("styles", {
   id: id(),
   owner_id: userRef("owner_id").notNull(),
   name: varchar("name", { length: 120 }).notNull(),
-  description: text("description").notNull().default(""),
+  description: text("description").notNull().$defaultFn(() => ""),
   source_project_id: varchar("source_project_id", { length: 36 }).references(() => projects.id),
-  profile_json: jsonb("profile_json").$type<Record<string, unknown>>().notNull().default({}),
-  version: integer("version").notNull().default(1),
+  profile_json: jsonObject("profile_json"),
+  version: int("version").notNull().default(1),
   visibility: varchar("visibility", { length: 20 }).notNull().default("private"), // private | everyone
   is_official: boolean("is_official").notNull().default(false),
   created_at: createdAt(),
-  updated_at: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
+  updated_at: ts("updated_at").notNull().$defaultFn(now).$onUpdate(now),
   deleted_at: ts("deleted_at"),
 }, (t) => [index("ix_styles_owner_id").on(t.owner_id)]);
 
-export const chats = pgTable("chats", {
+export const chats = mysqlTable("chats", {
   id: id(),
   user_id: userRef("user_id").notNull(),
   project_id: varchar("project_id", { length: 36 }).references(() => projects.id),
@@ -152,72 +160,72 @@ export const chats = pgTable("chats", {
   input_kind: varchar("input_kind", { length: 20 }).notNull().default("text"),
   archived: boolean("archived").notNull().default(false),
   created_at: createdAt(),
-  updated_at: ts("updated_at").notNull().defaultNow(),
+  updated_at: ts("updated_at").notNull().$defaultFn(now),
   deleted_at: ts("deleted_at"),
 }, (t) => [index("ix_chats_user_updated").on(t.user_id, t.updated_at), index("ix_chats_style_id").on(t.style_id)]);
 
-export const messages = pgTable("messages", {
+export const messages = mysqlTable("messages", {
   id: id(),
   chat_id: varchar("chat_id", { length: 36 }).notNull().references(() => chats.id),
   sender: varchar("sender", { length: 10 }).notNull(), // user | ai
-  text: text("text").notNull().default(""),
+  text: mediumtext("text").notNull().$defaultFn(() => ""),
   revision_id: varchar("revision_id", { length: 36 }),
-  error: text("error").notNull().default(""),
+  error: text("error").notNull().$defaultFn(() => ""),
   // A design plan waiting for approval: summary, questions, status, answers.
-  plan_json: jsonb("plan_json").$type<Record<string, unknown> | null>(),
+  plan_json: json("plan_json").$type<Record<string, unknown> | null>(),
   created_at: createdAt(),
 }, (t) => [index("ix_messages_chat_time").on(t.chat_id, t.created_at)]);
 
-export const attachments = pgTable("attachments", {
+export const attachments = mysqlTable("attachments", {
   id: id(),
   message_id: varchar("message_id", { length: 36 }).references(() => messages.id),
   user_id: userRef("user_id").notNull(),
   file_name: varchar("file_name", { length: 255 }).notNull(),
   mime: varchar("mime", { length: 120 }).notNull().default("application/octet-stream"),
-  size_bytes: integer("size_bytes").notNull().default(0),
+  size_bytes: int("size_bytes").notNull().default(0),
   storage_path: varchar("storage_path", { length: 500 }).notNull().default(""),
-  text_excerpt: text("text_excerpt").notNull().default(""),
+  text_excerpt: mediumtext("text_excerpt").notNull().$defaultFn(() => ""),
   created_at: createdAt(),
 }, (t) => [index("ix_attachments_message_id").on(t.message_id), index("ix_attachments_user_id").on(t.user_id)]);
 
-export const revisions = pgTable("revisions", {
+export const revisions = mysqlTable("revisions", {
   id: id(),
   chat_id: varchar("chat_id", { length: 36 }).notNull().references(() => chats.id),
   label: varchar("label", { length: 4 }).notNull(),
   note: varchar("note", { length: 255 }).notNull().default(""),
   // Rows imported from the FastAPI database may still hold HTML here; new rows use file_path.
-  html: text("html").notNull().default(""),
+  html: longtext("html").notNull().$defaultFn(() => ""),
   file_path: varchar("file_path", { length: 500 }).notNull().default(""),
   sha256: varchar("sha256", { length: 64 }).notNull().default(""),
-  size_bytes: integer("size_bytes").notNull().default(0),
+  size_bytes: int("size_bytes").notNull().default(0),
   model: varchar("model", { length: 120 }).notNull().default(""),
-  seconds: doublePrecision("seconds").notNull().default(0),
+  seconds: double("seconds").notNull().default(0),
   is_alternative: boolean("is_alternative").notNull().default(false),
   created_by: userRef("created_by").notNull(),
   created_at: createdAt(),
 }, (t) => [index("ix_revisions_chat_id").on(t.chat_id)]);
 
-export const llmProviders = pgTable("llm_providers", {
+export const llmProviders = mysqlTable("llm_providers", {
   id: id(),
   name: varchar("name", { length: 120 }).notNull(),
   kind: varchar("kind", { length: 40 }).notNull(),
   base_url: varchar("base_url", { length: 500 }).notNull(),
   model: varchar("model", { length: 200 }).notNull(),
-  api_key_encrypted: text("api_key_encrypted").notNull().default(""),
-  settings_json: jsonb("settings_json").$type<Record<string, unknown>>().notNull().default({}),
+  api_key_encrypted: text("api_key_encrypted").notNull().$defaultFn(() => ""),
+  settings_json: jsonObject("settings_json"),
   is_active: boolean("is_active").notNull().default(false),
   created_by: userRef("created_by"),
-  updated_at: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
+  updated_at: ts("updated_at").notNull().$defaultFn(now).$onUpdate(now),
 });
 
-export const auditLogs = pgTable("audit_logs", {
+export const auditLogs = mysqlTable("audit_logs", {
   id: id(),
   actor_id: userRef("actor_id"),
   action: varchar("action", { length: 60 }).notNull(),
   target_type: varchar("target_type", { length: 40 }).notNull().default(""),
   target_id: varchar("target_id", { length: 36 }).notNull().default(""),
-  before_json: jsonb("before_json").$type<Record<string, unknown> | null>(),
-  after_json: jsonb("after_json").$type<Record<string, unknown> | null>(),
+  before_json: json("before_json").$type<Record<string, unknown> | null>(),
+  after_json: json("after_json").$type<Record<string, unknown> | null>(),
   ip: varchar("ip", { length: 64 }).notNull().default(""),
   created_at: createdAt(),
 }, (t) => [
@@ -226,25 +234,25 @@ export const auditLogs = pgTable("audit_logs", {
   index("ix_audit_logs_created_at").on(t.created_at),
 ]);
 
-export const appSettings = pgTable("app_settings", {
+export const appSettings = mysqlTable("app_settings", {
   key: varchar("key", { length: 60 }).primaryKey(),
-  value_json: jsonb("value_json").$type<unknown>(),
+  value_json: json("value_json").$type<unknown>(),
   updated_by: userRef("updated_by"),
-  updated_at: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
+  updated_at: ts("updated_at").notNull().$defaultFn(now).$onUpdate(now),
 });
 
-export const emailOutbox = pgTable("email_outbox", {
+export const emailOutbox = mysqlTable("email_outbox", {
   id: id(),
   to_email: varchar("to_email", { length: 254 }).notNull(),
   template: varchar("template", { length: 60 }).notNull(),
-  payload_json: jsonb("payload_json").$type<Record<string, unknown>>().notNull().default({}),
+  payload_json: jsonObject("payload_json"),
   status: varchar("status", { length: 20 }).notNull().default("queued"), // queued | sent | failed
-  attempts: integer("attempts").notNull().default(0),
+  attempts: int("attempts").notNull().default(0),
   sent_at: ts("sent_at"),
   created_at: createdAt(),
 });
 
-export const passwordResets = pgTable("password_resets", {
+export const passwordResets = mysqlTable("password_resets", {
   id: id(),
   user_id: userRef("user_id").notNull(),
   token_hash: varchar("token_hash", { length: 64 }).notNull(),
@@ -252,7 +260,7 @@ export const passwordResets = pgTable("password_resets", {
   used_at: ts("used_at"),
 });
 
-export const chatShares = pgTable("chat_shares", {
+export const chatShares = mysqlTable("chat_shares", {
   id: id(),
   chat_id: varchar("chat_id", { length: 36 }).notNull().references(() => chats.id),
   user_id: userRef("user_id").notNull(),
@@ -262,15 +270,15 @@ export const chatShares = pgTable("chat_shares", {
   revoked_at: ts("revoked_at"),
 }, (t) => [index("ix_chat_shares_chat_id").on(t.chat_id), index("ix_chat_shares_user").on(t.user_id, t.revoked_at)]);
 
-export const comments = pgTable("comments", {
+export const comments = mysqlTable("comments", {
   id: id(),
   chat_id: varchar("chat_id", { length: 36 }).notNull().references(() => chats.id),
   revision: varchar("revision", { length: 4 }),
-  parent_id: varchar("parent_id", { length: 36 }).references((): AnyPgColumn => comments.id),
+  parent_id: varchar("parent_id", { length: 36 }).references((): AnyMySqlColumn => comments.id),
   author_id: userRef("author_id").notNull(),
   body: text("body").notNull(),
-  x: doublePrecision("x"),
-  y: doublePrecision("y"),
+  x: double("x"),
+  y: double("y"),
   resolved_at: ts("resolved_at"),
   resolved_by: userRef("resolved_by"),
   created_at: createdAt(),

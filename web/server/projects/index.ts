@@ -4,6 +4,7 @@ import { chats, designProfiles, projects, type User } from "../db/schema";
 import { HttpError } from "../errors";
 import { projectJson } from "../studio/json";
 import type { FileInput } from "../studio/schemas";
+import { insertRow } from "../db/rows";
 
 export async function ownProject(ctx: Ctx, user: Pick<User, "id">, projectId: string) {
   const [p] = await ctx.db.select().from(projects).where(eq(projects.id, projectId));
@@ -28,10 +29,7 @@ export async function list(ctx: Ctx, user: User) {
 export async function create(ctx: Ctx, user: User, body: { name: string; profile?: Record<string, unknown> | null; state_management: string; files: FileInput[] }) {
   const profile = body.profile ?? {};
   const widgets = Array.isArray(profile.widgets) ? profile.widgets : [];
-  const [p] = await ctx.db
-    .insert(projects)
-    .values({ owner_id: user.id, name: body.name.trim(), state_management: body.state_management, widget_count: widgets.length, created_at: ctx.now() })
-    .returning();
+  const p = await insertRow(ctx.db, projects, { owner_id: user.id, name: body.name.trim(), state_management: body.state_management, widget_count: widgets.length, created_at: ctx.now() });
   await ctx.db.insert(designProfiles).values({
     project_id: p.id,
     profile_json: profile,

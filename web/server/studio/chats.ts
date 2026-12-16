@@ -4,6 +4,7 @@ import type { Ctx } from "../context";
 import { chats, type User } from "../db/schema";
 import { ownProject } from "../projects";
 import { chatJson } from "./json";
+import { insertRow } from "../db/rows";
 
 export async function list(ctx: Ctx, user: User) {
   const rows = await ctx.db
@@ -18,9 +19,7 @@ export async function create(ctx: Ctx, user: User, body: { title: string; projec
   if (body.project_id) await ownProject(ctx, user, body.project_id);
   if (body.style_id) await visibleStyle(ctx, user, body.style_id);
   const now = ctx.now();
-  const [c] = await ctx.db
-    .insert(chats)
-    .values({
+  const c = await insertRow(ctx.db, chats, {
       user_id: user.id,
       project_id: body.project_id ?? null,
       style_id: body.style_id ?? null,
@@ -28,8 +27,7 @@ export async function create(ctx: Ctx, user: User, body: { title: string; projec
       input_kind: body.input,
       created_at: now,
       updated_at: now,
-    })
-    .returning();
+    });
   return chatJson(ctx, c);
 }
 

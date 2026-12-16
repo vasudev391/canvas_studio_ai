@@ -5,6 +5,7 @@ import { hashPassword } from "@/server/auth/passwords";
 import { users } from "@/server/db/schema";
 import type { ChatMessage, Provider } from "@/server/llm/client";
 import { bearer, type TestApp } from "./helpers";
+import { insertRow } from "@/server/db/rows";
 
 export const HTML_ANSWER = "Built a login screen.\n```html\n<!DOCTYPE html><html><body><h1>Login</h1></body></html>\n```";
 
@@ -49,10 +50,7 @@ export const THIRD_PW = "Third-pass-123!";
 
 /** A third, plain user. */
 export async function third(app: TestApp, status = "active"): Promise<string> {
-  const [u] = await app.ctx.db
-    .insert(users)
-    .values({ email: THIRD, name: "Neha Joshi", password_hash: await hashPassword(THIRD_PW), status, role: "user" })
-    .returning();
+  const u = await insertRow(app.ctx.db, users, { email: THIRD, name: "Neha Joshi", password_hash: await hashPassword(THIRD_PW), status, role: "user" });
   return u.id;
 }
 

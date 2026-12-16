@@ -1,5 +1,5 @@
 /** Admin: list, approve, disable and edit users; set their limits. Every change is audited. */
-import { and, count, desc, eq, ilike, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, like, isNull, or, sql, type SQL } from "drizzle-orm";
 import { log } from "../audit";
 import { hashPassword, tempPassword } from "../auth/passwords";
 import { revokeAll } from "../auth/service";
@@ -10,14 +10,15 @@ import * as limits from "../limits";
 import { iso } from "../users/json";
 import { guard, keepsASuperAdmin, snapshot, target, userRow } from "./common";
 import type { LimitsInput } from "./schemas";
+import { updateRow } from "../db/rows";
 
 export async function list(ctx: Ctx, f: { status?: string; role?: string; q?: string; page: number; size: number }) {
   const where: SQL[] = [isNull(users.deleted_at)];
   if (f.status) where.push(eq(users.status, f.status));
   if (f.role) where.push(eq(users.role, f.role));
   if (f.q?.trim()) {
-    const like = `%${f.q.trim()}%`;
-    where.push(or(ilike(users.email, like), ilike(users.name, like))!);
+    const pattern = `%${f.q.trim()}%`;
+    where.push(or(like(users.email, pattern), like(users.name, pattern))!);
   }
   const [{ n }] = await ctx.db.select({ n: count() }).from(users).where(and(...where));
   const rows = await ctx.db
@@ -63,7 +64,7 @@ export async function changeStatus(ctx: Ctx, actor: User, uid: string, what: Sta
   if (status !== "active") await keepsASuperAdmin(ctx, u);
   const set: Partial<User> = { status };
   if (status === "active" && !u.approved_at) Object.assign(set, { approved_by: actor.id, approved_at: ctx.now() });
-  const [after] = await ctx.db.update(users).set(set).where(eq(users.id, uid)).returning();
+  const after = await updateRow(ctx.db, users, uid, set);
   if (status === "disabled" || status === "rejected") await revokeAll(ctx, uid);
   if (email) await ctx.db.insert(emailOutbox).values({ to_email: u.email, template: email, payload_json: { name: u.name } });
   await log(ctx, actor.id, action, "user", uid, { before: snapshot(u), after: snapshot(after), ip });
@@ -81,7 +82,7 @@ export async function edit(ctx: Ctx, actor: User, uid: string, body: { role?: st
   }
   if (body.name != null) set.name = body.name.trim();
   if (body.department != null) set.department = body.department.trim();
-  const [after] = Object.keys(set).length ? await ctx.db.update(users).set(set).where(eq(users.id, uid)).returning() : [u];
+  const after = Object.keys(set).length ? await updateRow(ctx.db, users, uid, set) : u;
   if (set.role) await revokeAll(ctx, uid); // a new role takes effect at the next sign-in
   await log(ctx, actor.id, "user.update", "user", uid, { before: snapshot(u), after: snapshot(after), ip });
   return userRow(ctx, after);
@@ -113,7 +114,7 @@ export async function setLimits(ctx: Ctx, actor: User, uid: string, body: Limits
   await ctx.db
     .insert(userLimits)
     .values({ user_id: uid, ...sent, updated_by: actor.id })
-    .onConflictDoUpdate({ target: userLimits.user_id, set: { ...sent, updated_by: actor.id } });
+    .onDuplicateKeyUpdate({ set: { ...sent, updated_by: actor.id } });
   await log(ctx, actor.id, "limits.set", "user", uid, { before, after: sent, ip });
   return limits.usageFor(ctx, u);
 }

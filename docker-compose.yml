@@ -1,15 +1,35 @@
 # Local stack: open http://localhost:3000. Secrets come from web/.env (never committed).
-# The app keeps its embedded database and generated HTML in the data volume; set
-# DATABASE_URL to a postgres:// URL in web/.env to use a real Postgres instead.
+# MySQL keeps its data in the mysql volume; generated HTML and uploads are in the data volume.
+# The MySQL password below is for this local stack only: set your own in web/.env.
 services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: nj_studio
+      MYSQL_USER: nj
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-nj-local-dev}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mysql:/var/lib/mysql
+    ports:
+      - "3306:3306" # also used by `npm test`
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 5s
+      retries: 20
   web:
     build: ./web
     env_file: web/.env
     environment:
+      DATABASE_URL: mysql://nj:${MYSQL_PASSWORD:-nj-local-dev}@mysql:3306/nj_studio?allowPublicKeyRetrieval=true
       COOKIE_SECURE: "false" # local http only; keep true behind HTTPS
+    depends_on:
+      mysql:
+        condition: service_healthy
     volumes:
       - data:/data
     ports:
       - "3000:3000"
 volumes:
+  mysql:
   data:

@@ -1,8 +1,9 @@
 /**
- * Test harness: a fresh in-memory database per test, and a small client that sends
+ * Test harness: an emptied MySQL database per test, and a small client that sends
  * requests straight to the app/api route handlers (no server, no network), with a
  * cookie jar. Mirrors the FastAPI tests' conftest.
  */
+import mysql from "mysql2/promise";
 import { createCtx, setApp } from "@/server/app";
 import { loadSettings } from "@/server/config";
 import type { Ctx } from "@/server/context";
@@ -12,9 +13,42 @@ export const USER_EMAIL = "catdeo@gmail.com";
 export const ADMIN_PW = "Test-Admin-Pass1!";
 export const USER_PW = "Test-User-Pass1!";
 
+/**
+ * Tests need a MySQL 8 server. Each test worker gets its own database, emptied before
+ * every test. Local default matches docker-compose; CI sets MYSQL_TEST_URL.
+ */
+const SERVER_URL = process.env.MYSQL_TEST_URL ?? "mysql://nj:nj-local-dev@127.0.0.1:3306/?allowPublicKeyRetrieval=true";
+
+function withDatabase(server: string, name: string): string {
+  const u = new URL(server);
+  u.pathname = `/${name}`;
+  return u.toString();
+}
+
+export const TEST_DATABASE_URL = withDatabase(SERVER_URL, `nj_test_${process.env.VITEST_POOL_ID ?? "0"}`);
+
+/** Creates the worker's database if needed and deletes every row (the tables stay). */
+export async function emptyDatabase(url = TEST_DATABASE_URL): Promise<void> {
+  const name = new URL(url).pathname.slice(1);
+  const conn = await mysql.createConnection({ uri: withDatabase(url, "") });
+  try {
+    await conn.query(`CREATE DATABASE IF NOT EXISTS \`${name}\``);
+    await conn.query(`USE \`${name}\``);
+    const [tables] = await conn.query<mysql.RowDataPacket[]>(
+      "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_name <> '__drizzle_migrations'",
+      [name],
+    );
+    await conn.query("SET FOREIGN_KEY_CHECKS = 0");
+    for (const { t } of tables) await conn.query(`DELETE FROM \`${t}\``);
+    await conn.query("SET FOREIGN_KEY_CHECKS = 1");
+  } finally {
+    await conn.end();
+  }
+}
+
 export function testSettings(over: Record<string, string> = {}) {
   return loadSettings({
-    DATABASE_URL: "",
+    DATABASE_URL: TEST_DATABASE_URL,
     JWT_SECRET: "test-secret-test-secret-test-secret-123",
     DEFAULT_ADMIN_EMAIL: ADMIN_EMAIL,
     DEFAULT_ADMIN_PASSWORD: ADMIN_PW,
@@ -110,10 +144,11 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
-/** A seeded app on a fresh in-memory database, installed as the app the route handlers use. */
+/** A seeded app on an emptied MySQL database, installed as the app the route handlers use. */
 export async function testApp(over: Record<string, string> = {}): Promise<TestApp> {
   // Real time, shifted by whatever a test adds to clock.offsetMs.
   const clock = { offsetMs: 0 };
+  await emptyDatabase();
   const ctx = await createCtx(testSettings(over), () => new Date(Date.now() + clock.offsetMs));
   setApp(ctx);
   const client = makeClient();

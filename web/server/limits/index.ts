@@ -124,5 +124,5 @@ export async function resetToday(ctx: Ctx, user: Pick<User, "id">, now = ctx.now
   await ctx.db
     .insert(userLimits)
     .values({ user_id: user.id, day_reset_at: now })
-    .onConflictDoUpdate({ target: userLimits.user_id, set: { day_reset_at: now } });
+    .onDuplicateKeyUpdate({ set: { day_reset_at: now } });
 }
