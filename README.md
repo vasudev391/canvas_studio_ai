@@ -1,73 +1,59 @@
 # NJ Canvas AI Studio
 
-An in-house tool, in the spirit of Google Stitch or Vercel v0, that turns a business requirements document (BRD/SRS) into a styled HTML screen prototype.
-
-**How it works**
-
-1. Upload or paste a BRD and pick the project and screen type.
-2. The AI reads it and asks 3 to 5 clarifying questions.
-3. Answer them, and the studio generates an HTML prototype, shown in a phone-frame preview, with a list of design checks.
-4. Ask for changes in the chat. Each change creates a new version.
-5. Later phase: convert the approved HTML into Flutter (Dart) code.
+An in-house tool, in the spirit of Google Stitch or Vercel v0, that turns a business requirements document (BRD/SRS) or a plain prompt into a styled HTML screen prototype.
 
 The AI model runs on a self-hosted server. No outside AI services or cloud calls are used.
 
-## What's in this repo
+**How it works**
 
-```
-app/           The studio app: React + TypeScript (Vite). Runs on web, desktop and mobile.
-  src/lib/       State, API calls and demo data
-  src/components Header, chat messages, composer, output tabs
-  public/        App icon, PWA manifest and service worker (installable, opens offline)
-frontend/
-  index.html   The first version in one plain HTML file (no build step). Kept as a fallback for demos.
-```
+1. Sign in, start a chat, and paste or upload a BRD (PDF, Word, Excel, PowerPoint, text) or a screenshot.
+2. The AI writes a plan. Review it and approve it.
+3. The studio builds the screen as HTML and shows it in a live preview.
+4. Ask for changes in the chat. Each change is a new revision you can view, compare and download.
+5. Share a chat with colleagues, who can comment or make their own copy. Admins manage users, limits, models and prompts.
 
-## Run the app
+## The app: `web/` (Next.js)
 
-You need Node.js 20 or newer.
+Frontend and backend live in one Next.js project in [`web/`](web/).
+
+- Next.js 16.5 (App Router, Node server), React 19, TypeScript, Tailwind CSS 4
+- Backend logic in `web/server/` (plain TypeScript modules), HTTP API in `web/app/api/`
+- PostgreSQL by default (embedded, no server needed for development), MySQL 8 as an option, through Drizzle ORM
+- Sign-in with httpOnly cookies, roles (user, admin, super admin), per-user access to generated files
+
+## Quick start
+
+You need Node.js 22 LTS.
 
 ```bash
-cd app
+cd web
+cp .env.example .env.local   # set JWT_SECRET and the default passwords
 npm install
-npm run dev        # open the link it prints, e.g. http://localhost:5173
+npm run dev                  # http://localhost:3000
 ```
 
-To make the files you deploy: `npm run build`. They go to `app/dist/`. Any web server can host that folder, or the backend can serve it.
+On first start the app creates its tables and the default admin and user from `.env.local`.
 
-**One codebase, every platform**
+## Documentation
 
-| Platform | How |
+Start with [`docs/README.md`](docs/README.md).
+
+| Document | What's in it |
 |---|---|
-| Web | Open the hosted `dist/` folder in any browser |
-| Desktop | Install it from Chrome or Edge (install icon in the address bar). For a real .exe or .app later, wrap `dist/` with Electron or Tauri |
-| Mobile | The layout switches to Chat / Screen views on phones, and it can be added to the home screen. For Play Store or App Store apps later, wrap `dist/` with Capacitor |
+| [Setup](docs/setup.md) | Requirements, first run, every setting, Postgres or MySQL, Docker, common problems |
+| [Architecture](docs/architecture.md) | Technology, folder layout, frontend, backend modules, security, every API route, all database tables |
+| [Workflows](docs/workflows.md) | Each flow end to end (sign-in, plan, build, share, admin) with the functions and SQL it runs |
+| [Delivery](docs/delivery.md) | Analysis, decisions, phase plan, build, deployment and maintenance |
 
-The old single file still works too: open `frontend/index.html` in Chrome.
+## Other folders
 
-- **Demo mode** (switch in the top bar) uses built-in sample data, so you can click through the full flow without a backend.
-- With demo mode **off**, the page calls the backend at the API base URL shown in settings (default `http://localhost:8000`).
+These are earlier versions, kept for reference. The Next.js app replaces them.
 
-## Backend (planned)
+| Folder | What |
+|---|---|
+| `flutter_app/` | Flutter version of the studio |
+| `backend/` | FastAPI (Python) server used by the Flutter app |
+| `app/` | First React + Vite version |
+| `frontend/` | First single-file HTML version |
 
-The backend is not built yet. The language is still being decided: Python (FastAPI) or Java (Spring Boot). Whichever is used, it needs to serve these routes and allow CORS from the page:
-
-| Route | Sends | Returns |
-|---|---|---|
-| `POST /api/analyze-brd` | multipart: `project`, `screen_type`, `brd_text`, `file` | `{ summary, questions[] }` |
-| `POST /api/generate-ui` | JSON: `project`, `screen_type`, `brd_text`, `answers[{question, answer}]`, `typography_mode`, `refinement`, `previous_html` | `{ html, checks[{name, status, detail}], time_seconds, run_id }` |
-| `POST /api/to-flutter` | JSON: `html`, `file_name` | `{ dart_code, run_id }` |
-| `GET /api/logs` | | `{ runs[{run_id, time, step, project, seconds, ok, error}] }` |
-
-`status` in checks is `pass`, `fail` or `warn`. Each item in `questions` can be a plain string or `{ question, suggestion }`.
-
-## Roadmap
-
-- **Phase 1:** BRD to HTML prototype (frontend done, backend next).
-- **Phase 2:** HTML to Flutter Dart, with an automatic `flutter analyze` fix loop.
-- **Phase 3:** Reuse existing shared code and components.
-
-## Notes
-
-- The NJ brand colours are placeholders (CSS variables in `:root` in `app/src/styles.css`) until the design system file is ready.
-- Everything is bundled locally: no CDN fonts, scripts or images, so it works on an on-premises network.
+Their old docs are in [`docs/archive/`](docs/archive/).

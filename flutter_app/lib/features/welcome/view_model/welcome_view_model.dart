@@ -1,0 +1,48 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/di/providers.dart';
+import '../../../data/models/models.dart';
+import '../../../services/file_service.dart';
+import '../../chat/view_model/chats_view_model.dart';
+import '../../projects/view_model/projects_view_model.dart';
+import '../../workspace/view_model/workspace_view_model.dart';
+
+class WelcomeState {
+  const WelcomeState({this.mode = InputKind.prompt, this.starting = false, this.attachments = const []});
+  final InputKind mode;
+  final bool starting;
+  final List<Attachment> attachments;
+  WelcomeState copyWith({InputKind? mode, bool? starting, List<Attachment>? attachments}) =>
+      WelcomeState(mode: mode ?? this.mode, starting: starting ?? this.starting, attachments: attachments ?? this.attachments);
+}
+
+/// New chat: describe a screen (optionally with files) and start generating.
+class WelcomeViewModel extends Notifier<WelcomeState> {
+  @override
+  WelcomeState build() => const WelcomeState();
+
+  void setMode(InputKind m) => state = state.copyWith(mode: m);
+
+  Future<void> pickFiles() async {
+    final files = await ref.read(fileServiceProvider).pick(kind: PickKind.any);
+    if (ref.mounted) state = state.copyWith(attachments: [...state.attachments, ...files]);
+  }
+
+  void removeAttachment(String id) => state = state.copyWith(attachments: [for (final a in state.attachments) if (a.id != id) a]);
+
+  /// Creates the chat and starts generating. Returns the new chat id so the
+  /// view can navigate to it straight away.
+  Future<String?> start(String prompt, {List<Attachment>? attachments, InputKind? input}) async {
+    final files = attachments ?? state.attachments;
+    if ((prompt.trim().isEmpty && files.isEmpty) || state.starting) return null;
+    state = state.copyWith(starting: true);
+    final title = prompt.trim().isNotEmpty ? prompt : files.first.name;
+    final chat = await ref.read(chatsViewModelProvider.notifier).create(prompt: title, projectId: ref.read(activeProjectIdProvider), styleId: ref.read(activeStyleIdProvider), input: input ?? state.mode);
+    final ws = ref.read(workspaceViewModelProvider(chat.id).notifier)..addAttachments(files);
+    ws.send(prompt); // fire and forget: the workspace shows progress
+    if (ref.mounted) state = const WelcomeState();
+    return chat.id;
+  }
+}
+
+final welcomeViewModelProvider = NotifierProvider<WelcomeViewModel, WelcomeState>(WelcomeViewModel.new);

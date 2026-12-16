@@ -1,0 +1,1009 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/painting.dart';
+
+import 'admin_models.dart';
+
+export 'admin_models.dart';
+
+/// Immutable data classes. ViewModels replace objects with `copyWith`
+/// instead of changing them, so Riverpod always sees the change.
+///
+/// `fromJson` / `toJson` are used both for the backend (snake_case keys) and
+/// for saving on this device.
+
+enum AnalysisStatus { analysed, analysing, stale }
+
+enum InputKind { prompt, screenshot, srs }
+
+enum Sender { user, ai }
+
+T _enum<T extends Enum>(List<T> values, Object? name, T fallback) =>
+    values.firstWhere((v) => v.name == name, orElse: () => fallback);
+
+DateTime _date(Object? v) => v is String ? DateTime.tryParse(v) ?? DateTime.now() : DateTime.now();
+
+List<String> _strings(Object? v) => v is List ? v.map((e) => e.toString()).toList() : const [];
+
+// ---------------------------------------------------------------- Account
+
+class UserProfile {
+  const UserProfile({
+    this.id = '',
+    required this.name,
+    required this.email,
+    this.department = '',
+    this.role = Role.user,
+    this.status = AccountStatus.active,
+    this.mustChangePassword = false,
+  });
+  final String id;
+  final String name;
+  final String email;
+  final String department;
+  final Role role;
+  final AccountStatus status;
+  final bool mustChangePassword;
+
+  bool get isAdmin => role.isAdmin;
+  bool get isSuperAdmin => role == Role.superAdmin;
+
+  String get initials {
+    final i = name.split(' ').where((p) => p.isNotEmpty).map((p) => p[0]).take(2).join().toUpperCase();
+    return i.isEmpty ? '?' : i;
+  }
+
+  UserProfile copyWith({String? name, String? department, Role? role, AccountStatus? status, bool? mustChangePassword}) => UserProfile(
+        id: id,
+        name: name ?? this.name,
+        email: email,
+        department: department ?? this.department,
+        role: role ?? this.role,
+        status: status ?? this.status,
+        mustChangePassword: mustChangePassword ?? this.mustChangePassword,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'email': email,
+        'department': department,
+        'role': role.json,
+        'status': status.name,
+        'must_change_password': mustChangePassword,
+      };
+
+  factory UserProfile.fromJson(Map<String, dynamic> j) => UserProfile(
+        id: j['id']?.toString() ?? '',
+        name: j['name'] as String? ?? '',
+        email: j['email'] as String? ?? '',
+        department: j['department'] as String? ?? '',
+        role: Role.parse(j['role']),
+        status: AccountStatus.parse(j['status']),
+        mustChangePassword: j['must_change_password'] as bool? ?? false,
+      );
+}
+
+// ------------------------------------------------------------ Attachments
+
+enum AttachmentKind { image, document, other }
+
+/// A file the user uploaded (image, PDF, Word, Excel, text, code…).
+/// [bytes] live in memory for this session; [text] is what was read out of
+/// a document and sent to the model.
+class Attachment {
+  const Attachment({required this.id, required this.name, required this.mime, required this.size, this.bytes, this.text, this.note});
+  final String id;
+  final String name;
+  final String mime;
+  final int size;
+  final Uint8List? bytes;
+  final String? text; // extracted document text (may be cut to fit the model)
+  final String? note; // e.g. "Text could not be read from this PDF"
+
+  AttachmentKind get kind => mime.startsWith('image/')
+      ? AttachmentKind.image
+      : text != null
+          ? AttachmentKind.document
+          : AttachmentKind.other;
+
+  String get extension => name.contains('.') ? name.split('.').last.toLowerCase() : '';
+  String get sizeLabel => size < 1024 ? '$size B' : size < 1048576 ? '${(size / 1024).toStringAsFixed(0)} KB' : '${(size / 1048576).toStringAsFixed(1)} MB';
+  String? get dataUrl => bytes == null ? null : 'data:$mime;base64,${base64Encode(bytes!)}';
+
+  /// Saved without the file itself (too large for device storage).
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'mime': mime, 'size': size, if (note != null) 'note': note};
+
+  factory Attachment.fromJson(Map<String, dynamic> j) => Attachment(
+        id: j['id'].toString(),
+        name: j['name'] as String? ?? 'file',
+        mime: j['mime'] as String? ?? 'application/octet-stream',
+        size: (j['size'] as num?)?.toInt() ?? 0,
+        note: j['note'] as String?,
+      );
+}
+
+// --------------------------------------------------------------- Projects
+
+class ReferenceProject {
+  const ReferenceProject({
+    required this.id,
+    required this.name,
+    required this.path,
+    required this.flutterVersion,
+    required this.stateManagement,
+    required this.widgetCount,
+    required this.chatCount,
+    this.status = AnalysisStatus.analysed,
+    this.progress = 1,
+  });
+
+  final String id;
+  final String name;
+  final String path;
+  final String flutterVersion;
+  final String stateManagement;
+  final int widgetCount;
+  final int chatCount;
+  final AnalysisStatus status;
+  final double progress; // 0..1 while analysing
+
+  ReferenceProject copyWith({AnalysisStatus? status, double? progress, int? widgetCount, int? chatCount, String? flutterVersion, String? stateManagement}) => ReferenceProject(
+        id: id,
+        name: name,
+        path: path,
+        flutterVersion: flutterVersion ?? this.flutterVersion,
+        stateManagement: stateManagement ?? this.stateManagement,
+        widgetCount: widgetCount ?? this.widgetCount,
+        chatCount: chatCount ?? this.chatCount,
+        status: status ?? this.status,
+        progress: progress ?? this.progress,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'path': path,
+        'flutter_version': flutterVersion,
+        'state_management': stateManagement,
+        'widget_count': widgetCount,
+        'chat_count': chatCount,
+        'status': status.name,
+        'progress': progress,
+      };
+
+  factory ReferenceProject.fromJson(Map<String, dynamic> j) => ReferenceProject(
+        id: j['id'].toString(),
+        name: j['name'] as String? ?? '',
+        path: j['path'] as String? ?? '',
+        flutterVersion: j['flutter_version'] as String? ?? '—',
+        stateManagement: j['state_management'] as String? ?? '—',
+        widgetCount: (j['widget_count'] as num?)?.toInt() ?? 0,
+        chatCount: (j['chat_count'] as num?)?.toInt() ?? 0,
+        status: _enum(AnalysisStatus.values, j['status'], AnalysisStatus.analysed),
+        progress: (j['progress'] as num?)?.toDouble() ?? 1,
+      );
+}
+
+class ColorToken {
+  const ColorToken(this.name, this.rgb);
+  final String name;
+  final int rgb; // 0xRRGGBB
+  Color get color => Color(0xFF000000 | rgb);
+  String get hex => '#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  Map<String, dynamic> toJson() => {'name': name, 'hex': hex};
+  factory ColorToken.fromJson(Map<String, dynamic> j) =>
+      ColorToken(j['name'] as String? ?? '', int.tryParse((j['hex'] as String? ?? '000000').replaceAll('#', ''), radix: 16) ?? 0);
+}
+
+class TypeToken {
+  const TypeToken(this.name, this.sample, this.size, this.lineHeight, this.weight);
+  final String name;
+  final String sample;
+  final double size;
+  final double lineHeight;
+  final int weight;
+
+  Map<String, dynamic> toJson() => {'name': name, 'sample': sample, 'size': size, 'line_height': lineHeight, 'weight': weight};
+  factory TypeToken.fromJson(Map<String, dynamic> j) => TypeToken(
+        j['name'] as String? ?? '',
+        j['sample'] as String? ?? 'Sample text',
+        (j['size'] as num?)?.toDouble() ?? 14,
+        (j['line_height'] as num?)?.toDouble() ?? 20,
+        (j['weight'] as num?)?.toInt() ?? 400,
+      );
+}
+
+class CommonWidget {
+  const CommonWidget(this.name, this.kind, this.uses, {this.reuse = true});
+  final String name;
+  final String kind;
+  final int uses;
+  final bool reuse; // false = "Don't reuse"
+
+  CommonWidget copyWith({bool? reuse}) => CommonWidget(name, kind, uses, reuse: reuse ?? this.reuse);
+
+  Map<String, dynamic> toJson() => {'name': name, 'kind': kind, 'uses': uses, 'reuse': reuse};
+  factory CommonWidget.fromJson(Map<String, dynamic> j) => CommonWidget(
+        j['name'] as String? ?? '',
+        j['kind'] as String? ?? '',
+        (j['uses'] as num?)?.toInt() ?? 0,
+        reuse: j['reuse'] as bool? ?? true,
+      );
+}
+
+/// What the analysis found in a reference project.
+class DesignProfile {
+  const DesignProfile({
+    required this.colors,
+    required this.type,
+    required this.spacing,
+    required this.radii,
+    required this.fontFamily,
+    required this.folders,
+    required this.conventions,
+    required this.hardCodedColours,
+    required this.widgets,
+    required this.scannedFiles,
+  });
+  final List<ColorToken> colors;
+  final List<TypeToken> type;
+  final List<int> spacing;
+  final List<int> radii;
+  final String fontFamily;
+  final String folders;
+  final Map<String, String> conventions;
+  final int hardCodedColours;
+  final List<CommonWidget> widgets;
+  final int scannedFiles;
+
+  static const empty = DesignProfile(colors: [], type: [], spacing: [], radii: [], fontFamily: '', folders: '', conventions: {}, hardCodedColours: 0, widgets: [], scannedFiles: 0);
+
+  DesignProfile copyWith({List<CommonWidget>? widgets}) => DesignProfile(
+        colors: colors,
+        type: type,
+        spacing: spacing,
+        radii: radii,
+        fontFamily: fontFamily,
+        folders: folders,
+        conventions: conventions,
+        hardCodedColours: hardCodedColours,
+        widgets: widgets ?? this.widgets,
+        scannedFiles: scannedFiles,
+      );
+
+  /// Short text the model gets with every request.
+  String toPrompt() {
+    final b = StringBuffer();
+    if (colors.isNotEmpty) b.writeln('Colours (use only these): ${colors.map((c) => '${c.name} ${c.hex}').join(', ')}');
+    if (fontFamily.isNotEmpty) b.writeln('Font: $fontFamily');
+    if (type.isNotEmpty) b.writeln('Text styles: ${type.map((t) => '${t.name} ${t.size.round()}px/${t.weight}').join(', ')}');
+    if (spacing.isNotEmpty) b.writeln('Spacing scale: ${spacing.join(', ')} px');
+    if (radii.isNotEmpty) b.writeln('Corner radius: ${radii.join(', ')} px');
+    final reuse = widgets.where((w) => w.reuse).map((w) => '${w.name} (${w.kind})');
+    if (reuse.isNotEmpty) b.writeln('Existing widgets to imitate: ${reuse.join(', ')}');
+    final avoid = widgets.where((w) => !w.reuse).map((w) => w.name);
+    if (avoid.isNotEmpty) b.writeln('Do not use: ${avoid.join(', ')}');
+    return b.toString();
+  }
+
+  Map<String, dynamic> toJson() => {
+        'colors': [for (final c in colors) c.toJson()],
+        'type': [for (final t in type) t.toJson()],
+        'spacing': spacing,
+        'radii': radii,
+        'font_family': fontFamily,
+        'folders': folders,
+        'conventions': conventions,
+        'hard_coded_colours': hardCodedColours,
+        'widgets': [for (final w in widgets) w.toJson()],
+        'scanned_files': scannedFiles,
+      };
+
+  factory DesignProfile.fromJson(Map<String, dynamic> j) => DesignProfile(
+        colors: [for (final c in (j['colors'] as List? ?? const [])) ColorToken.fromJson(c as Map<String, dynamic>)],
+        type: [for (final t in (j['type'] as List? ?? const [])) TypeToken.fromJson(t as Map<String, dynamic>)],
+        spacing: [for (final v in (j['spacing'] as List? ?? const [])) (v as num).toInt()],
+        radii: [for (final v in (j['radii'] as List? ?? const [])) (v as num).toInt()],
+        fontFamily: j['font_family'] as String? ?? '',
+        folders: j['folders'] as String? ?? '',
+        conventions: Map<String, String>.from(j['conventions'] as Map? ?? const {}),
+        hardCodedColours: (j['hard_coded_colours'] as num?)?.toInt() ?? 0,
+        widgets: [for (final w in (j['widgets'] as List? ?? const [])) CommonWidget.fromJson(w as Map<String, dynamic>)],
+        scannedFiles: (j['scanned_files'] as num?)?.toInt() ?? 0,
+      );
+}
+
+// ------------------------------------------------------------------ Chats
+
+class GenStep {
+  const GenStep(this.label, {this.done = false});
+  final String label;
+  final bool done;
+  GenStep finished() => GenStep(label, done: true);
+}
+
+class ChatMessage {
+  const ChatMessage({
+    this.id,
+    required this.sender,
+    required this.text,
+    this.revision,
+    this.attachments = const [],
+    this.steps = const [],
+    this.pending = false,
+    this.error = false,
+    this.plan,
+  });
+  final String? id; // the server's id (needed to approve a plan)
+  final Sender sender;
+  final String text;
+  final String? revision;
+  final List<Attachment> attachments;
+  final List<GenStep> steps;
+  final bool pending;
+  final bool error;
+  final DesignPlan? plan; // the AI's plan, waiting for approval or approved
+
+  ChatMessage copyWith({String? id, String? text, String? revision, List<GenStep>? steps, bool? pending, bool? error, DesignPlan? plan}) => ChatMessage(
+        id: id ?? this.id,
+        sender: sender,
+        text: text ?? this.text,
+        revision: revision ?? this.revision,
+        attachments: attachments,
+        steps: steps ?? this.steps,
+        pending: pending ?? this.pending,
+        error: error ?? this.error,
+        plan: plan ?? this.plan,
+      );
+
+  Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
+        'sender': sender.name,
+        'text': text,
+        if (revision != null) 'revision': revision,
+        'attachments': [for (final a in attachments) a.toJson()],
+        'steps': [for (final s in steps) s.label],
+        if (error) 'error': true,
+        if (plan != null) 'plan': plan!.toJson(),
+      };
+
+  factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
+        id: j['id']?.toString(),
+        sender: _enum(Sender.values, j['sender'], Sender.ai),
+        text: j['text'] as String? ?? '',
+        revision: j['revision'] as String?,
+        attachments: [for (final a in (j['attachments'] as List? ?? const [])) Attachment.fromJson(a as Map<String, dynamic>)],
+        steps: [for (final s in _strings(j['steps'])) GenStep(s, done: true)],
+        error: j['error'] as bool? ?? false,
+        plan: j['plan'] is Map ? DesignPlan.fromJson(Map<String, dynamic>.from(j['plan'] as Map)) : null,
+      );
+}
+
+// ------------------------------------------------------------- Plan first
+
+/// One question the model asks before designing, with tap-to-pick answers.
+class PlanQuestion {
+  const PlanQuestion(this.question, [this.options = const []]);
+  final String question;
+  final List<String> options;
+
+  Map<String, dynamic> toJson() => {'question': question, 'options': options};
+  factory PlanQuestion.fromJson(Object? j) => j is Map
+      ? PlanQuestion(j['question']?.toString() ?? '', [for (final o in (j['options'] as List? ?? const [])) o.toString()])
+      : PlanQuestion(j?.toString() ?? '');
+}
+
+class PlanScreen {
+  const PlanScreen(this.name, this.purpose);
+  final String name;
+  final String purpose;
+  Map<String, dynamic> toJson() => {'name': name, 'purpose': purpose};
+}
+
+enum PlanStatus { waiting, approved }
+
+/// What the model understood before building: nothing is generated until
+/// the person approves it (with answers to [questions]).
+class DesignPlan {
+  const DesignPlan({
+    required this.summary,
+    this.fromImages = '',
+    this.screens = const [],
+    this.approach = '',
+    this.questions = const [],
+    this.status = PlanStatus.waiting,
+    this.answers = const [],
+  });
+  final String summary;
+  final String fromImages; // what it saw in the screenshots
+  final List<PlanScreen> screens;
+  final String approach;
+  final List<PlanQuestion> questions;
+  final PlanStatus status;
+  final List<String> answers; // same order as questions; '' = not answered
+
+  bool get waiting => status == PlanStatus.waiting;
+
+  DesignPlan approved(List<String> answers) => DesignPlan(
+      summary: summary, fromImages: fromImages, screens: screens, approach: approach, questions: questions, status: PlanStatus.approved, answers: answers);
+  DesignPlan reopened() => DesignPlan(summary: summary, fromImages: fromImages, screens: screens, approach: approach, questions: questions);
+
+  Map<String, dynamic> toJson() => {
+        'summary': summary,
+        'from_images': fromImages,
+        'screens': [for (final s in screens) s.toJson()],
+        'approach': approach,
+        'questions': [for (final q in questions) q.toJson()],
+        'status': status.name,
+        'answers': answers,
+      };
+
+  factory DesignPlan.fromJson(Map<String, dynamic> j) => DesignPlan(
+        summary: j['summary']?.toString() ?? '',
+        fromImages: j['from_images']?.toString() ?? '',
+        screens: [
+          for (final s in (j['screens'] as List? ?? const []))
+            if (s is Map) PlanScreen(s['name']?.toString() ?? '', (s['purpose'] ?? s['summary'])?.toString() ?? ''),
+        ],
+        approach: j['approach']?.toString() ?? '',
+        questions: [for (final q in (j['questions'] as List? ?? const [])) PlanQuestion.fromJson(q)].where((q) => q.question.isNotEmpty).take(6).toList(),
+        status: _enum(PlanStatus.values, j['status'], PlanStatus.waiting),
+        answers: _strings(j['answers']),
+      );
+
+  /// The agreed plan, written into the build request (same as the backend).
+  String toPrompt() {
+    final b = StringBuffer('Agreed design plan (follow it):\nSummary: $summary');
+    if (fromImages.isNotEmpty) b.write('\nFrom the screenshots: $fromImages');
+    if (screens.isNotEmpty) b.write('\nScreens: ${screens.map((s) => '${s.name} – ${s.purpose}').join('; ')}');
+    if (approach.isNotEmpty) b.write('\nApproach: $approach');
+    final qa = [
+      for (final (i, q) in questions.indexed)
+        if (i < answers.length && answers[i].trim().isNotEmpty) '- ${q.question} → ${answers[i].trim()}',
+    ];
+    if (qa.isNotEmpty) b.write('\nAnswers to your questions:\n${qa.join('\n')}');
+    return b.toString();
+  }
+}
+
+/// A plan the person approved, sent with the build request.
+class PlanApproval {
+  const PlanApproval({required this.messageId, required this.plan, required this.originalPrompt, this.originalAttachments = const []});
+  final String? messageId; // server mode: the plan message
+  final DesignPlan plan; // with answers
+  final String originalPrompt; // demo mode: rebuilt into the request
+  final List<Attachment> originalAttachments;
+}
+
+/// One saved generation. Never overwritten; restoring makes a new one.
+class Revision {
+  const Revision({required this.id, required this.note, required this.time, required this.html, this.model = '', this.seconds, this.alternative = false});
+  final String id;
+  final String note;
+  final DateTime time;
+  final String html; // the generated prototype
+  final String model; // which model made it
+  final double? seconds; // how long the model took
+  final bool alternative;
+
+  String get diff => '${(html.length / 1024).toStringAsFixed(1)} KB${seconds == null ? '' : ' · ${seconds!.toStringAsFixed(0)} s'}${model.isEmpty ? '' : ' · $model'}';
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'note': note,
+        'created_at': time.toIso8601String(),
+        'html': html,
+        'model': model,
+        if (seconds != null) 'seconds': seconds,
+        'alternative': alternative,
+      };
+
+  factory Revision.fromJson(Map<String, dynamic> j) => Revision(
+        id: j['id'].toString(),
+        note: j['note'] as String? ?? '',
+        time: _date(j['created_at']),
+        html: j['html'] as String? ?? '',
+        model: j['model'] as String? ?? '',
+        seconds: (j['seconds'] as num?)?.toDouble(),
+        alternative: j['alternative'] as bool? ?? false,
+      );
+}
+
+class Chat {
+  const Chat({
+    required this.id,
+    required this.title,
+    required this.projectId,
+    required this.input,
+    required this.updated,
+    required this.messages,
+    required this.revisions,
+    this.archived = false,
+    this.styleId,
+    this.styleName = '',
+    this.styleRemoved = false,
+  });
+  final String id;
+  final String title;
+  final String? projectId; // null = no reference project
+  final String? styleId; // a shared style instead of a project (null = none)
+  final String styleName;
+  final bool styleRemoved; // its style was deleted: generates with no reference
+  final InputKind input;
+  final DateTime updated;
+  final List<ChatMessage> messages;
+  final List<Revision> revisions;
+  final bool archived;
+
+  Revision? get current => revisions.isEmpty ? null : revisions.last;
+  String get lastLine => messages.isEmpty ? '' : '${messages.last.sender == Sender.user ? 'You' : 'AI'}: ${messages.last.text}';
+
+  Chat copyWith({String? title, DateTime? updated, List<ChatMessage>? messages, List<Revision>? revisions, bool? archived}) => Chat(
+        id: id,
+        title: title ?? this.title,
+        projectId: projectId,
+        input: input,
+        updated: updated ?? this.updated,
+        messages: messages ?? this.messages,
+        revisions: revisions ?? this.revisions,
+        archived: archived ?? this.archived,
+        styleId: styleId,
+        styleName: styleName,
+        styleRemoved: styleRemoved,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'project_id': projectId,
+        'input': input.name,
+        'updated_at': updated.toIso8601String(),
+        'messages': [for (final m in messages) m.toJson()],
+        'revisions': [for (final r in revisions) r.toJson()],
+        'archived': archived,
+        if (styleId != null) 'style_id': styleId,
+      };
+
+  factory Chat.fromJson(Map<String, dynamic> j) => Chat(
+        id: j['id'].toString(),
+        title: j['title'] as String? ?? 'Untitled',
+        projectId: j['project_id']?.toString(),
+        input: _enum(InputKind.values, j['input'], InputKind.prompt),
+        updated: _date(j['updated_at']),
+        messages: [for (final m in (j['messages'] as List? ?? const [])) ChatMessage.fromJson(m as Map<String, dynamic>)],
+        revisions: [for (final r in (j['revisions'] as List? ?? const [])) Revision.fromJson(r as Map<String, dynamic>)],
+        archived: j['archived'] as bool? ?? false,
+        styleId: j['style_id']?.toString(),
+        styleName: j['style_name'] as String? ?? '',
+        styleRemoved: j['style_removed'] as bool? ?? false,
+      );
+}
+
+// ----------------------------------------------------------------- Inputs
+
+class SrsScreen {
+  const SrsScreen(this.code, this.name, this.summary, this.refs, {this.selected = true});
+  final String code;
+  final String name;
+  final String summary;
+  final String refs;
+  final bool selected;
+  SrsScreen toggled() => SrsScreen(code, name, summary, refs, selected: !selected);
+}
+
+/// What the model found in an SRS / BRD document.
+class SrsAnalysis {
+  const SrsAnalysis({required this.document, required this.screens, required this.questions, required this.summary});
+  final Attachment document;
+  final List<SrsScreen> screens;
+  final List<String> questions; // things the document doesn't say
+  final String summary;
+
+  SrsAnalysis copyWith({List<SrsScreen>? screens}) =>
+      SrsAnalysis(document: document, screens: screens ?? this.screens, questions: questions, summary: summary);
+}
+
+/// Progress events while the AI generates a screen.
+class GenerationEvent {
+  const GenerationEvent.step(this.step)
+      : revision = null,
+        reply = null,
+        received = null;
+  const GenerationEvent.progress(int this.received)
+      : step = null,
+        revision = null,
+        reply = null;
+  /// [revision] is null when the model answered without new HTML
+  /// (e.g. a question about the screen).
+  const GenerationEvent.done({this.revision, required String this.reply})
+      : step = null,
+        received = null;
+  final String? step;
+  final int? received; // characters streamed so far
+  final Revision? revision;
+  final String? reply;
+  bool get isDone => reply != null;
+}
+
+// -------------------------------------------------------- AI model provider
+
+/// Which kind of server hosts the model. All speak the OpenAI-compatible
+/// API (`/v1/chat/completions`, `/v1/models`); the kind only sets defaults.
+enum LlmKind { vllm, ollama, lmStudio, llamaCpp, openAiCompatible }
+
+extension LlmKindX on LlmKind {
+  String get label => switch (this) {
+        LlmKind.vllm => 'vLLM (NJ server)',
+        LlmKind.ollama => 'Ollama',
+        LlmKind.lmStudio => 'LM Studio',
+        LlmKind.llamaCpp => 'llama.cpp server',
+        LlmKind.openAiCompatible => 'Custom on-prem server',
+      };
+  String get defaultBaseUrl => switch (this) {
+        LlmKind.vllm => 'http://[server-ip]:8000/v1',
+        LlmKind.ollama => 'http://localhost:11434/v1',
+        LlmKind.lmStudio => 'http://localhost:1234/v1',
+        LlmKind.llamaCpp => 'http://localhost:8080/v1',
+        LlmKind.openAiCompatible => 'http://',
+      };
+  bool get needsKeyByDefault => this == LlmKind.vllm || this == LlmKind.openAiCompatible;
+}
+
+enum ReasoningEffort { off, low, medium, high }
+
+/// One configured model endpoint. The API key is write-only: the server
+/// keeps it and only tells the app whether one is set ([hasApiKey]).
+class LlmProvider {
+  const LlmProvider({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.baseUrl,
+    required this.model,
+    this.apiKey,
+    this.hasApiKey = false,
+    this.tempQuestions = 0.20,
+    this.tempHtml = 0.15,
+    this.tempFlutter = 0.10,
+    this.maxOutputTokens = 8192,
+    this.contextWindow = 32768,
+    this.timeoutSeconds = 180,
+    this.maxParallel = 2,
+    this.reasoning = ReasoningEffort.low,
+    this.chatPath = '/chat/completions',
+    this.modelsPath = '/models',
+    this.authHeader = 'Authorization',
+    this.authPrefix = 'Bearer ',
+    this.extraHeaders = const {},
+    this.vision = false,
+    this.jsonMode = true,
+    this.lastTest,
+  });
+
+  final String id; // empty = not saved yet
+  final String name;
+  final LlmKind kind;
+  final String baseUrl;
+  final String model;
+  final String? apiKey; // only set when the user typed a new one
+  final bool hasApiKey;
+  final double tempQuestions; // clarifying questions about the SRS
+  final double tempHtml; // HTML prototype
+  final double tempFlutter; // HTML → Dart conversion
+  final int maxOutputTokens;
+  final int contextWindow;
+  final int timeoutSeconds;
+  final int maxParallel; // requests at once (3 laptops share one GPU)
+  final ReasoningEffort reasoning;
+  // Custom on-prem servers / company gateways:
+  final String chatPath; // appended to baseUrl
+  final String modelsPath; // used by "Test connection"
+  final String authHeader; // e.g. Authorization, X-API-Key, api-key
+  final String authPrefix; // e.g. "Bearer " (empty for raw keys)
+  final Map<String, String> extraHeaders; // sent with every request
+  final bool vision; // needed for Screenshot → UI
+  final bool jsonMode;
+  final LlmTestResult? lastTest;
+
+  bool get isNew => id.isEmpty;
+
+  static LlmProvider blank(LlmKind kind) => LlmProvider(
+        id: '',
+        name: kind == LlmKind.vllm ? 'Qwen on NJ server' : kind.label,
+        kind: kind,
+        baseUrl: kind.defaultBaseUrl,
+        model: kind == LlmKind.ollama ? 'qwen3:8b' : '',
+        vision: true, // most current Qwen models read images; turn off if yours can't
+      );
+
+  LlmProvider copyWith({
+    String? id,
+    String? name,
+    LlmKind? kind,
+    String? baseUrl,
+    String? model,
+    Object? apiKey = _keep,
+    bool? hasApiKey,
+    double? tempQuestions,
+    double? tempHtml,
+    double? tempFlutter,
+    int? maxOutputTokens,
+    int? contextWindow,
+    int? timeoutSeconds,
+    int? maxParallel,
+    ReasoningEffort? reasoning,
+    String? chatPath,
+    String? modelsPath,
+    String? authHeader,
+    String? authPrefix,
+    Map<String, String>? extraHeaders,
+    bool? vision,
+    bool? jsonMode,
+    Object? lastTest = _keep,
+  }) =>
+      LlmProvider(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        kind: kind ?? this.kind,
+        baseUrl: baseUrl ?? this.baseUrl,
+        model: model ?? this.model,
+        apiKey: apiKey == _keep ? this.apiKey : apiKey as String?,
+        hasApiKey: hasApiKey ?? this.hasApiKey,
+        tempQuestions: tempQuestions ?? this.tempQuestions,
+        tempHtml: tempHtml ?? this.tempHtml,
+        tempFlutter: tempFlutter ?? this.tempFlutter,
+        maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
+        contextWindow: contextWindow ?? this.contextWindow,
+        timeoutSeconds: timeoutSeconds ?? this.timeoutSeconds,
+        maxParallel: maxParallel ?? this.maxParallel,
+        reasoning: reasoning ?? this.reasoning,
+        chatPath: chatPath ?? this.chatPath,
+        modelsPath: modelsPath ?? this.modelsPath,
+        authHeader: authHeader ?? this.authHeader,
+        authPrefix: authPrefix ?? this.authPrefix,
+        extraHeaders: extraHeaders ?? this.extraHeaders,
+        vision: vision ?? this.vision,
+        jsonMode: jsonMode ?? this.jsonMode,
+        lastTest: lastTest == _keep ? this.lastTest : lastTest as LlmTestResult?,
+      );
+  static const _keep = Object();
+
+  /// Sent to the backend. The key goes only when the user typed one.
+  /// [includeId] is for saving on this device.
+  Map<String, dynamic> toJson({bool includeId = false}) => {
+        if (includeId) 'id': id,
+        if (includeId) 'has_api_key': hasApiKey,
+        if (includeId && lastTest != null) 'last_test': lastTest!.toJson(),
+        'name': name,
+        'kind': kind.name,
+        'base_url': baseUrl,
+        'model': model,
+        if (apiKey != null) 'api_key': apiKey,
+        'temperature': {'questions': tempQuestions, 'html': tempHtml, 'flutter': tempFlutter},
+        'max_output_tokens': maxOutputTokens,
+        'context_window': contextWindow,
+        'timeout_seconds': timeoutSeconds,
+        'max_parallel': maxParallel,
+        'reasoning_effort': reasoning.name,
+        'chat_path': chatPath,
+        'models_path': modelsPath,
+        'auth_header': authHeader,
+        'auth_prefix': authPrefix,
+        'extra_headers': extraHeaders,
+        'vision': vision,
+        'json_mode': jsonMode,
+      };
+
+  factory LlmProvider.fromJson(Map<String, dynamic> j) {
+    final t = j['temperature'] as Map? ?? const {};
+    return LlmProvider(
+      id: j['id'].toString(),
+      name: j['name'] as String? ?? '',
+      kind: _enum(LlmKind.values, j['kind'], LlmKind.openAiCompatible),
+      baseUrl: j['base_url'] as String? ?? '',
+      model: j['model'] as String? ?? '',
+      hasApiKey: j['has_api_key'] as bool? ?? false,
+      tempQuestions: (t['questions'] as num?)?.toDouble() ?? 0.20,
+      tempHtml: (t['html'] as num?)?.toDouble() ?? 0.15,
+      tempFlutter: (t['flutter'] as num?)?.toDouble() ?? 0.10,
+      maxOutputTokens: (j['max_output_tokens'] as num?)?.toInt() ?? 8192,
+      contextWindow: (j['context_window'] as num?)?.toInt() ?? 32768,
+      timeoutSeconds: (j['timeout_seconds'] as num?)?.toInt() ?? 180,
+      maxParallel: (j['max_parallel'] as num?)?.toInt() ?? 2,
+      reasoning: _enum(ReasoningEffort.values, j['reasoning_effort'], ReasoningEffort.low),
+      chatPath: j['chat_path'] as String? ?? '/chat/completions',
+      modelsPath: j['models_path'] as String? ?? '/models',
+      authHeader: j['auth_header'] as String? ?? 'Authorization',
+      authPrefix: j['auth_prefix'] as String? ?? 'Bearer ',
+      extraHeaders: Map<String, String>.from(j['extra_headers'] as Map? ?? const {}),
+      vision: j['vision'] as bool? ?? false,
+      jsonMode: j['json_mode'] as bool? ?? true,
+      lastTest: j['last_test'] is Map ? LlmTestResult.fromJson(j['last_test'] as Map<String, dynamic>) : null,
+    );
+  }
+}
+
+class LlmTestResult {
+  const LlmTestResult({required this.ok, required this.message, this.latencyMs, this.models = const [], this.modelFound = false, required this.at});
+  final bool ok;
+  final String message;
+  final int? latencyMs;
+  final List<String> models; // what the server says it serves
+  final bool modelFound;
+  final DateTime at;
+
+  Map<String, dynamic> toJson() => {'ok': ok, 'message': message, 'latency_ms': latencyMs, 'models': models, 'model_found': modelFound, 'at': at.toIso8601String()};
+
+  factory LlmTestResult.fromJson(Map<String, dynamic> j) => LlmTestResult(
+        ok: j['ok'] as bool? ?? false,
+        message: j['message'] as String? ?? '',
+        latencyMs: (j['latency_ms'] as num?)?.toInt(),
+        models: _strings(j['models']),
+        modelFound: j['model_found'] as bool? ?? false,
+        at: _date(j['at']),
+      );
+}
+
+class LlmSettings {
+  const LlmSettings({required this.providers, this.activeId});
+  final List<LlmProvider> providers;
+  final String? activeId;
+  LlmProvider? get active => providers.where((p) => p.id == activeId).firstOrNull;
+}
+
+
+// ---------------------------------------------------------- Collaboration
+
+/// Who can see a published style.
+enum StyleVisibility { private, everyone }
+
+/// A reference project's look, published so colleagues can build with it.
+class DesignStyle {
+  const DesignStyle({
+    required this.id,
+    required this.name,
+    this.description = '',
+    required this.ownerId,
+    this.ownerName = '',
+    this.sourceProjectId,
+    required this.profile,
+    this.version = 1,
+    this.visibility = StyleVisibility.private,
+    this.isOfficial = false,
+    this.useCount = 0,
+    required this.updated,
+  });
+  final String id;
+  final String name;
+  final String description;
+  final String ownerId;
+  final String ownerName;
+  final String? sourceProjectId;
+  final DesignProfile profile;
+  final int version; // goes up when the profile changes
+  final StyleVisibility visibility;
+  final bool isOfficial; // marked by an admin; listed first
+  final int useCount; // chats built on it
+  final DateTime updated;
+
+  factory DesignStyle.fromJson(Map<String, dynamic> j) => DesignStyle(
+        id: j['id'].toString(),
+        name: j['name'] as String? ?? '',
+        description: j['description'] as String? ?? '',
+        ownerId: j['owner_id']?.toString() ?? '',
+        ownerName: j['owner_name'] as String? ?? '',
+        sourceProjectId: j['source_project_id']?.toString(),
+        profile: j['profile'] is Map ? DesignProfile.fromJson(Map<String, dynamic>.from(j['profile'] as Map)) : DesignProfile.empty,
+        version: (j['version'] as num?)?.toInt() ?? 1,
+        visibility: _enum(StyleVisibility.values, j['visibility'], StyleVisibility.private),
+        isOfficial: j['is_official'] as bool? ?? false,
+        useCount: (j['use_count'] as num?)?.toInt() ?? 0,
+        updated: _date(j['updated_at']),
+      );
+}
+
+/// What a colleague may do with a shared chat. [owner] is never stored on a
+/// share; it is how the owner's own access is reported.
+enum SharePermission {
+  view('Can view'),
+  comment('Can comment'),
+  owner('Owner');
+
+  const SharePermission(this.label);
+  final String label;
+}
+
+/// One colleague a chat is shared with.
+class ChatShare {
+  const ChatShare({required this.id, required this.userId, required this.email, required this.name, required this.permission});
+  final String id;
+  final String userId;
+  final String email;
+  final String name;
+  final SharePermission permission;
+
+  factory ChatShare.fromJson(Map<String, dynamic> j) => ChatShare(
+        id: j['id'].toString(),
+        userId: j['user_id']?.toString() ?? '',
+        email: j['email'] as String? ?? '',
+        name: j['name'] as String? ?? '',
+        permission: _enum(SharePermission.values, j['permission'], SharePermission.view),
+      );
+}
+
+/// A chat someone shared with me, and what I may do with it.
+class SharedChat {
+  const SharedChat({required this.chat, required this.permission, required this.ownerName, this.ownerEmail = ''});
+  final Chat chat;
+  final SharePermission permission;
+  final String ownerName;
+  final String ownerEmail;
+
+  bool get canComment => permission != SharePermission.view;
+
+  factory SharedChat.fromJson(Map<String, dynamic> j) => SharedChat(
+        chat: Chat.fromJson(j),
+        permission: _enum(SharePermission.values, j['permission'], SharePermission.view),
+        ownerName: j['owner_name'] as String? ?? '',
+        ownerEmail: j['owner_email'] as String? ?? '',
+      );
+}
+
+/// Feedback on a chat, pinned to a revision and, optionally, to a spot on
+/// the preview ([x] and [y] are 0–1 of its width and height).
+class ChatComment {
+  const ChatComment({
+    required this.id,
+    required this.chatId,
+    this.revision,
+    this.parentId,
+    required this.authorId,
+    required this.authorName,
+    required this.body,
+    this.x,
+    this.y,
+    this.resolved = false,
+    required this.created,
+  });
+  final String id;
+  final String chatId;
+  final String? revision;
+  final String? parentId; // a reply
+  final String authorId;
+  final String authorName;
+  final String body;
+  final double? x;
+  final double? y;
+  final bool resolved;
+  final DateTime created;
+
+  bool get pinned => x != null && y != null;
+
+  factory ChatComment.fromJson(Map<String, dynamic> j) => ChatComment(
+        id: j['id'].toString(),
+        chatId: j['chat_id']?.toString() ?? '',
+        revision: j['revision']?.toString(),
+        parentId: j['parent_id']?.toString(),
+        authorId: j['author_id']?.toString() ?? '',
+        authorName: j['author_name'] as String? ?? '',
+        body: j['body'] as String? ?? '',
+        x: (j['x'] as num?)?.toDouble(),
+        y: (j['y'] as num?)?.toDouble(),
+        resolved: j['resolved'] as bool? ?? false,
+        created: _date(j['created_at']),
+      );
+}
+
+/// Joins a chat's open comments into one change request for the model.
+String commentsToPrompt(List<ChatComment> open) {
+  final b = StringBuffer('Make these changes from review comments:\n');
+  for (final (i, cm) in open.indexed) {
+    final where = cm.pinned ? ' (near ${(cm.x! * 100).round()}% across, ${(cm.y! * 100).round()}% down)' : '';
+    b.writeln('${i + 1}. ${cm.body.trim()}$where');
+  }
+  b.write('Keep everything else the same.');
+  return b.toString();
+}
