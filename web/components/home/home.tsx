@@ -6,10 +6,10 @@ import { useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEv
 import { AttachmentChip } from "@/components/studio/attachment-chip";
 import { ModelChip, ProjectPicker } from "@/components/studio/pickers";
 import { useOpenChats, useStudio } from "@/components/studio/studio-data";
-import { Button, ButtonLink, Diamond, Icon, MonoLabel, Skeleton, cx, timeAgo, type IconName } from "@/components/ui";
+import { Button, ButtonLink, Diamond, Icon, MonoLabel, Skeleton, Spinner, cx, timeAgo, type IconName } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api/client";
 import type { ChatSummary } from "@/lib/api/types";
-import { ACCEPT, IMAGE_TYPES, readFile, type Picked } from "@/lib/files";
+import { ACCEPT, DOC_TYPES, IMAGE_TYPES, readFile, type Picked } from "@/lib/files";
 import { setPending } from "@/lib/pending";
 import { EXAMPLES } from "./examples";
 
@@ -24,7 +24,7 @@ const noSubscribe = () => () => {};
 /** Home (layout C1, "Grid"): the request box, examples in a grid, recent chats and projects. */
 export function Home() {
   const router = useRouter();
-  const { me, providers, chats: chatsRes, projects, activeProjectId } = useStudio();
+  const { me, providers, chats: chatsRes, projects, activeProjectId, activeStyleId } = useStudio();
   const chats = useOpenChats();
   const greeting = useSyncExternalStore(noSubscribe, greetingNow, () => "Hello");
   const [mode, setMode] = useState<Mode>("prompt");
@@ -32,6 +32,7 @@ export function Home() {
   const [files, setFiles] = useState<Picked[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [reading, setReading] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -41,7 +42,9 @@ export function Home() {
 
   async function addFiles(list: FileList | null) {
     if (!list?.length) return;
+    setReading(true);
     const read = await Promise.all([...list].map(readFile));
+    setReading(false);
     const ok = read.filter((r): r is Picked => !("error" in r));
     const bad = read.filter((r): r is { error: string } => "error" in r);
     setFiles((f) => [...f, ...ok]);
@@ -61,7 +64,7 @@ export function Home() {
       const text = prompt.trim();
       const chat = await api<ChatSummary>("/chats", {
         method: "POST",
-        body: JSON.stringify({ title: (text || files[0]?.name || "Untitled").slice(0, 80), project_id: activeProjectId, input: files.some((f) => f.kind === "image") ? "screenshot" : "prompt" }),
+        body: JSON.stringify({ title: (text || files[0]?.name || "Untitled").slice(0, 80), project_id: activeProjectId, style_id: activeStyleId, input: files.some((f) => f.kind === "image") ? "screenshot" : "prompt" }),
       });
       setPending(chat.id, { prompt: text, files });
       chatsRes.set((old) => (old ? { chats: [chat, ...old.chats] } : old));
@@ -98,7 +101,7 @@ export function Home() {
             {firstName ? `, ${firstName}` : ""}
           </MonoLabel>
           <h1 className="mt-2 text-[30px] font-semibold leading-[1.15] sm:text-[38px]">What screen do you need?</h1>
-          <p className="mt-1.5 text-[15px] text-text2">Describe it, upload a screenshot or a text brief. Approve the plan, get a working screen.</p>
+          <p className="mt-1.5 text-[15px] text-text2">Describe it, upload a screenshot or an SRS. Approve the plan, get a working screen.</p>
         </div>
         <StepStrip />
       </div>
@@ -122,7 +125,7 @@ export function Home() {
             [
               ["prompt", "Describe", "edit"],
               ["screenshot", "Screenshot", "image"],
-              ["srs", "Text brief", "doc"],
+              ["srs", "SRS document", "doc"],
             ] as [Mode, string, IconName][]
           ).map(([m, label, icon]) => (
             <button
@@ -171,10 +174,11 @@ export function Home() {
         ) : (
           <DropZone
             icon={mode === "screenshot" ? "image" : "doc"}
-            title={mode === "screenshot" ? "Upload a screenshot or design reference" : "Upload a text brief or SRS"}
-            sub={mode === "screenshot" ? "PNG, JPG, WEBP · the AI rebuilds it" : ".txt, .md, .csv, .json · PDF and Word arrive in the next step"}
-            accept={mode === "screenshot" ? IMAGE_TYPES : ".txt,.md,.csv,.json,.html,.xml,.yaml,.yml"}
+            title={mode === "screenshot" ? "Upload a screenshot or design reference" : "Upload an SRS / BRD document"}
+            sub={mode === "screenshot" ? "PNG, JPG, WEBP · the AI rebuilds it" : "PDF, Word, Excel, PowerPoint, TXT · screens are found for you"}
+            accept={mode === "screenshot" ? IMAGE_TYPES : DOC_TYPES}
             onFiles={(l) => addFiles(l)}
+            reading={reading}
           />
         )}
 
@@ -182,7 +186,7 @@ export function Home() {
           <div className="flex flex-wrap items-center gap-2">
             {mode === "prompt" && (
               <>
-                <Button kind="ghost" dense icon="attach" onClick={() => fileRef.current?.click()} title="Images or text files">
+                <Button kind="ghost" dense icon="attach" busy={reading} onClick={() => fileRef.current?.click()} title="Images, PDF, Word, Excel, PowerPoint, text">
                   Attach
                 </Button>
                 <input ref={fileRef} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => (addFiles(e.target.files), (e.target.value = ""))} />
@@ -192,7 +196,7 @@ export function Home() {
             <ModelChip />
           </div>
           {mode === "prompt" && (
-            <Button kind="primary" icon="sparkle" busy={starting} disabled={!hasInput || noModel} onClick={start} title={noModel ? "Set up an AI model first" : hasInput ? "Ctrl/⌘ + Enter" : "Describe the screen first"}>
+            <Button kind="primary" icon="sparkle" busy={starting} disabled={!hasInput || noModel || reading} onClick={start} title={noModel ? "Set up an AI model first" : hasInput ? "Ctrl/⌘ + Enter" : "Describe the screen first"}>
               Generate UI
             </Button>
           )}
@@ -286,7 +290,7 @@ function StepStrip() {
   );
 }
 
-function DropZone({ icon, title, sub, accept, onFiles }: { icon: IconName; title: string; sub: string; accept: string; onFiles: (l: FileList | null) => void }) {
+function DropZone({ icon, title, sub, accept, onFiles, reading }: { icon: IconName; title: string; sub: string; accept: string; onFiles: (l: FileList | null) => void; reading: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const drop = (e: DragEvent) => {
@@ -304,8 +308,8 @@ function DropZone({ icon, title, sub, accept, onFiles }: { icon: IconName; title
         onDrop={drop}
         className={cx("flex h-[132px] w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed text-center", over ? "border-accent bg-accent-tint" : "border-line-strong hover:bg-bg2")}
       >
-        <Icon name={icon} size={22} className="text-text2" />
-        <span className="text-text2">{title}</span>
+        {reading ? <Spinner size={20} className="text-accent" /> : <Icon name={icon} size={22} className="text-text2" />}
+        <span className="text-text2">{reading ? "Reading the file…" : title}</span>
         <span className="text-xs text-text3">{sub}</span>
       </button>
       <input ref={input} type="file" accept={accept} className="hidden" onChange={(e) => (onFiles(e.target.files), (e.target.value = ""))} />

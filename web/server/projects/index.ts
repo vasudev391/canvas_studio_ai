@@ -5,6 +5,7 @@ import { HttpError } from "../errors";
 import { projectJson } from "../studio/json";
 import type { FileInput } from "../studio/schemas";
 import { insertRow } from "../db/rows";
+import { scanProject } from "./scan";
 
 export async function ownProject(ctx: Ctx, user: Pick<User, "id">, projectId: string) {
   const [p] = await ctx.db.select().from(projects).where(eq(projects.id, projectId));
@@ -27,9 +28,13 @@ export async function list(ctx: Ctx, user: User) {
 }
 
 export async function create(ctx: Ctx, user: User, body: { name: string; profile?: Record<string, unknown> | null; state_management: string; files: FileInput[] }) {
-  const profile = body.profile ?? {};
+  // No profile from the client: read it from the uploaded Dart files here.
+  const scanned = body.profile ? null : scanProject(body.files.map((f) => ({ name: f.name, text: f.text ?? "" })));
+  if (scanned && !scanned.profile.scanned_files) throw new HttpError(422, "No Dart files were sent. Choose your project's lib folder (and pubspec.yaml).");
+  const profile = body.profile ?? scanned!.profile;
+  const stateManagement = body.state_management || scanned?.state_management || "";
   const widgets = Array.isArray(profile.widgets) ? profile.widgets : [];
-  const p = await insertRow(ctx.db, projects, { owner_id: user.id, name: body.name.trim(), state_management: body.state_management, widget_count: widgets.length, created_at: ctx.now() });
+  const p = await insertRow(ctx.db, projects, { owner_id: user.id, name: body.name.trim(), state_management: stateManagement, widget_count: widgets.length, created_at: ctx.now() });
   await ctx.db.insert(designProfiles).values({
     project_id: p.id,
     profile_json: profile,

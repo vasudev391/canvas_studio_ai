@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, Spinner, cx } from "@/components/ui";
 import type { Chat } from "@/lib/api/types";
 import { useStored } from "@/lib/stored";
@@ -19,7 +19,20 @@ const toolLink = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.
  * The generated screen in a sandboxed frame (scripts run, but it can't reach this app,
  * its cookies or its storage), scaled to fit the chosen device size.
  */
-export function Preview({ chat, shown, onShow, busy }: { chat: Chat; shown: string | null; onShow: (label: string | null) => void; busy: Busy }) {
+export function Preview({
+  chat,
+  shown,
+  onShow,
+  busy = null,
+  actions,
+}: {
+  chat: Chat;
+  shown: string | null;
+  onShow: (label: string | null) => void;
+  busy?: Busy;
+  /** Extra toolbar buttons at the end (Share, Make a copy). */
+  actions?: ReactNode;
+}) {
   const [stored, setDevice] = useStored("nj.device");
   const device: Device = stored === "tablet" || stored === "desktop" ? stored : "phone";
   const latest = chat.revisions.at(-1);
@@ -92,6 +105,7 @@ export function Preview({ chat, shown, onShow, busy }: { chat: Chat; shown: stri
             )}
           </>
         )}
+        {actions}
       </div>
 
       <div ref={box} className="drafting-grid relative min-h-0 flex-1 overflow-hidden">

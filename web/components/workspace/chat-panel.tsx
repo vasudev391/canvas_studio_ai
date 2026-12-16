@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Comments } from "@/components/collab/comments";
 import { AttachmentChip } from "@/components/studio/attachment-chip";
 import { ModelChip } from "@/components/studio/pickers";
 import { Button, Icon, Spinner, cx } from "@/components/ui";
@@ -20,35 +21,47 @@ type Props = {
   onApprove: (messageId: string, answers: string[]) => void;
   onShowRevision: (label: string) => void;
   shown: string | null;
+  tab: PanelTab;
+  onTab: (t: PanelTab) => void;
 };
+
+export type PanelTab = "chat" | "comments" | "code";
+const TAB_NAMES: Record<PanelTab, string> = { chat: "Chat", comments: "Comments", code: "Code" };
 
 /** The right panel: the conversation and the composer, and the shown screen's HTML. */
 export function ChatPanel(props: Props) {
-  const [tab, setTab] = useState<"chat" | "code">("chat");
+  const { tab, onTab } = props;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* Narrow screens pick Chat, Preview or Comments in the workspace's own tabs. */}
       <div role="tablist" aria-label="Panel" className="hidden h-11 shrink-0 items-stretch border-b border-line px-2 min-[900px]:flex">
-        {(["chat", "code"] as const).map((t) => (
+        {(["chat", "comments", "code"] as const).map((t) => (
           <button
             key={t}
             type="button"
             role="tab"
             aria-selected={tab === t}
-            onClick={() => setTab(t)}
+            onClick={() => onTab(t)}
             className={cx("-mb-px border-b-2 px-2.5 text-sm", tab === t ? "border-accent text-text" : "border-transparent text-text3 hover:text-text2")}
           >
-            {t === "chat" ? "Chat" : "Code"}
+            {TAB_NAMES[t]}
           </button>
         ))}
       </div>
-      {/* The Code tab is a desktop tool; narrow screens always show the conversation. */}
-      <div className={cx("min-h-0 flex-1 flex-col", tab === "code" ? "flex min-[900px]:hidden" : "flex")}>
-        <Conversation {...props} />
-      </div>
-      {tab === "code" && (
-        <div className="hidden min-h-0 flex-1 flex-col min-[900px]:flex">
-          <Code chat={props.chat} shown={props.shown} />
-        </div>
+      {tab === "comments" ? (
+        <Comments chatId={props.chat.id} canComment isOwner revision={props.shown ?? props.chat.revisions.at(-1)?.id ?? null} />
+      ) : (
+        <>
+          {/* The Code tab is a desktop tool; narrow screens show the conversation instead. */}
+          <div className={cx("min-h-0 flex-1 flex-col", tab === "code" ? "flex min-[900px]:hidden" : "flex")}>
+            <Conversation {...props} />
+          </div>
+          {tab === "code" && (
+            <div className="hidden min-h-0 flex-1 flex-col min-[900px]:flex">
+              <Code chat={props.chat} shown={props.shown} />
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -58,12 +71,13 @@ function Conversation({ chat, sent, busy, error, planFirst, onPlanFirst, onSend,
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Picked[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const messages = [...chat.messages, ...sent];
   const hasRevisions = chat.revisions.length > 0;
   const willPlan = planFirst && (!hasRevisions || files.length > 0);
-  const canSend = (text.trim() !== "" || files.length > 0) && !busy;
+  const canSend = (text.trim() !== "" || files.length > 0) && !busy && !reading;
   // The latest plan still waiting is the only one that can be approved.
   const waitingPlan = [...chat.messages].reverse().find((m) => m.plan)?.id;
 
@@ -87,7 +101,9 @@ function Conversation({ chat, sent, busy, error, planFirst, onPlanFirst, onSend,
   };
   async function attach(list: FileList | null) {
     if (!list?.length) return;
+    setReading(true);
     const read = await Promise.all([...list].map(readFile));
+    setReading(false);
     setFiles((f) => [...f, ...read.filter((r): r is Picked => !("error" in r))]);
     const bad = read.filter((r): r is { error: string } => "error" in r);
     setFileError(bad.length ? bad.map((b) => b.error).join(" ") : null);
@@ -102,7 +118,7 @@ function Conversation({ chat, sent, busy, error, planFirst, onPlanFirst, onSend,
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-4" aria-live="polite" aria-busy={busy !== null}>
         {messages.length === 0 && !busy ? (
-          <p className="mt-10 text-center leading-normal text-text3">Describe a screen, or attach a screenshot or a text brief.</p>
+          <p className="mt-10 text-center leading-normal text-text3">Describe a screen, or attach a screenshot or a document.</p>
         ) : (
           <ol className="flex flex-col gap-4">
             {messages.map((m) => (
@@ -156,8 +172,8 @@ function Conversation({ chat, sent, busy, error, planFirst, onPlanFirst, onSend,
               onClick={() => fileRef.current?.click()}
               className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-text2 hover:text-text"
             >
-              <Icon name="attach" size={14} />
-              Attach
+              {reading ? <Spinner size={12} className="text-accent" /> : <Icon name="attach" size={14} />}
+              {reading ? "Reading…" : "Attach"}
             </button>
             <input ref={fileRef} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
             <button

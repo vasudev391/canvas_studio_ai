@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/studio/coming-soon";
+import { Styles } from "@/components/collab/styles";
 
 export const metadata: Metadata = { title: "Shared styles · NJ Canvas AI Studio" };
 
 export default function Page() {
-  return <ComingSoon title="Shared styles" what="Design styles your team shares, and the official ones an admin marks." />;
+  return <Styles />;
 }

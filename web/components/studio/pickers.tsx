@@ -7,9 +7,11 @@ import { useStudio } from "./studio-data";
 /** Chooses the reference project new chats follow (a native select: keyboard and screen readers for free). */
 export function ProjectPicker() {
   const router = useRouter();
-  const { projects, activeProjectId, setActiveProjectId } = useStudio();
+  const { projects, activeProjectId, setActiveProjectId, styles, activeStyleId, setActiveStyleId } = useStudio();
   const list = projects.data?.projects ?? [];
-  const active = list.find((p) => p.id === activeProjectId);
+  const styleList = styles.data?.styles ?? [];
+  const style = styleList.find((st) => st.id === activeStyleId);
+  const active = list.find((p) => p.id === activeProjectId) ?? (style ? { name: `Style · ${style.name}` } : undefined);
   return (
     <label
       className={cx(
@@ -23,17 +25,38 @@ export function ProjectPicker() {
       <Icon name="down" size={14} className="pointer-events-none absolute right-2 text-text3" />
       <select
         aria-label="Reference project"
-        value={activeProjectId ?? ""}
-        onChange={(e) => (e.target.value === "+" ? router.push("/projects") : setActiveProjectId(e.target.value || null))}
+        value={activeStyleId ? `style:${activeStyleId}` : (activeProjectId ?? "")}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === "+") router.push("/projects");
+          else if (v === "*") router.push("/styles");
+          else if (v.startsWith("style:")) setActiveStyleId(v.slice(6));
+          else setActiveProjectId(v || null);
+        }}
         className="absolute inset-0 cursor-pointer opacity-0"
       >
         <option value="">No reference</option>
-        {list.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
+        {list.length > 0 && (
+          <optgroup label="My projects">
+            {list.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {styleList.length > 0 && (
+          <optgroup label="Shared styles">
+            {styleList.slice(0, 12).map((st) => (
+              <option key={st.id} value={`style:${st.id}`}>
+                {st.name}
+                {st.is_official ? " (official)" : ""}
+              </option>
+            ))}
+          </optgroup>
+        )}
         <option value="+">Import a project…</option>
+        <option value="*">Browse shared styles…</option>
       </select>
     </label>
   );

@@ -87,7 +87,7 @@ interface Jar {
 }
 
 export interface Client {
-  request(method: string, path: string, opts?: { json?: unknown; headers?: Record<string, string> }): Promise<Response>;
+  request(method: string, path: string, opts?: { json?: unknown; body?: FormData; headers?: Record<string, string> }): Promise<Response>;
   get(path: string, headers?: Record<string, string>): Promise<Response>;
   post(path: string, json?: unknown, headers?: Record<string, string>): Promise<Response>;
   patch(path: string, json?: unknown, headers?: Record<string, string>): Promise<Response>;
@@ -106,7 +106,7 @@ export function makeClient(): Client {
     const headers = new Headers(opts.headers);
     const sent = Object.entries(cookies).filter(([, c]) => path.startsWith(c.path));
     if (sent.length) headers.set("cookie", sent.map(([k, c]) => `${k}=${encodeURIComponent(c.value)}`).join("; "));
-    let body: string | undefined;
+    let body: string | FormData | undefined = opts.body;
     if (opts.json !== undefined) {
       body = JSON.stringify(opts.json);
       headers.set("content-type", "application/json");

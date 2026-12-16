@@ -15,12 +15,13 @@ const rowClass = (selected: boolean) =>
 /** Left sidebar: new chat, search, reference projects, chats, shared areas, account. */
 export function Sidebar() {
   const path = usePathname();
-  const { me, projects, activeProjectId, setActiveProjectId, signOut, chats: chatsRes } = useStudio();
+  const { me, projects, activeProjectId, setActiveProjectId, activeStyleId, styles, signOut, chats: chatsRes } = useStudio();
   const all = useOpenChats();
   const [query, setQuery] = useState("");
   const active = projects.data?.projects.find((p) => p.id === activeProjectId) ?? null;
+  const style = styles.data?.styles.find((st) => st.id === activeStyleId) ?? null;
   const q = query.trim().toLowerCase();
-  const chats = all.filter((c) => (!active || c.project_id === active.id) && (!q || c.title.toLowerCase().includes(q)));
+  const chats = all.filter((c) => (style ? c.style_id === style.id : !active || c.project_id === active.id) && (!q || c.title.toLowerCase().includes(q)));
   const user = me.data;
 
   return (
@@ -49,11 +50,20 @@ export function Sidebar() {
         </div>
         <ul className="mt-1">
           <li>
-            <button type="button" aria-pressed={!active} onClick={() => setActiveProjectId(null)} className={rowClass(!active)}>
-              <Diamond active={!active} reference={false} />
+            <button type="button" aria-pressed={!active && !style} onClick={() => setActiveProjectId(null)} className={rowClass(!active && !style)}>
+              <Diamond active={!active && !style} reference={false} />
               No reference project
             </button>
           </li>
+          {style && (
+            <li>
+              <Link href="/styles" className={rowClass(true)} title="Shared style chosen for new chats">
+                <Diamond active />
+                <span className="min-w-0 flex-1 truncate">{style.name}</span>
+                <span className="font-mono text-[10px] text-reference">STYLE</span>
+              </Link>
+            </li>
+          )}
           {projects.loading && !projects.data && <Skeleton lines={2} label="Loading projects" />}
           {projects.error && !projects.data && <li className="px-2.5 py-2 text-xs text-text3">Couldn&apos;t load projects.</li>}
           {projects.data?.projects.map((p) => (
@@ -68,7 +78,7 @@ export function Sidebar() {
         </ul>
 
         <MonoLabel as="h2" className="mt-5">
-          {active ? `Chats · ${active.name}` : "All chats"}
+          {style ? `Chats · ${style.name}` : active ? `Chats · ${active.name}` : "All chats"}
         </MonoLabel>
         <ul className="mt-1.5">
           {chatsRes.loading && !chatsRes.data && <Skeleton lines={3} label="Loading chats" />}

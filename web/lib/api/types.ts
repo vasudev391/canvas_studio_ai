@@ -78,10 +78,12 @@ export interface Project {
   name: string;
   widget_count: number;
   chat_count: number;
+  state_management: string;
+  created_at: string;
 }
 
 export interface Providers {
-  providers: { id: string; name: string; model: string; vision?: boolean }[];
+  providers: { id: string; name: string; model: string; base_url: string; kind: string; has_api_key: boolean; vision?: boolean }[];
   active_id: string | null;
 }
 
@@ -98,4 +100,49 @@ export interface FileIn {
   mime: string;
   text?: string | null;
   data_url?: string | null;
+}
+
+export interface Style {
+  id: string;
+  name: string;
+  description: string;
+  owner_id: string;
+  owner_name: string;
+  source_project_id: string | null;
+  profile: Record<string, unknown>;
+  version: number;
+  visibility: "private" | "everyone";
+  is_official: boolean;
+  use_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Share {
+  id: string;
+  user_id: string;
+  email: string;
+  name: string;
+  permission: "view" | "comment";
+  created_at: string;
+}
+
+export interface Comment {
+  id: string;
+  chat_id: string;
+  revision: string | null;
+  parent_id: string | null;
+  author_id: string;
+  author_name: string;
+  author_email: string;
+  body: string;
+  resolved: boolean;
+  created_at: string;
+}
+
+export interface SharedChat extends ChatSummary {
+  permission: "view" | "comment";
+  owner_name: string;
+  owner_email: string;
+  current: string | null;
 }

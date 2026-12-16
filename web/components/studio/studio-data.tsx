@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { api } from "@/lib/api/client";
-import type { ChatSummary, Project, Providers, User } from "@/lib/api/types";
+import type { ChatSummary, Project, Providers, Style, User } from "@/lib/api/types";
 import { useStored } from "@/lib/stored";
 import { useResource, type Resource } from "@/lib/use-resource";
 
@@ -16,7 +16,13 @@ type StudioData = {
   /** The reference project new chats use (remembered in this browser), or null. */
   activeProjectId: string | null;
   setActiveProjectId: (id: string | null) => void;
+  /** Or a shared style new chats follow instead (one or the other). */
+  activeStyleId: string | null;
+  setActiveStyleId: (id: string | null) => void;
+  styles: Resource<{ styles: Style[] }>;
 };
+
+const STYLE_KEY = "nj.activeStyle";
 
 const ACTIVE_KEY = "nj.activeProject";
 
@@ -41,14 +47,31 @@ export function StudioDataProvider({ children }: { children: ReactNode }) {
     router.replace("/login");
   }, [router]);
 
-  const [storedProject, setActiveProjectId] = useStored(ACTIVE_KEY);
+  const styles = useResource<{ styles: Style[] }>("/styles");
+  const [storedProject, setStoredProject] = useStored(ACTIVE_KEY);
+  const [storedStyle, setStoredStyle] = useStored(STYLE_KEY);
+  const setActiveProjectId = useCallback(
+    (id: string | null) => {
+      setStoredProject(id);
+      setStoredStyle(null);
+    },
+    [setStoredProject, setStoredStyle],
+  );
+  const setActiveStyleId = useCallback(
+    (id: string | null) => {
+      setStoredStyle(id);
+      if (id) setStoredProject(null);
+    },
+    [setStoredProject, setStoredStyle],
+  );
+  const activeStyleId = storedStyle && styles.data?.styles.some((st) => st.id === storedStyle) ? storedStyle : null;
   // A remembered project that was deleted (or belongs to someone else) counts as none.
   const list = projects.data?.projects;
   const activeProjectId = storedProject && list?.some((p) => p.id === storedProject) ? storedProject : null;
 
   const value = useMemo(
-    () => ({ me, chats, projects, providers, signOut, activeProjectId, setActiveProjectId }),
-    [me, chats, projects, providers, signOut, activeProjectId, setActiveProjectId],
+    () => ({ me, chats, projects, providers, signOut, activeProjectId, setActiveProjectId, activeStyleId, setActiveStyleId, styles }),
+    [me, chats, projects, providers, signOut, activeProjectId, setActiveProjectId, activeStyleId, setActiveStyleId, styles],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

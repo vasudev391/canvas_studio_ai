@@ -3,14 +3,15 @@
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStudio } from "@/components/studio/studio-data";
-import { ButtonLink, Skeleton, cx } from "@/components/ui";
+import { Button, ButtonLink, Skeleton, cx } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api/client";
 import type { Chat, Message } from "@/lib/api/types";
 import { toFileIn, type Picked } from "@/lib/files";
 import { takePending } from "@/lib/pending";
 import { useStored } from "@/lib/stored";
 import { useResource } from "@/lib/use-resource";
-import { ChatPanel } from "./chat-panel";
+import { ShareDialog } from "@/components/collab/share-dialog";
+import { ChatPanel, type PanelTab } from "./chat-panel";
 import { Preview } from "./preview";
 
 export type Busy = null | "plan" | "build";
@@ -25,6 +26,8 @@ export function Workspace() {
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<string | null>(null); // revision label; null: the latest
   const [paneChoice, setPane] = useState<"preview" | "chat" | null>(null);
+  const [tab, setTab] = useState<PanelTab>("chat");
+  const [sharing, setSharing] = useState(false);
   const [planOff, setPlanOff] = useStored("nj.planOff");
   const planFirst = planOff !== "1";
   const revisions = chat.data?.revisions ?? [];
@@ -120,26 +123,46 @@ export function Workspace() {
       onApprove={approve}
       onShowRevision={(label) => (setShown(label), setPane("preview"))}
       shown={shown}
+      tab={tab}
+      onTab={setTab}
     />
   );
-  const preview = <Preview chat={data} shown={shown} onShow={setShown} busy={busy} />;
+  const preview = (
+    <Preview
+      chat={data}
+      shown={shown}
+      onShow={setShown}
+      busy={busy}
+      actions={
+        <Button dense icon="people" onClick={() => setSharing(true)}>
+          Share
+        </Button>
+      }
+    />
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col min-[900px]:flex-row">
       {/* Narrow: one pane at a time. */}
       <div role="tablist" aria-label="View" className="flex shrink-0 items-center gap-1 border-b border-line bg-bg1 px-3 py-2 min-[900px]:hidden">
-        {(["chat", "preview"] as const).map((p) => (
-          <button
-            key={p}
-            type="button"
-            role="tab"
-            aria-selected={pane === p}
-            onClick={() => setPane(p)}
-            className={cx("h-8 rounded-md px-3 text-[13px]", pane === p ? "bg-bg2 text-text" : "text-text2")}
-          >
-            {p === "chat" ? "Chat" : "Preview"}
-          </button>
-        ))}
+        {(["chat", "preview", "comments"] as const).map((p) => {
+          const on = p === "preview" ? pane === "preview" : pane === "chat" && (p === "comments" ? tab === "comments" : tab !== "comments");
+          return (
+            <button
+              key={p}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => {
+                setPane(p === "preview" ? "preview" : "chat");
+                if (p !== "preview") setTab(p);
+              }}
+              className={cx("h-8 rounded-md px-3 text-[13px]", on ? "bg-bg2 text-text" : "text-text2")}
+            >
+              {p === "chat" ? "Chat" : p === "preview" ? "Preview" : "Comments"}
+            </button>
+          );
+        })}
         {busy && <span className="ml-auto text-xs text-text2">{busy === "plan" ? "Planning…" : "Building…"}</span>}
       </div>
       <div className={cx("min-h-0 min-w-0 flex-1", pane === "preview" ? "flex" : "hidden", "min-[900px]:flex")}>{preview}</div>
@@ -149,6 +172,7 @@ export function Workspace() {
       >
         {panel}
       </aside>
+      <ShareDialog chatId={data.id} open={sharing} onClose={() => setSharing(false)} />
     </div>
   );
 }

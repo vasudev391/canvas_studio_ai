@@ -4,7 +4,7 @@ import path from "node:path";
 import { count, desc, eq } from "drizzle-orm";
 import { ownChat } from "../collab/access";
 import type { Ctx } from "../context";
-import { attachments, chats, designProfiles, messages, projects, revisions, styles, usagePlans, type Chat, type User } from "../db/schema";
+import { attachments, chats, designProfiles, messages, projects, revisions, styles, type Chat, type User } from "../db/schema";
 import { HttpError } from "../errors";
 import * as htmlFiles from "../files/html";
 import * as limits from "../limits";
@@ -22,13 +22,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const tokens = (u: Usage) => ({ prompt_tokens: Number(u.prompt_tokens ?? 0), completion_tokens: Number(u.completion_tokens ?? 0) });
 const seconds = (start: number) => (performance.now() - start) / 1000;
 
-async function maxUploadBytes(ctx: Ctx): Promise<number> {
-  const [plan] = await ctx.db.select().from(usagePlans).where(eq(usagePlans.is_default, true));
-  return (plan?.max_upload_mb ?? 25) * 1024 * 1024;
-}
-
 async function saveFiles(ctx: Ctx, user: User, messageId: string, files: FileInput[]): Promise<void> {
-  const max = await maxUploadBytes(ctx);
+  const max = await limits.maxUploadBytes(ctx);
   const folder = path.join(ctx.settings.STORAGE_DIR, "uploads", user.id);
   for (const f of files) {
     const raw = f.data_url?.includes(",") ? Buffer.from(f.data_url.split(",", 2)[1], "base64") : Buffer.alloc(0);

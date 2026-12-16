@@ -124,3 +124,9 @@ export async function record(
 export async function resetToday(ctx: Ctx, user: Pick<User, "id">, now = ctx.now()): Promise<void> {
   await upsert(ctx.db, userLimits, userLimits.user_id, { user_id: user.id, day_reset_at: now }, { day_reset_at: now });
 }
+
+/** The largest file one upload may be, from the default usage plan. */
+export async function maxUploadBytes(ctx: Ctx): Promise<number> {
+  const [plan] = await ctx.db.select().from(usagePlans).where(eq(usagePlans.is_default, true));
+  return (plan?.max_upload_mb ?? 25) * 1024 * 1024;
+}
