@@ -1,0 +1,208 @@
+# The Intermediate: rules-only screen prototypes — design
+
+Date: 2026-12-16 · Status: draft for the lead's approval
+
+## Why
+
+NJ teams build Flutter apps from a shared kit: common widgets, colour codes, font sizes and
+weights, decorations, alerts, popups and screen patterns. A prototype is only useful if a
+Flutter developer can build it with that kit and no redesign. Today the model gets a few
+colours and widget names and then designs freely, and nothing checks what comes back
+(`web/server/llm/prompts.ts` `systemPrompt`; no validator anywhere). So off-kit colours,
+sizes and look-alike widgets reach the user.
+
+The Intermediate sits between the requirement and the self-hosted model:
+
+```
+requirement (SRS, screenshots, notes)
+      │
+      ▼
+┌─ Intermediate ───────────────────────────────────┐
+│ kit bundle (tokens, rules, widgets, patterns)    │
+│ builds the prompt from the kit only              │
+│ checks every answer against the kit              │
+│ sends failures back to the model to fix          │
+└──────────────────────────────────────────────────┘
+      │                     ▲
+      ▼                     │
+  hosted model (Qwen, on-prem, OpenAI-compatible)
+```
+
+It works like a filter: the model may only use what the kit defines.
+
+## Goals
+
+1. A **kit bundle** per app: one versioned set of files holding every allowed value and widget.
+2. **Waterfall workflow** for the prototype: five stages, each signed off by the user before
+   the next starts.
+3. The model writes HTML **with the kit in its prompt**, and a **checker** rejects anything
+   outside the kit and asks the model to fix it (up to 2 tries).
+4. **New widgets** are allowed only when the kit has nothing for a need. They use only kit
+   tokens, are marked "new", and the user approves them in stage 3.
+5. A **rule report** on every version: what passed, what failed, where.
+
+## Non-goals (now)
+
+- Dart / Flutter code output. That is the second stage, after the prototype workflow works.
+- The tool drawing widgets itself from a widget list (considered, not chosen; see Approaches).
+- Editing the user's Flutter project or committing to it.
+- Fine-tuning the model. Quality comes from the kit, the prompt and the checker.
+
+## Anti-goals (a failure even if it works)
+
+- A colour, font, font size or font weight on screen that is not in the kit, without the
+  report showing it as a failure.
+- A new widget appearing without being listed and approved in stage 3.
+- A version that failed the rules being approvable as final.
+- Any call outside the company network (no CDN fonts, images, scripts, no cloud AI).
+
+## Approaches
+
+| | How | Trade-off |
+|---|---|---|
+| **1. Prompt + checker (chosen)** | Kit goes into the prompt; model writes HTML; checker rejects off-kit values and asks for a fix, ≤2 retries. | Quickest (about 1 week of core work). The model copies widgets by hand, so small look differences are possible; the checker catches values, not exact shape. |
+| 2. Model picks, tool draws | Model returns a widget tree; the tool pastes each widget's fixed HTML. | Exact look and a clean path to Dart, but needs an HTML twin per widget and ~2–3 weeks. |
+| 3. Kit tags only | Model may only use tags like `<nj-button>`; tool injects kit CSS and strips other styles. | Middle effort; layout still the model's. |
+
+The lead picked **1** (16 Dec 2026). Dart is not a priority now, so approach 2's main
+advantage matters less. Approach 1 can move toward 2 later: the widget `widget.html`
+reference files written for the prompt are the same files approach 2 would use.
+
+## The kit bundle
+
+One folder per kit and version. Proposed layout:
+
+```
+<kit>/
+  kit.json          id, name, version, app it belongs to, description
+  tokens.json       the ONLY allowed values:
+                      colors      [{name, hex, use}]         e.g. primary #0B4EA2 "buttons, links"
+                      fonts       [{family, weights[]}]
+                      type        [{name, size, weight, line_height}]  e.g. body 14/400/20
+                      spacing     [4, 8, 12, 16, 24]
+                      radius      [4, 8, 16]
+                      shadows     [{name, css}]
+                      borders     [{name, css}]
+  rules.md          plain-language rules, one per line, with an id:
+                      R1 Primary button is full width on phone.
+                      R2 Errors show in AlertBox, never as red text.
+  widgets/<Name>/
+    meta.json       name, kind (button, card, dialog, alert, sheet…), when to use,
+                    options (e.g. type: primary|secondary, size: s|m|l)
+    widget.dart     the real common widget source (reference only)
+    widget.html     the widget in HTML/CSS using only tokens (reference for the model)
+    preview.png     optional screenshot of the real widget
+  patterns/<name>/  whole reusable sections (list + filter bar, form page):
+    pattern.md, pattern.html, screenshot.png
+  screenshots/      real app screens, each with a .md note on what it shows
+  fonts/            the kit's font files (woff2/ttf), so the preview looks like the app
+```
+
+**Making a kit.** The tool already reads colours, font sizes, spacing, radii and widget names
+from uploaded Dart files (`web/server/projects/scan.ts`). Making a kit starts from that scan:
+it fills `tokens.json` (the scan must also read `fontWeight`, which it skips today), creates `widgets/<Name>/meta.json` + `widget.dart` for each public
+widget, and leaves `widget.html`, `rules.md` and patterns for a person to write and check.
+A kit can also be imported as a zip in the layout above, and exported the same way.
+
+**Versions.** A kit is never edited in place; saving makes a new version. A chat records the
+kit id and version it was built with, so old screens can always be re-checked against the
+kit they used.
+
+**Relation to Styles.** Today a chat follows a Style or a reference project's design profile
+(`styles`, `design_profiles`). A kit replaces both as the thing a chat follows. Existing
+Styles keep working as "kits with tokens only" (no rules, no widget HTML) so nothing breaks.
+
+## The workflow (waterfall)
+
+Each stage ends with the user's OK. Going back to an earlier stage creates new versions;
+nothing is overwritten.
+
+| # | Stage | Who does what | Signed off by |
+|---|---|---|---|
+| 1 | Requirement | User uploads SRS / BRD, screenshots, notes; picks a kit. | "Continue" |
+| 2 | Analysis | Model lists screens, fields, actions, and questions (today's plan step, `PLAN_SYSTEM`). | User answers questions, approves |
+| 3 | Screen plan | Per screen, the model lists which kit widgets and patterns it will use, and any **new widgets** it needs (name, why, which tokens). Checked: every named widget exists in the kit or is listed as new. | User approves screen plan and each new widget (or rejects a new widget, which sends the model back to use kit widgets) |
+| 4 | Build | Model writes the HTML per the approved screen plan. Checker runs; failures go back to the model (≤2 retries). | — (goes straight to 5) |
+| 5 | Check | User sees the preview and the rule report. Can ask for changes (back to 4, new version) or approve the version. | User approves version (only if the report has no failures) |
+
+Stage 4 prompt contents, in order: system rules (today's `SYSTEM`, made stricter), full
+`tokens.json`, `rules.md`, `meta.json` of every kit widget (so it knows what exists), and the
+`widget.html` of only the widgets and patterns named in the approved screen plan (to keep the
+prompt short), plus the approved new-widget specs, the requirement and answers.
+
+The model must mark the root element of every widget it places:
+`data-nj-widget="NjButton"`, and for an approved new widget `data-nj-new="DateRangePicker"`.
+
+## The checker
+
+Runs on every HTML answer in stage 4, and on demand on any saved version. Pure code, no model.
+
+| Check | Fails when |
+|---|---|
+| Colours | Any colour in CSS or inline style (hex, rgb/rgba, hsl, named colours other than `transparent`/`inherit`/`currentColor`) is not in `tokens.colors`. Alpha variants of a kit colour are allowed. |
+| Font family | Any `font-family` not in `tokens.fonts` (generic fallbacks like `sans-serif` allowed at the end). |
+| Font size / weight | Any `font-size` or `font-weight` not in `tokens.type`. |
+| Spacing / radius | Any margin, padding, gap or border-radius not in `tokens.spacing` / `tokens.radius` → **warning**, not failure (builder's call: too strict otherwise; can be raised to failure per kit). |
+| Widgets | A `data-nj-widget` name not in the kit, or a `data-nj-new` name not approved in stage 3. |
+| SVG colours | Inline SVG `fill`, `stroke`, `stop-color` follow the same colour rule. |
+| CSS variables | `var(--x)` is resolved to its declared value and checked like any other value. |
+| Scripts | Small inline JS is allowed for tabs, dialogs and sheets, but any script that writes styles (`.style`, `setAttribute('style'`, `cssText`, `insertRule`) fails. Toggling classes is fine. |
+| External assets | Any `http(s)://` in `src`, `href`, `@import`, `url()`. |
+| Rules | `rules.md` rules are given to the model only; the checker does not test them (they are prose). Listed in the report as "not machine-checked". |
+
+Report shape (stored with the version): `[{check, status: pass|fail|warn, detail, where}]`,
+where `where` is a CSS selector or line number.
+
+**Repair loop.** On failures, the Intermediate sends the model its own HTML plus the failure
+list ("these values are not allowed; use only these tokens") and asks for a corrected
+document. At most 2 retries. If it still fails, the version is saved with its report and
+marked **"rules failed"**; the user sees exactly what failed and can ask for changes, but
+cannot approve it.
+
+## Our calls (made in writing this up; the lead can change them)
+
+- **Sign-off:** only the chat owner approves stages and versions. Comment and view grantees
+  comment as today. Kits follow Styles: owner edits, admins mark a kit **Official**.
+- **Fonts:** after the check passes, the tool adds `@font-face` rules with the kit's fonts as
+  inline data, so the stored HTML stays self-contained and the preview shows the real font.
+- **After approval:** a new change request starts another build → check cycle and a new
+  version; the approved one stays approved. The chat stays on its kit version; the owner can
+  choose "move to latest kit", which re-runs the check on the current version.
+- **Usage limits:** repair retries are recorded with their tokens, but a build with its
+  retries counts as one request against the user's limit.
+
+## Data and API (proposal, details to the builder)
+
+- New `kits` (id, owner, name, visibility, is_official, latest_version) and `kit_versions`
+  (kit_id, version, manifest_json, storage path, created_by, created_at). Bundle files on disk
+  under `STORAGE_DIR/kits/<kit_id>/<version>/`, served only to people who can see the kit.
+- `chats` gain `kit_id`, `kit_version`, and a `stage` (requirement · analysis · screen_plan ·
+  build · check · approved).
+- `revisions` gain `report_json` and `rules_ok`.
+- Messages gain a `screen_plan_json` like today's `plan_json`.
+- Routes: kits CRUD + import/export zip + "make kit from project scan"; `POST /api/screen-plan`,
+  `POST /api/screen-plan/{id}/approve`; `POST /api/revisions/{id}/check`;
+  `POST /api/revisions/{id}/approve`. Existing `plan-ui` and `generate-ui` keep their shapes;
+  `generate-ui` gains the checker and retries.
+- Both DB schemas (Postgres default, MySQL option) changed together, per the project rule.
+
+## Constraints
+
+- Self-hosted Qwen only, via the existing provider settings (`web/server/llm`). No outside calls.
+- Prompt size: the full kit can be large. Only `meta.json` for all widgets plus `widget.html`
+  for the widgets in the screen plan go in. Total prompt must stay under the provider's
+  context setting; if it doesn't fit, the build step says so instead of cutting silently.
+- No new heavy packages without approval; an HTML/CSS parser for the checker should be a
+  small, common one (builder's choice).
+- Never put client personal data in prompts (existing rule).
+
+## Left to the builder
+
+- Exact table columns, route names and zip import validation.
+- Which HTML/CSS parser to use.
+- How the screen-plan and check stages look in the existing chat UI, following its layout
+  (chat on the left, preview and tabs on the right), with the rule report as a new tab.
+- Kit editor UI: a form for tokens and widget meta, a text area for `rules.md` and
+  `widget.html`, upload for screenshots. Simple first.
+- A sample kit for the two demo screens (EVA Valuation Report, Insurance Desk Policy Report),
+  so the workflow can be shown end to end.
