@@ -26,4 +26,21 @@ describe("api", () => {
     const f = fakeFetch(404, { detail: "That screen wasn't found." });
     await expect(api("/revisions/x/html", {}, f)).rejects.toEqual(new ApiError(404, "That screen wasn't found."));
   });
+
+  it("refreshes the session once on a 401 and repeats the call", async () => {
+    const answers = [
+      new Response(JSON.stringify({ detail: "expired" }), { status: 401 }),
+      new Response("{}", { status: 200 }),
+      new Response(JSON.stringify({ id: "u1" }), { status: 200 }),
+    ];
+    const f = vi.fn(async () => answers.shift()!);
+    await expect(api("/me", {}, f)).resolves.toEqual({ id: "u1" });
+    expect(f.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual(["/api/me", "/api/auth/refresh", "/api/me"]);
+  });
+
+  it("gives up with the 401 when the refresh fails", async () => {
+    const f = vi.fn(async (url: string) => new Response(JSON.stringify({ detail: url.endsWith("refresh") ? "no" : "Sign in again." }), { status: 401 }));
+    await expect(api("/me", {}, f as unknown as typeof fetch)).rejects.toEqual(new ApiError(401, "Sign in again."));
+    expect(f).toHaveBeenCalledTimes(2);
+  });
 });

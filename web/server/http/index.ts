@@ -12,6 +12,8 @@ import { HttpError } from "../errors";
 export const ACCESS_COOKIE = "nj_access";
 export const REFRESH_COOKIE = "nj_refresh";
 export const CSRF_HEADER = "x-nj-csrf";
+/** Holds no secret: it only tells the page proxy that a session may exist, so signed-out visitors go to /login. */
+export const SESSION_HINT_COOKIE = "nj_session";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -136,6 +138,7 @@ export function sessionCookies(ctx: Ctx, access: string, refresh: string): Heade
   const h = new Headers();
   h.append("Set-Cookie", cookie(ACCESS_COOKIE, access, "/api", ctx.settings.ACCESS_MINUTES * 60, ctx.settings.COOKIE_SECURE));
   h.append("Set-Cookie", cookie(REFRESH_COOKIE, refresh, "/api/auth", ctx.settings.REFRESH_DAYS * 86400, ctx.settings.COOKIE_SECURE));
+  h.append("Set-Cookie", cookie(SESSION_HINT_COOKIE, "1", "/", ctx.settings.REFRESH_DAYS * 86400, ctx.settings.COOKIE_SECURE));
   return h;
 }
 
@@ -143,6 +146,7 @@ export function clearSessionCookies(): Headers {
   const h = new Headers();
   h.append("Set-Cookie", `${ACCESS_COOKIE}=; Path=/api; Max-Age=0; HttpOnly; SameSite=Lax`);
   h.append("Set-Cookie", `${REFRESH_COOKIE}=; Path=/api/auth; Max-Age=0; HttpOnly; SameSite=Lax`);
+  h.append("Set-Cookie", `${SESSION_HINT_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`);
   return h;
 }
 

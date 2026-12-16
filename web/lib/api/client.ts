@@ -1,4 +1,4 @@
-/** Error thrown for any non-2xx answer from the API, with FastAPI's `detail` when it sends one. */
+/** Error thrown for any non-2xx answer from the API, with the API's `detail` when it sends one. */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -11,19 +11,39 @@ export class ApiError extends Error {
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/**
- * Calls FastAPI through this app's own /api rewrite, so the browser never needs CORS.
- * The session rides in FastAPI's httpOnly cookie (same origin, sent by the browser);
- * state-changing calls add the CSRF header FastAPI asks for with cookie sign-in.
- * `path` is the part after /api, e.g. "/health".
- */
-export async function api<T>(path: string, init: RequestInit = {}, fetchImpl: typeof fetch = fetch): Promise<T> {
+async function send(path: string, init: RequestInit, fetchImpl: typeof fetch): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   if (!SAFE_METHODS.has((init.method ?? "GET").toUpperCase())) headers.set("X-NJ-CSRF", "1");
-  const res = await fetchImpl(`/api${path}`, { ...init, headers });
+  return fetchImpl(`/api${path}`, { ...init, headers });
+}
+
+let refreshing: Promise<boolean> | null = null;
+
+/** One refresh at a time, shared by every call that got a 401 meanwhile. */
+function refreshSession(fetchImpl: typeof fetch): Promise<boolean> {
+  refreshing ??= send("/auth/refresh", { method: "POST" }, fetchImpl)
+    .then((r) => r.ok)
+    .catch(() => false)
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+/**
+ * Calls this app's own API. The session rides in httpOnly cookies (same origin, sent by
+ * the browser); state-changing calls add the CSRF header the API asks for with cookie
+ * sign-in. When the short-lived access cookie has expired, it refreshes the session once
+ * and repeats the call. `path` is the part after /api, e.g. "/health".
+ */
+export async function api<T>(path: string, init: RequestInit = {}, fetchImpl: typeof fetch = fetch): Promise<T> {
+  let res = await send(path, init, fetchImpl);
+  if (res.status === 401 && !path.startsWith("/auth/") && (await refreshSession(fetchImpl))) {
+    res = await send(path, init, fetchImpl);
+  }
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {
@@ -37,3 +57,7 @@ export async function api<T>(path: string, init: RequestInit = {}, fetchImpl: ty
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
+
+/** A readable message for anything a call can throw. */
+export const errorMessage = (e: unknown) =>
+  e instanceof ApiError ? e.message : e instanceof TypeError ? "Can't reach the server. Check your connection and try again." : "Something went wrong. Try again.";
