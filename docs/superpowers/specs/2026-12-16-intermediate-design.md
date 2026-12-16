@@ -104,6 +104,9 @@ it fills `tokens.json` (the scan must also read `fontWeight`, which it skips tod
 widget, and leaves `widget.html`, `rules.md` and patterns for a person to write and check.
 A kit can also be imported as a zip in the layout above, and exported the same way.
 
+**Making a kit is stage 0** (see "Stage 0: make the kit from code" below). The scan and
+the model draft the whole bundle; a person reviews it before it can be used.
+
 **Versions.** A kit is never edited in place; saving makes a new version. A chat records the
 kit id and version it was built with, so old screens can always be re-checked against the
 kit they used.
@@ -111,6 +114,63 @@ kit they used.
 **Relation to Styles.** Today a chat follows a Style or a reference project's design profile
 (`styles`, `design_profiles`). A kit replaces both as the thing a chat follows. Existing
 Styles keep working as "kits with tokens only" (no rules, no widget HTML) so nothing breaks.
+
+## Stage 0: make the kit from code
+
+Done once per app (and again when the app's common code changes). Owner: the kit owner.
+
+| Step | What happens | Model? |
+|---|---|---|
+| 0.1 Upload | User picks the Flutter project's `lib/` folder and `pubspec.yaml` (today's project upload), plus optional app screenshots and font files. | no |
+| 0.2 Scan | Code scan finds colour constants, theme, text styles (size, weight, family), spacing, radius, shadows, and every public widget class with its source file and use count (`scan.ts`, extended). Output: draft `tokens.json` and a widget list. | no |
+| 0.3 Tokens | One model call reads the colour/constant/theme files and the draft tokens, and names each value's use ("primary: buttons, links"), merges duplicates, and flags hard-coded values. Prompt K1. | yes |
+| 0.4 Widgets | One model call **per common widget** (small prompts): reads `widget.dart` + `tokens.json`, writes `meta.json` and `widget.html`. Each `widget.html` goes through the same checker as screens, with the same repair loop. Prompt K2. | yes |
+| 0.5 Rules & patterns | One model call reads the tokens, the widget list and the screenshots, and drafts `rules.md` and a list of patterns with their HTML. Prompt K3. | yes |
+| 0.6 Review | Kit editor shows every token, every widget's HTML preview next to its screenshot if any, and the draft rules. The person fixes, deletes or accepts. **Publish** makes version 1. Nothing is usable before this. | no |
+
+The prompts (the builder may tune wording; the shape of each answer is fixed):
+
+**K1 · tokens**
+```
+You are reading a Flutter app's design constants. Below are its colour, theme,
+text-style and constant files, and a draft tokens.json found by a code scan.
+Answer ONLY with JSON in the tokens.json shape:
+{"colors":[{"name","hex","use"}], "fonts":[{"family","weights":[]}],
+ "type":[{"name","size","weight","line_height"}], "spacing":[], "radius":[],
+ "shadows":[{"name","css"}], "borders":[{"name","css"}],
+ "notes":["anything odd: duplicates, hard-coded values, unused values"]}
+Rules: keep only values that appear in the files. Never invent a value.
+Give each colour a short "use" from how the code uses it. Convert Flutter
+values to CSS (Color(0xFF0B4EA2) -> #0B4EA2, BoxShadow -> box-shadow).
+```
+
+**K2 · one widget** (sent once per widget)
+```
+You are converting one Flutter common widget into an HTML/CSS reference.
+Allowed values (use ONLY these): <tokens.json>
+Widget source: <widget.dart>
+Answer with two parts:
+1. A ```json block: {"name","kind","when_to_use","options":{"<param>":["values"]},
+   "required":["params"]}  taken from the constructor and its defaults.
+2. A ```html block: the widget's root element with data-nj-widget="<Name>",
+   one example per option value, inline <style> using only the allowed
+   colours, fonts, sizes, weights, spacing, radius and shadows.
+No external assets. If the widget uses a value not in the allowed list,
+use the nearest allowed value and say which in a "deviations" field of the JSON.
+```
+
+**K3 · rules and patterns**
+```
+You are writing the design rules of a Flutter app for a UI prototype tool.
+Inputs: tokens.json, the widget list (name, kind, when_to_use), and app
+screenshots. Answer ONLY with JSON:
+{"rules":[{"id":"R1","text":"one rule a designer must follow","from":"which
+  widget, file or screenshot shows it"}],
+ "patterns":[{"name","description","widgets":["names used"],"screenshot":"file"}]}
+Write 10-30 rules about: which widget to use for what (buttons, alerts, popups,
+sheets, forms, lists), layout on phone, headers, empty and error states.
+Only write rules you can point to in the inputs.
+```
 
 ## The workflow (waterfall)
 
