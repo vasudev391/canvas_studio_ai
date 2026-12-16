@@ -2,12 +2,21 @@ import "server-only";
 import { loadSettings, type Settings } from "./config";
 import type { Ctx } from "./context";
 import { openDatabase } from "./db/client";
+import { makeComplete, makeProbe } from "./llm/client";
+import { keySecret } from "./llm/secrets";
 import { seed } from "./seed";
 
 /** Builds a context: opens (and migrates) the database and seeds it. Used by the app and by tests. */
 export async function createCtx(settings: Settings, now: () => Date = () => new Date()): Promise<Ctx & { close(): Promise<void> }> {
   const { db, close } = await openDatabase(settings.DATABASE_URL);
-  const ctx = { db, settings, now, close };
+  const ctx: Ctx & { close(): Promise<void> } = {
+    db,
+    settings,
+    now,
+    close,
+    llm: makeComplete(keySecret(settings)),
+    llmProbe: makeProbe(keySecret(settings)),
+  };
   await seed(ctx);
   return ctx;
 }

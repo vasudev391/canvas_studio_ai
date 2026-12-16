@@ -4,7 +4,7 @@
  * server later (e.g. a separate API service for mobile).
  */
 import { ZodError, type ZodType } from "zod";
-import { currentUser } from "../auth/service";
+import { currentUser, isAdmin } from "../auth/service";
 import type { Caller, Ctx } from "../context";
 import type { User } from "../db/schema";
 import { HttpError } from "../errors";
@@ -89,6 +89,43 @@ export function accessTokenOf(req: Request): string {
 }
 
 export const authenticate = (ctx: Ctx, req: Request): Promise<User> => currentUser(ctx, accessTokenOf(req));
+
+export async function authenticateAdmin(ctx: Ctx, req: Request): Promise<User> {
+  const user = await authenticate(ctx, req);
+  if (!isAdmin(user)) throw new HttpError(403, "Only admins can do this.");
+  return user;
+}
+
+export async function authenticateSuperAdmin(ctx: Ctx, req: Request): Promise<User> {
+  const user = await authenticate(ctx, req);
+  if (user.role !== "super_admin") throw new HttpError(403, "Only a super admin can do this.");
+  return user;
+}
+
+// The file is shown as its own document. These headers stop it from acting as this site
+// even if someone opens the URL directly: the CSP sandbox gives it an opaque origin (no
+// cookies, no same-origin calls back to the API), and the rest stop sniffing, caching on
+// shared machines and leaking the URL.
+const VIEW_HEADERS = {
+  "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-modals",
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "private, no-store",
+  "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
+
+export const htmlView = (body: Buffer) =>
+  new Response(new Uint8Array(body), { headers: { "Content-Type": "text/html; charset=utf-8", ...VIEW_HEADERS } });
+
+export const download = (body: Buffer, name: string, type: string) =>
+  new Response(new Uint8Array(body), {
+    headers: {
+      "Content-Type": type,
+      "Content-Disposition": `attachment; filename="${name}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+    },
+  });
 
 function cookie(name: string, value: string, path: string, maxAge: number, secure: boolean): string {
   return `${name}=${encodeURIComponent(value)}; Path=${path}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
