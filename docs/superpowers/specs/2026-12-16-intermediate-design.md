@@ -98,11 +98,10 @@ One folder per kit and version. Proposed layout:
   fonts/            the kit's font files (woff2/ttf), so the preview looks like the app
 ```
 
-**Making a kit.** The tool already reads colours, font sizes, spacing, radii and widget names
-from uploaded Dart files (`web/server/projects/scan.ts`). Making a kit starts from that scan:
-it fills `tokens.json` (the scan must also read `fontWeight`, which it skips today), creates `widgets/<Name>/meta.json` + `widget.dart` for each public
-widget, and leaves `widget.html`, `rules.md` and patterns for a person to write and check.
-A kit can also be imported as a zip in the layout above, and exported the same way.
+**Starting point.** The tool already reads colours, font sizes, spacing, radii and widget names
+from uploaded Dart files (`web/server/projects/scan.ts`); stage 0 extends it (it must also
+read `fontWeight`, which it skips today, plus shadows and text styles). A kit can also be
+imported as a zip in the layout above, and exported the same way.
 
 **Making a kit is stage 0** (see "Stage 0: make the kit from code" below). The scan and
 the model draft the whole bundle; a person reviews it before it can be used.
