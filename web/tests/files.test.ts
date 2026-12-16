@@ -2,9 +2,9 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import JSZip from "jszip";
-import { and, eq, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { auditLogs, chatShares, revisions } from "@/server/db/schema";
+import { auditLogs, revisions } from "@/server/db/schema";
 import { ADMIN_EMAIL, ADMIN_PW, bearer, testApp, USER_EMAIL, USER_PW, type TestApp } from "./helpers";
 import { chat, fakeLlm, provider, third, THIRD, THIRD_PW } from "./studio-helpers";
 
@@ -81,13 +81,12 @@ describe("html files", () => {
   });
 
   it("lets a shared user read until the share is revoked", async () => {
-    const { chat: c, rev } = await setup();
-    const tid = await third(app);
+    const { user, chat: c, rev } = await setup();
+    await third(app);
     const other = await app.token(THIRD, THIRD_PW);
-    // Shared directly: the share routes arrive with the collab module.
-    await app.ctx.db.insert(chatShares).values({ chat_id: c.id, user_id: tid, permission: "view", created_by: c.user_id });
+    const share = await (await app.client.post(`/api/chats/${c.id}/shares`, { email: THIRD, permission: "view" }, bearer(user))).json();
     expect((await app.client.get(rev.download_url, bearer(other))).status).toBe(200);
-    await app.ctx.db.update(chatShares).set({ revoked_at: new Date() }).where(and(eq(chatShares.chat_id, c.id), isNull(chatShares.revoked_at)));
+    expect((await app.client.delete(`/api/shares/${share.id}`, bearer(user))).status).toBe(204);
     expect((await app.client.get(rev.download_url, bearer(other))).status).toBe(404);
   });
 

@@ -145,3 +145,11 @@ export function clearSessionCookies(): Headers {
   h.append("Set-Cookie", `${REFRESH_COOKIE}=; Path=/api/auth; Max-Age=0; HttpOnly; SameSite=Lax`);
   return h;
 }
+
+/** The URL's query string checked against [schema], with the same readable 422 as a bad body. */
+export function readQuery<T>(req: Request, schema: ZodType<T>): T {
+  const params = new URL(req.url).searchParams;
+  const raw: Record<string, string> = {};
+  for (const [k, v] of params) raw[k] = v;
+  return schema.parse(raw);
+}

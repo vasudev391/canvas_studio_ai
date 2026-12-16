@@ -8,7 +8,8 @@ export default defineConfig({
   use: { baseURL: `http://localhost:${port}`, trace: "off" },
   webServer: {
     command: `npm run start`,
-    env: { PORT: String(port) },
+    // A throwaway in-memory database and a test-only secret: nothing here is a real credential.
+    env: { PORT: String(port), DATABASE_URL: "", JWT_SECRET: "e2e-only-secret-e2e-only-secret-1234", JOBS_INTERVAL_MINUTES: "0" },
     url: `http://localhost:${port}`,
     reuseExistingServer: !process.env.CI,
   },

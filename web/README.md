@@ -1,7 +1,7 @@
 # NJ Canvas AI Studio: web app (Next.js)
 
 The whole studio, frontend and backend, in one Next.js project. It replaces `flutter_app/`
-and the FastAPI server in `../backend` module by module (see the migration plan doc).
+and the FastAPI server in `../backend` (see the migration plan doc). Every FastAPI route is ported; the UI is next.
 
 - Next.js 16.5 (App Router, `output: 'standalone'` Node server), React 19, TypeScript strict, Tailwind CSS 4.
 - **`server/`** is the backend: one folder per module (`auth`, `limits`, `audit`, `seed`, `db`, …), plain TypeScript
@@ -12,6 +12,11 @@ and the FastAPI server in `../backend` module by module (see the migration plan 
   start). Development and tests use PGlite, Postgres running inside Node, so no database server is needed.
 - Sign-in: Bearer tokens for other clients; httpOnly cookies for the web app (`set_cookie: true` at login).
   `lib/api/client.ts` adds the `X-NJ-CSRF` header to state-changing calls.
+- Modules: `auth`, `limits`, `audit`, `app-settings`, `seed`, `llm` (models, encrypted keys, prompts), `studio` (chats,
+  plan and generate), `projects`, `files` (generated HTML stored per owner, guarded view and download), `collab` (styles,
+  shares, forks, comments), `admin`, `email` (outbox over SMTP), `retention`, `jobs`.
+- Background jobs (queued email, removing old prompts and uploads) run inside the server every
+  `JOBS_INTERVAL_MINUTES` (`instrumentation.ts`), so there is no cron job to set up.
 - Colours and fonts come from `flutter_app/lib/core/theme/studio_colors.dart` (see `app/globals.css`), dark or light by system setting.
 
 ## Run

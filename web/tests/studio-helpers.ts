@@ -48,10 +48,10 @@ export const THIRD = "neha@njgroup.in";
 export const THIRD_PW = "Third-pass-123!";
 
 /** A third, plain user. */
-export async function third(app: TestApp): Promise<string> {
+export async function third(app: TestApp, status = "active"): Promise<string> {
   const [u] = await app.ctx.db
     .insert(users)
-    .values({ email: THIRD, name: "Neha Joshi", password_hash: await hashPassword(THIRD_PW), status: "active", role: "user" })
+    .values({ email: THIRD, name: "Neha Joshi", password_hash: await hashPassword(THIRD_PW), status, role: "user" })
     .returning();
   return u.id;
 }

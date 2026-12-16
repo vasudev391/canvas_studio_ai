@@ -39,6 +39,8 @@ export const settingsSchema = z.object({
   STORAGE_DIR: z.string().default("storage"),
   // Secure session cookies need HTTPS; turn off only for local http.
   COOKIE_SECURE: bool.default(true),
+  // How often the server sends queued email and removes old prompts and uploads. 0 turns it off.
+  JOBS_INTERVAL_MINUTES: z.coerce.number().min(0).default(5),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
