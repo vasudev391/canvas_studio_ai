@@ -1,7 +1,7 @@
 # NJ Canvas AI Studio: web app (Next.js)
 
 The whole studio, frontend and backend, in one Next.js project. It replaces `flutter_app/`
-and the FastAPI server in `../backend` (see the migration plan doc). Every FastAPI route is ported; the UI is next.
+and the FastAPI server in `../backend` (see the migration plan doc). Every FastAPI route and screen is ported. Full docs: [`../docs`](../docs/README.md).
 
 - Next.js 16.5 (App Router, `output: 'standalone'` Node server), React 19, TypeScript strict, Tailwind CSS 4.
 - **`server/`** is the backend: one folder per module (`auth`, `limits`, `audit`, `seed`, `db`, …), plain TypeScript
