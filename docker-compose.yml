@@ -1,8 +1,21 @@
 # Local stack: open http://localhost:3000. Secrets come from web/.env (never committed).
-# MySQL keeps its data in the mysql volume; generated HTML and uploads are in the data volume.
-# The MySQL password below is for this local stack only: set your own in web/.env.
+# By default the app keeps an embedded PostgreSQL, generated HTML and uploads in the data volume.
+#
+# MySQL instead: `docker compose --profile mysql up` and set in web/.env
+#   DATABASE_URL=mysql://nj:nj-local-dev@mysql:3306/nj_studio?allowPublicKeyRetrieval=true
+# (the MySQL password here is for this local stack only; set MYSQL_PASSWORD to change it).
 services:
+  web:
+    build: ./web
+    env_file: web/.env
+    environment:
+      COOKIE_SECURE: "false" # local http only; keep true behind HTTPS
+    volumes:
+      - data:/data
+    ports:
+      - "3000:3000"
   mysql:
+    profiles: [mysql]
     image: mysql:8.4
     environment:
       MYSQL_DATABASE: nj_studio
@@ -12,24 +25,7 @@ services:
     volumes:
       - mysql:/var/lib/mysql
     ports:
-      - "3306:3306" # also used by `npm test`
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
-      interval: 5s
-      retries: 20
-  web:
-    build: ./web
-    env_file: web/.env
-    environment:
-      DATABASE_URL: mysql://nj:${MYSQL_PASSWORD:-nj-local-dev}@mysql:3306/nj_studio?allowPublicKeyRetrieval=true
-      COOKIE_SECURE: "false" # local http only; keep true behind HTTPS
-    depends_on:
-      mysql:
-        condition: service_healthy
-    volumes:
-      - data:/data
-    ports:
-      - "3000:3000"
+      - "3306:3306" # also used by `npm run test:mysql`
 volumes:
-  mysql:
   data:
+  mysql:

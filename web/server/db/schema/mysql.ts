@@ -19,7 +19,7 @@ import {
   varchar,
   type AnyMySqlColumn,
 } from "drizzle-orm/mysql-core";
-import { stamp } from "./clock";
+import { stamp } from "../clock";
 
 const id = () =>
   varchar("id", { length: 36 })

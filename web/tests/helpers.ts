@@ -1,5 +1,5 @@
 /**
- * Test harness: an emptied MySQL database per test, and a small client that sends
+ * Test harness: a fresh database per test, and a small client that sends
  * requests straight to the app/api route handlers (no server, no network), with a
  * cookie jar. Mirrors the FastAPI tests' conftest.
  */
@@ -14,9 +14,11 @@ export const ADMIN_PW = "Test-Admin-Pass1!";
 export const USER_PW = "Test-User-Pass1!";
 
 /**
- * Tests need a MySQL 8 server. Each test worker gets its own database, emptied before
- * every test. Local default matches docker-compose; CI sets MYSQL_TEST_URL.
+ * Tests run on embedded PostgreSQL (a fresh one in memory per test) by default.
+ * `npm run test:mysql` runs them on a MySQL 8 server instead: each worker gets its own
+ * database, emptied before every test. Its default matches docker-compose; set MYSQL_TEST_URL otherwise.
  */
+const ON_MYSQL = process.env.TEST_DB === "mysql";
 const SERVER_URL = process.env.MYSQL_TEST_URL ?? "mysql://nj:nj-local-dev@127.0.0.1:3306/?allowPublicKeyRetrieval=true";
 
 function withDatabase(server: string, name: string): string {
@@ -25,7 +27,7 @@ function withDatabase(server: string, name: string): string {
   return u.toString();
 }
 
-export const TEST_DATABASE_URL = withDatabase(SERVER_URL, `nj_test_${process.env.VITEST_POOL_ID ?? "0"}`);
+export const TEST_DATABASE_URL = !ON_MYSQL ? "" : withDatabase(SERVER_URL, `nj_test_${process.env.VITEST_POOL_ID ?? "0"}`);
 
 /** Creates the worker's database if needed and deletes every row (the tables stay). */
 export async function emptyDatabase(url = TEST_DATABASE_URL): Promise<void> {
@@ -144,11 +146,11 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
-/** A seeded app on an emptied MySQL database, installed as the app the route handlers use. */
+/** A seeded app on a fresh database, installed as the app the route handlers use. */
 export async function testApp(over: Record<string, string> = {}): Promise<TestApp> {
   // Real time, shifted by whatever a test adds to clock.offsetMs.
   const clock = { offsetMs: 0 };
-  await emptyDatabase();
+  if (ON_MYSQL) await emptyDatabase();
   const ctx = await createCtx(testSettings(over), () => new Date(Date.now() + clock.offsetMs));
   setApp(ctx);
   const client = makeClient();

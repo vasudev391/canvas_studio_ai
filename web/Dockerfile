@@ -12,9 +12,10 @@ RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1 \
-    STORAGE_DIR=/data/storage
+    STORAGE_DIR=/data/storage DATABASE_URL=pglite:/data/db
 RUN mkdir -p /data && chown node:node /data
-# Generated HTML and uploads live in /data; the database is MySQL (set DATABASE_URL).
+# Generated HTML, uploads and the embedded PostgreSQL live in /data. Set DATABASE_URL to
+# a postgres:// or mysql:// URL to use a database server instead.
 COPY --from=build --chown=node:node /app/.next/standalone ./
 USER node
 VOLUME /data

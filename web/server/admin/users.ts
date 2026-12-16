@@ -1,5 +1,5 @@
 /** Admin: list, approve, disable and edit users; set their limits. Every change is audited. */
-import { and, count, desc, eq, like, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { log } from "../audit";
 import { hashPassword, tempPassword } from "../auth/passwords";
 import { revokeAll } from "../auth/service";
@@ -11,14 +11,15 @@ import { iso } from "../users/json";
 import { guard, keepsASuperAdmin, snapshot, target, userRow } from "./common";
 import type { LimitsInput } from "./schemas";
 import { updateRow } from "../db/rows";
+import { containsText, upsert } from "../db/dialect";
 
 export async function list(ctx: Ctx, f: { status?: string; role?: string; q?: string; page: number; size: number }) {
   const where: SQL[] = [isNull(users.deleted_at)];
   if (f.status) where.push(eq(users.status, f.status));
   if (f.role) where.push(eq(users.role, f.role));
   if (f.q?.trim()) {
-    const pattern = `%${f.q.trim()}%`;
-    where.push(or(like(users.email, pattern), like(users.name, pattern))!);
+    const pattern = f.q.trim();
+    where.push(or(containsText(users.email, pattern), containsText(users.name, pattern))!);
   }
   const [{ n }] = await ctx.db.select({ n: count() }).from(users).where(and(...where));
   const rows = await ctx.db
@@ -111,10 +112,7 @@ export async function setLimits(ctx: Ctx, actor: User, uid: string, body: Limits
     if (!plan) throw new HttpError(422, "That plan doesn't exist.");
   }
   const sent = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)) as LimitsInput;
-  await ctx.db
-    .insert(userLimits)
-    .values({ user_id: uid, ...sent, updated_by: actor.id })
-    .onDuplicateKeyUpdate({ set: { ...sent, updated_by: actor.id } });
+  await upsert(ctx.db, userLimits, userLimits.user_id, { user_id: uid, ...sent, updated_by: actor.id }, { ...sent, updated_by: actor.id });
   await log(ctx, actor.id, "limits.set", "user", uid, { before, after: sent, ip });
   return limits.usageFor(ctx, u);
 }

@@ -2,6 +2,7 @@ import { and, count, eq, gte, inArray, sum } from "drizzle-orm";
 import type { Ctx } from "../context";
 import { usageEvents, usagePlans, usageTopups, userLimits, type User } from "../db/schema";
 import { HttpError } from "../errors";
+import { upsert } from "../db/dialect";
 
 /** Per-user generation limits. Counts come from usage_events; days and months follow the studio's time zone. */
 export const COUNTED_KINDS = ["generate", "srs"];
@@ -121,8 +122,5 @@ export async function record(
 }
 
 export async function resetToday(ctx: Ctx, user: Pick<User, "id">, now = ctx.now()): Promise<void> {
-  await ctx.db
-    .insert(userLimits)
-    .values({ user_id: user.id, day_reset_at: now })
-    .onDuplicateKeyUpdate({ set: { day_reset_at: now } });
+  await upsert(ctx.db, userLimits, userLimits.user_id, { user_id: user.id, day_reset_at: now }, { day_reset_at: now });
 }

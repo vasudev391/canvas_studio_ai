@@ -1,5 +1,5 @@
 /** Admin: what a user (or everyone) made. Reading someone's history is audited. */
-import { and, count, desc, eq, gt, gte, isNull, like, lt, notExists, or, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, isNull, lt, notExists, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { log } from "../audit";
 import type { Ctx } from "../context";
@@ -8,6 +8,7 @@ import * as htmlFiles from "../files/html";
 import { attachmentJson, chatJson, fileUrls, projectJson } from "../studio/json";
 import { iso } from "../users/json";
 import { DAY, parseDate, target } from "./common";
+import { containsText } from "../db/dialect";
 
 type Page = { page: number; size: number };
 const window = (p: Page) => ({ offset: (p.page - 1) * p.size, limit: p.size });
@@ -105,7 +106,7 @@ export async function userLogins(ctx: Ctx, uid: string, p: Page) {
 
 export async function prompts(ctx: Ctx, actor: User, f: Page & { q?: string; user?: string; from?: string; to?: string }, ip = "") {
   const where: SQL[] = [eq(messages.sender, "user")];
-  if (f.q?.trim()) where.push(like(messages.text, `%${f.q.trim()}%`));
+  if (f.q?.trim()) where.push(containsText(messages.text, f.q.trim()));
   if (f.user) where.push(eq(chats.user_id, f.user));
   const start = parseDate(f.from, ctx.settings.TIMEZONE);
   if (start) where.push(gte(messages.created_at, start));

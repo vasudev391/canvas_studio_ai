@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Ctx } from "../context";
 import { appSettings } from "../db/schema";
+import { upsert } from "../db/dialect";
 
 export const DEFAULTS: Record<string, unknown> = { signup_open: false, allowed_domains: [], retention_days: 180 };
 
@@ -16,8 +17,5 @@ export async function get<T = unknown>(ctx: Ctx, key: string): Promise<T> {
 }
 
 export async function put(ctx: Ctx, key: string, value: unknown, actorId: string | null): Promise<void> {
-  await ctx.db
-    .insert(appSettings)
-    .values({ key, value_json: value, updated_by: actorId })
-    .onDuplicateKeyUpdate({ set: { value_json: value, updated_by: actorId, updated_at: ctx.now() } });
+  await upsert(ctx.db, appSettings, appSettings.key, { key, value_json: value, updated_by: actorId }, { value_json: value, updated_by: actorId, updated_at: ctx.now() });
 }
