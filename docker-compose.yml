@@ -1,22 +1,15 @@
-# Local stack for the Next.js web app: open http://localhost:3000.
-# Secrets come from backend/.env (never committed). Only the web app is published;
-# FastAPI is reached through its /api rewrite, and the database and generated HTML stay in the data volume.
+# Local stack: open http://localhost:3000. Secrets come from web/.env (never committed).
+# The app keeps its embedded database and generated HTML in the data volume; set
+# DATABASE_URL to a postgres:// URL in web/.env to use a real Postgres instead.
 services:
-  backend:
-    build: ./backend
-    env_file: backend/.env
+  web:
+    build: ./web
+    env_file: web/.env
     environment:
       COOKIE_SECURE: "false" # local http only; keep true behind HTTPS
     volumes:
       - data:/data
-  web:
-    build:
-      context: ./web
-      args:
-        API_ORIGIN: http://backend:8000
     ports:
       - "3000:3000"
-    depends_on:
-      - backend
 volumes:
   data:

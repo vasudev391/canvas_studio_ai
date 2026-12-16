@@ -1,13 +1,17 @@
 import type { NextConfig } from "next";
 
-// FastAPI origin. Read when the config loads: at `next dev`, and at
-// `next build` for the standalone server (rewrites are baked into it).
-const apiOrigin = process.env.API_ORIGIN ?? "http://localhost:8000";
+// During the move, any /api route not yet ported to app/api can fall through to the
+// old FastAPI server. Leave LEGACY_API_ORIGIN unset once everything is ported.
+const legacyApi = process.env.LEGACY_API_ORIGIN;
 
 const nextConfig: NextConfig = {
   output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
+  // Native and WASM packages the server modules use; keep them out of the bundle.
+  serverExternalPackages: ["@node-rs/argon2", "@electric-sql/pglite", "pg"],
+  // Migrations are read from disk at start-up; ship them with the standalone server.
+  outputFileTracingIncludes: { "/api/**": ["./server/db/migrations/**/*"] },
   turbopack: {
     rules: {
       "*.css": {
@@ -16,9 +20,8 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  // The browser only talks to this origin; /api/* goes on to FastAPI.
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${apiOrigin}/api/:path*` }];
+    return legacyApi ? { beforeFiles: [], afterFiles: [], fallback: [{ source: "/api/:path*", destination: `${legacyApi}/api/:path*` }] } : [];
   },
 };
 

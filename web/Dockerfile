@@ -1,18 +1,21 @@
-# Next.js standalone server for NJ Canvas AI Studio.
-# API_ORIGIN is where FastAPI answers from inside the network; rewrites are baked in at build time.
+# NJ Canvas AI Studio: frontend and backend in one Next.js standalone server.
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-ARG API_ORIGIN=http://backend:8000
-ENV API_ORIGIN=$API_ORIGIN NEXT_TELEMETRY_DISABLED=1
+# Optional, only during the move: unported /api routes fall through to the old FastAPI server.
+ARG LEGACY_API_ORIGIN=
+ENV LEGACY_API_ORIGIN=$LEGACY_API_ORIGIN NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 FROM node:22-alpine
 WORKDIR /app
-ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1 \
+    STORAGE_DIR=/data/storage DATABASE_URL=pglite:/data/db
+RUN mkdir -p /data && chown node:node /data
 COPY --from=build --chown=node:node /app/.next/standalone ./
 USER node
+VOLUME /data
 EXPOSE 3000
 CMD ["node", "server.js"]

@@ -1,0 +1,110 @@
+/**
+ * The HTTP edge of the server modules, written against web-standard Request and
+ * Response only (no Next.js), so the same handlers could run in any Node or edge
+ * server later (e.g. a separate API service for mobile).
+ */
+import { ZodError, type ZodType } from "zod";
+import { currentUser } from "../auth/service";
+import type { Caller, Ctx } from "../context";
+import type { User } from "../db/schema";
+import { HttpError } from "../errors";
+
+export const ACCESS_COOKIE = "nj_access";
+export const REFRESH_COOKIE = "nj_refresh";
+export const CSRF_HEADER = "x-nj-csrf";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+export function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
+  const h = new Headers(headers);
+  h.set("Content-Type", "application/json");
+  return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: h });
+}
+
+export const noContent = (headers: HeadersInit = {}) => new Response(null, { status: 204, headers });
+
+/** "Check email: Invalid email." — the same readable 422 the FastAPI backend sent. */
+function readable(err: ZodError): string {
+  const first = err.issues[0];
+  const field = first?.path.join(".") || "input";
+  return `Check ${field}: ${first?.message ?? "invalid value"}.`;
+}
+
+export function errorResponse(err: unknown): Response {
+  if (err instanceof HttpError) return json({ detail: err.detail }, err.status);
+  if (err instanceof ZodError) return json({ detail: readable(err) }, 422);
+  console.error(err);
+  return json({ detail: "Something went wrong on our side. Try again." }, 500);
+}
+
+export async function readJson<T>(req: Request, schema: ZodType<T>): Promise<T> {
+  let body: unknown;
+  try {
+    const text = await req.text();
+    body = text ? JSON.parse(text) : {};
+  } catch {
+    throw new HttpError(422, "Check input: the body isn't valid JSON.");
+  }
+  return schema.parse(body);
+}
+
+/** Like readJson, but an empty body is allowed and gives null. */
+export async function readOptionalJson<T>(req: Request, schema: ZodType<T>): Promise<T | null> {
+  const text = await req.text();
+  if (!text.trim()) return null;
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch (e) {
+    if (e instanceof ZodError) throw e;
+    throw new HttpError(422, "Check input: the body isn't valid JSON.");
+  }
+}
+
+export function getCookie(req: Request, name: string): string | undefined {
+  const header = req.headers.get("cookie");
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return undefined;
+}
+
+export function caller(req: Request): Caller {
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  return { ip: forwarded || req.headers.get("x-real-ip") || "", userAgent: req.headers.get("user-agent") ?? "" };
+}
+
+/**
+ * The access token from a Bearer header (Flutter, mobile) or the web app's httpOnly
+ * cookie. Cookie sign-in on a state-changing request also needs the CSRF header, which
+ * a page on another site cannot send.
+ */
+export function accessTokenOf(req: Request): string {
+  const auth = req.headers.get("authorization");
+  if (auth?.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  const token = getCookie(req, ACCESS_COOKIE);
+  if (!token) throw new HttpError(401, "Please sign in.");
+  if (!SAFE_METHODS.has(req.method) && req.headers.get(CSRF_HEADER) !== "1") throw new HttpError(403, "Missing CSRF header.");
+  return token;
+}
+
+export const authenticate = (ctx: Ctx, req: Request): Promise<User> => currentUser(ctx, accessTokenOf(req));
+
+function cookie(name: string, value: string, path: string, maxAge: number, secure: boolean): string {
+  return `${name}=${encodeURIComponent(value)}; Path=${path}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
+}
+
+/** httpOnly session cookies for the web app: scripts on the page can never read them. */
+export function sessionCookies(ctx: Ctx, access: string, refresh: string): Headers {
+  const h = new Headers();
+  h.append("Set-Cookie", cookie(ACCESS_COOKIE, access, "/api", ctx.settings.ACCESS_MINUTES * 60, ctx.settings.COOKIE_SECURE));
+  h.append("Set-Cookie", cookie(REFRESH_COOKIE, refresh, "/api/auth", ctx.settings.REFRESH_DAYS * 86400, ctx.settings.COOKIE_SECURE));
+  return h;
+}
+
+export function clearSessionCookies(): Headers {
+  const h = new Headers();
+  h.append("Set-Cookie", `${ACCESS_COOKIE}=; Path=/api; Max-Age=0; HttpOnly; SameSite=Lax`);
+  h.append("Set-Cookie", `${REFRESH_COOKIE}=; Path=/api/auth; Max-Age=0; HttpOnly; SameSite=Lax`);
+  return h;
+}
