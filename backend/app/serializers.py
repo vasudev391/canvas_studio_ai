@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import AttachmentRow, Chat, LlmProviderRow, Message, Project, Revision, Style
+from app.services import html_files
 
 
 def iso(dt):
@@ -14,12 +15,22 @@ def attachment_json(a: AttachmentRow) -> dict:
     return {"id": a.id, "name": a.file_name, "mime": a.mime, "size": a.size_bytes}
 
 
+def file_urls(r: Revision) -> dict:
+    """Guarded links to the revision's HTML file: open in a sandboxed frame, or save it."""
+    return {
+        "revision_id": r.id,
+        "view_url": f"/api/revisions/{r.id}/html",
+        "download_url": f"/api/revisions/{r.id}/download",
+    }
+
+
 def revision_json(r: Revision) -> dict:
     return {
         "id": r.label,
         "note": r.note,
         "created_at": iso(r.created_at),
-        "html": r.html,
+        "html": html_files.read(r),
+        **file_urls(r),
         "model": r.model,
         "seconds": r.seconds,
         "alternative": r.is_alternative,

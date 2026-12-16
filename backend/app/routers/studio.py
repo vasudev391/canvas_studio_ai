@@ -16,7 +16,7 @@ from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, 
 from app.routers.llm import get_provider
 from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, PlanIn, ProjectIn, WidgetPatch
 from app.serializers import chat_json, project_json, revision_json
-from app.services import limits
+from app.services import html_files, limits
 from app.services.llm_client import PLAN_SYSTEM, SRS_SYSTEM, clean_plan, extract_html, extract_json, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
@@ -225,7 +225,7 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
 
     previous = session.scalar(select(Revision).where(Revision.chat_id == chat.id).order_by(Revision.created_at.desc(), Revision.id.desc()))
     if previous:
-        text = f"Current prototype (change it as asked, keep the rest):\n```html\n{previous.html}\n```\n\n{text}"
+        text = f"Current prototype (change it as asked, keep the rest):\n```html\n{html_files.read(previous)}\n```\n\n{text}"
     messages = [{"role": "system", "content": system_prompt(profile, project_name)}, {"role": "user", "content": _content(text, files, vision)}]
 
     shown = body.prompt.strip() or ("Approved the plan. Build it." if plan_msg else "")
@@ -254,7 +254,8 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
     revision = None
     if html:
         count = session.scalar(select(func.count(Revision.id)).where(Revision.chat_id == chat.id)) or 0
-        revision = Revision(chat_id=chat.id, label=_label(count), note=(note or shown or "Built from the plan")[:255], html=html, model=provider.model, seconds=round(seconds, 1), created_by=user.id)
+        revision = Revision(chat_id=chat.id, label=_label(count), note=(note or shown or "Built from the plan")[:255], model=provider.model, seconds=round(seconds, 1), created_by=user.id)
+        html_files.save(settings, chat, revision, html)
         session.add(revision)
     reply = note or ("Done." if html else answer[:2000])
     session.add(Message(chat_id=chat.id, sender="ai", text=reply, revision_id=revision.label if revision else None, error="" if html else "no html"))

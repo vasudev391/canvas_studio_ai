@@ -27,6 +27,8 @@ Check it: open http://localhost:8000/api/health → `{"ok": true}`. API docs: ht
 | `DATABASE_URL` | SQLite for the demo (default). PostgreSQL: `postgresql+psycopg://user:pass@host:5432/nj_studio` |
 | `CORS_ORIGINS` | Where the Flutter web app runs, e.g. `["http://localhost:8080"]` |
 | `SMTP_*`, `APP_URL` | NJ mail relay for approval emails. Leave empty and emails just wait in the queue. |
+| `STORAGE_DIR` | Where uploads and generated screens are kept (default `storage/`). Generated HTML goes to `storage/html/<user>/<chat>/<revision>.html`. Never serve this folder directly: files are only reachable through the guarded endpoints below. Back it up with the database. |
+| `COOKIE_SECURE` | `true` (default) marks the web app's session cookies Secure, so they need HTTPS. Set `false` only for local http. |
 
 `.env` is in `.gitignore`. Never commit it — the repository is public.
 
@@ -38,6 +40,20 @@ flutter run -d chrome --web-port 8080 --dart-define=LOCAL_MODE=false --dart-defi
 ```
 
 Then sign in as an admin, open **Admin → AI models** and add the Qwen server (the backend calls it, not the browser).
+
+### Generated screens: who can open and download them
+
+Every generated screen is saved as an `.html` file on the server, never in a public folder. These endpoints check who is asking on every request:
+
+| Endpoint | What |
+|---|---|
+| `GET /api/revisions/{id}/html` | Opens the screen (for the preview frame). Sent with a `sandbox` CSP, `nosniff` and `no-store`, so the page can't act as the studio even if opened directly. |
+| `GET /api/revisions/{id}/download` | The same file as a download, named `<chat>-<revision>.html`. |
+| `GET /api/chats/{id}/download` | Every revision of the chat as one `.zip`. |
+
+Allowed: the chat's owner, people it is shared with (until the share is revoked), and admins (each admin read is written to the audit log). Anyone else gets 404. Revisions made before this change keep their HTML in the database and are served the same way.
+
+Sign-in: the Flutter app sends `Authorization: Bearer <access>`. The web app signs in with `"set_cookie": true` and gets httpOnly cookies (`nj_access` on `/api`, `nj_refresh` on `/api/auth`); with a cookie, every request other than GET needs the header `X-NJ-CSRF: 1`.
 
 ### Housekeeping (emails, deleting old data)
 

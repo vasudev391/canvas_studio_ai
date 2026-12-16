@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:8080"]
     timezone: str = "Asia/Kolkata"
     storage_dir: str = "storage"
+    # Session cookies for the web app (login with set_cookie). Secure needs HTTPS; turn off only for local http.
+    cookie_secure: bool = True
 
 
 @lru_cache

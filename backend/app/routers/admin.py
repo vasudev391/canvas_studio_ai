@@ -14,8 +14,8 @@ from app.models import (
     AttachmentRow, AuditLog, Chat, EmailOutbox, LoginEvent, Message, Project, Revision, UsageEvent, UsagePlan, UsageTopup, User, UserLimit,
 )
 from app.schemas.admin import LimitsIn, PlanIn, SettingsIn, TopupIn, UserPatch
-from app.serializers import attachment_json, chat_json, iso, project_json
-from app.services import app_settings, audit, limits
+from app.serializers import attachment_json, chat_json, file_urls, iso, project_json
+from app.services import app_settings, audit, html_files, limits
 from app.services.auth import ADMIN_ROLES, revoke_all
 from app.services.limits import COUNTED_KINDS, TZ
 from app.services.security import hash_password, temp_password
@@ -313,7 +313,7 @@ def _designs_stmt(uid: str | None = None) -> Select:
 def _design_json(rev: Revision, chat: Chat, user: User) -> dict:
     return {
         "chat_id": chat.id, "chat_title": chat.title, "user_id": user.id, "user_email": user.email, "user_name": user.name,
-        "label": rev.label, "html": rev.html, "model": rev.model, "created_at": iso(rev.created_at),
+        "label": rev.label, "html": html_files.read(rev), "model": rev.model, "created_at": iso(rev.created_at), **file_urls(rev),
     }
 
 

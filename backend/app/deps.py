@@ -29,14 +29,33 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+ACCESS_COOKIE = "nj_access"
+REFRESH_COOKIE = "nj_refresh"
+CSRF_HEADER = "X-NJ-CSRF"
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _access_token(request: Request, creds: HTTPAuthorizationCredentials | None) -> str:
+    """A bearer header (Flutter app) wins; otherwise the web app's httpOnly cookie.
+    Cookie sign-in on a state-changing request also needs the CSRF header, which a
+    page on another site cannot send without a CORS preflight this API refuses."""
+    if creds is not None:
+        return creds.credentials
+    token = request.cookies.get(ACCESS_COOKIE)
+    if not token:
+        raise HTTPException(401, "Please sign in.")
+    if request.method not in _SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
+        raise HTTPException(403, "Missing CSRF header.")
+    return token
+
+
 def current_user(
+    request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> User:
-    if creds is None:
-        raise HTTPException(401, "Please sign in.")
-    user = session.get(User, decode_access(creds.credentials, settings))
+    user = session.get(User, decode_access(_access_token(request, creds), settings))
     if user is None:
         raise HTTPException(401, "Please sign in.")
     if (err := status_error(user)) is not None:

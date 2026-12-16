@@ -8,11 +8,12 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import utcnow
-from app.deps import client_ip, current_user, get_session, require_admin
+from app.config import Settings
+from app.deps import client_ip, current_user, get_session, get_settings, require_admin
 from app.models import Chat, ChatShare, Comment, DesignProfileRow, Message, Project, Revision, Style, User
 from app.schemas.studio import CommentIn, ForkIn, OfficialIn, ShareIn, StyleIn, StylePatch
 from app.serializers import chat_json, iso, style_json
-from app.services import audit
+from app.services import audit, html_files
 from app.services.auth import ADMIN_ROLES
 from app.services.security import normalize_email
 
@@ -218,7 +219,9 @@ def shared_chat(chat_id: str, user: User = Depends(current_user), session: Sessi
 
 
 @router.post("/chats/{chat_id}/fork")
-def fork_chat(chat_id: str, body: ForkIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session)):
+def fork_chat(
+    chat_id: str, body: ForkIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)
+):
     c, _ = chat_access(session, user, chat_id)
     revs = session.scalars(select(Revision).where(Revision.chat_id == c.id).order_by(Revision.created_at, Revision.id)).all()
     rev = next((r for r in revs if r.label == body.revision), None) if body.revision else (revs[-1] if revs else None)
@@ -233,7 +236,9 @@ def fork_chat(chat_id: str, body: ForkIn, request: Request, user: User = Depends
     new = Chat(user_id=user.id, style_id=style_id, title=f"{c.title} (copy)"[:200], input_kind=c.input_kind)
     session.add(new)
     session.flush()
-    session.add(Revision(chat_id=new.id, label="A", note=f"Forked from {owner.name if owner else 'a colleague'}'s revision {rev.label}", html=rev.html, model=rev.model, seconds=rev.seconds, created_by=user.id))
+    copy = Revision(chat_id=new.id, label="A", note=f"Forked from {owner.name if owner else 'a colleague'}'s revision {rev.label}", model=rev.model, seconds=rev.seconds, created_by=user.id)
+    html_files.save(settings, new, copy, html_files.read(rev))  # the fork gets its own file, under the new owner
+    session.add(copy)
     session.add(Message(chat_id=new.id, sender="ai", text=f"Copied from “{c.title}”, revision {rev.label}. Ask for changes to make it yours.", revision_id="A"))
     audit.log(session, user, "chat.fork", "chat", c.id, after={"new_chat": new.id, "revision": rev.label}, ip=client_ip(request))
     session.commit()

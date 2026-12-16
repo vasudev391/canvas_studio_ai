@@ -160,7 +160,11 @@ class Revision(IdMixin, Base):
     chat_id: Mapped[str] = mapped_column(ForeignKey("chats.id"), index=True)
     label: Mapped[str] = mapped_column(String(4))
     note: Mapped[str] = mapped_column(String(255), default="")
-    html: Mapped[str] = mapped_column(Text)
+    # Legacy: rows made before HTML moved to files keep it here. New rows leave it empty.
+    html: Mapped[str] = mapped_column(Text, default="")
+    file_path: Mapped[str] = mapped_column(String(500), default="")
+    sha256: Mapped[str] = mapped_column(String(64), default="")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     model: Mapped[str] = mapped_column(String(120), default="")
     seconds: Mapped[float] = mapped_column(default=0.0)
     is_alternative: Mapped[bool] = mapped_column(Boolean, default=False)

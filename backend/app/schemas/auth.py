@@ -21,6 +21,8 @@ class LoginIn(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=256)
     as_admin: bool = False
+    # The web app asks for httpOnly session cookies; the Flutter app keeps using the returned tokens.
+    set_cookie: bool = False
 
 
 class TokensOut(BaseModel):
@@ -30,7 +32,7 @@ class TokensOut(BaseModel):
 
 
 class RefreshIn(BaseModel):
-    refresh: str
+    refresh: str = ""  # empty: read the refresh cookie
 
 
 class ChangePasswordIn(BaseModel):

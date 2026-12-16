@@ -13,8 +13,9 @@ USER_PW = "Test-User-Pass1!"
 
 
 @pytest.fixture
-def settings():
+def settings(tmp_path):
     return Settings(
+        storage_dir=str(tmp_path / "storage"),
         database_url="sqlite://",
         jwt_secret="test-secret-test-secret-test-secret-123",
         key_encryption_key="",
