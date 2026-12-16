@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+/* Studio colours, ported one to one from flutter_app/lib/core/theme/studio_colors.dart
+   ("night drafting board"). Dark is the default; light follows the system or data-theme. */
+:root,
+[data-theme="dark"] {
+  --bg0: #0e1013; /* title bar, activity rail */
+  --bg1: #14171b; /* side panels */
+  --bg2: #1a1e23; /* inputs, raised items */
+  --sheet: #101215; /* preview canvas */
+  --grid-line: #171a1f;
+  --line: #2a3038;
+  --line-strong: #3a4048;
+  --text: #e8e4da;
+  --text2: #a3a9b1;
+  --text3: #9aa1aa;
+  --accent: #ff6b3d; /* new things, the one primary action */
+  --on-accent: #14171b;
+  --reference: #6cb4e0; /* things taken from the reference project */
+  --success: #7bc79a;
+  --warning: #e0a030;
+  --accent-tint: #1f1915;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg0: #e9e6de;
+    --bg1: #f2f0ea;
+    --bg2: #ffffff;
+    --sheet: #f7f5f0;
+    --grid-line: #e9e6de;
+    --line: #d6d2c8;
+    --line-strong: #b9b4a8;
+    --text: #1c1f24;
+    --text2: #4c525b;
+    --text3: #656b74;
+    --accent: #c8461c;
+    --on-accent: #ffffff;
+    --reference: #1f6c9c;
+    --success: #237a4a;
+    --warning: #9a6a10;
+    --accent-tint: #f6e6de;
+    color-scheme: light;
+  }
+}
+
+[data-theme="light"] {
+  --bg0: #e9e6de;
+  --bg1: #f2f0ea;
+  --bg2: #ffffff;
+  --sheet: #f7f5f0;
+  --grid-line: #e9e6de;
+  --line: #d6d2c8;
+  --line-strong: #b9b4a8;
+  --text: #1c1f24;
+  --text2: #4c525b;
+  --text3: #656b74;
+  --accent: #c8461c;
+  --on-accent: #ffffff;
+  --reference: #1f6c9c;
+  --success: #237a4a;
+  --warning: #9a6a10;
+  --accent-tint: #f6e6de;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg0: var(--bg0);
+  --color-bg1: var(--bg1);
+  --color-bg2: var(--bg2);
+  --color-sheet: var(--sheet);
+  --color-grid-line: var(--grid-line);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-text2: var(--text2);
+  --color-text3: var(--text3);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-reference: var(--reference);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-accent-tint: var(--accent-tint);
+  --font-sans: var(--font-plex-sans), system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), "JetBrains Mono", Consolas, Menlo, monospace;
+  /* Spacing scale from the Flutter Gap class: 4 8 12 16 24 32 */
+}
+
+body {
+  background: var(--bg1);
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
