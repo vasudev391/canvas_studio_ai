@@ -5,7 +5,7 @@ Date: 2026-12-11 · Status: approved by the lead in chat (“collaboration idea 
 ## Why
 People want to reuse each other's design looks, and to review screens where they are.
 A chat app with friend requests was rejected (Teams already exists, high cost, records burden).
-Sharing lives on the design instead. See `docs/system-guide.html` → Proposal.
+Sharing lives on the design instead. See `docs/archive/system-guide.html` → Proposal.
 
 ## Scope now (phases 1 and 2)
 1. **Styles.** Publish a reference project's design profile as a named Style

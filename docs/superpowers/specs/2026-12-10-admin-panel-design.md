@@ -279,4 +279,4 @@ backend/
 3. Should admins be able to read users' prompts and answers, or only counts? (Privacy call.)
 4. Server for the backend: a VM next to the Qwen GPU server, or the same machine?
 
-See `docs/it-install-request.md` for what to ask IT to install.
+See `docs/archive/it-install-request.md` for what to ask IT to install.
