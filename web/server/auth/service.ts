@@ -162,6 +162,14 @@ export async function changePassword(
   return tokens(ctx, fresh, await issueRefresh(ctx, fresh, caller));
 }
 
+/** What the sign-up page needs before it shows the form: whether it's open, and which email domains it takes. */
+export async function signupInfo(ctx: Ctx): Promise<{ open: boolean; allowed_domains: string[] }> {
+  return {
+    open: Boolean(await appSettings.get<boolean>(ctx, "signup_open")),
+    allowed_domains: (await appSettings.get<string[]>(ctx, "allowed_domains")) ?? [],
+  };
+}
+
 export async function signup(
   ctx: Ctx,
   input: { name: string; email: string; password: string; department?: string; reason?: string },

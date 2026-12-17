@@ -35,6 +35,14 @@ describe("sign-up", () => {
     expect((await (await app.login("vrushti@njgroup.in", FORM.password)).json()).detail).toBe("Your account is waiting for admin approval.");
   });
 
+  it("tells the sign-up page whether it's open and which domains it takes", async () => {
+    const closed = await app.client.get("/api/auth/signup");
+    expect(closed.status).toBe(200);
+    expect(await closed.json()).toEqual({ open: false, allowed_domains: [] });
+    await open(["njgroup.in"]);
+    expect(await (await app.client.get("/api/auth/signup")).json()).toEqual({ open: true, allowed_domains: ["njgroup.in"] });
+  });
+
   it("is closed by default", async () => {
     const r = await signup();
     expect(r.status).toBe(403);

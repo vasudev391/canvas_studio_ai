@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button, Icon, cx } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api/client";
-import type { User } from "@/lib/api/types";
+import type { SignupInfo, User } from "@/lib/api/types";
+import { useResource } from "@/lib/use-resource";
 
 /** Only same-site paths: a ?next= pointing elsewhere is ignored. */
 const safeNext = (next: string | null) => (next && next.startsWith("/") && !next.startsWith("//") ? next : "/");
@@ -16,6 +18,7 @@ export function LoginForm() {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const signupOpen = useResource<SignupInfo>("/auth/signup").data?.open === true;
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -102,7 +105,16 @@ export function LoginForm() {
       </form>
       <div className="mt-2 rounded-md border border-line p-3.5">
         <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-text3">New here?</p>
-        <p className="mt-1.5 text-xs leading-relaxed text-text2">Ask an admin for an account. They approve new people and set how many screens you can make.</p>
+        {signupOpen ? (
+          <p className="mt-1.5 text-xs leading-relaxed text-text2">
+            <Link href="/signup" className="text-accent underline underline-offset-2">
+              Create an account
+            </Link>
+            . An admin approves new people and sets how many screens you can make.
+          </p>
+        ) : (
+          <p className="mt-1.5 text-xs leading-relaxed text-text2">Ask an admin for an account. They approve new people and set how many screens you can make.</p>
+        )}
       </div>
     </div>
   );

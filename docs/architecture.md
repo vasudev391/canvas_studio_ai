@@ -133,7 +133,7 @@ build their own with `createCtx` and a fake model.
 | `config.ts` | `loadSettings` | Reads and checks environment settings |
 | `http/index.ts` | `authenticate`, `authenticateAdmin`, `accessTokenOf`, `sessionCookies`, `readJson`, `readQuery`, `json`, `errorResponse`, `htmlView`, `download` | The HTTP edge: tokens from Bearer header or cookie, CSRF check, cookie writing, JSON and error format `{ detail }` |
 | `http/route.ts` | `route(fn)` | Wraps every route handler: gets the context, passes params, turns thrown errors into JSON |
-| `auth/` | `login`, `refresh`, `logout`, `currentUser`, `changePassword`, `signup`; `hashPassword`, `verifyPassword`, `checkPasswordRule`, `tempPassword`; `accessToken`, `decodeAccess` | Accounts, lockout (5 wrong passwords → 15 min), tokens, password rule (10+ chars with a letter, number and symbol) |
+| `auth/` | `login`, `refresh`, `logout`, `currentUser`, `changePassword`, `signup`, `signupInfo`; `hashPassword`, `verifyPassword`, `checkPasswordRule`, `tempPassword`; `accessToken`, `decodeAccess` | Accounts, lockout (5 wrong passwords → 15 min), tokens, password rule (10+ chars with a letter, number and symbol) |
 | `users/json.ts` | `userJson`, `iso` | The user as the API returns it |
 | `limits/` | `usageFor`, `check`, `record`, `topups`, `resetToday`, `maxUploadBytes`, `starts`, `monthKey` | Monthly and daily generation limits in the studio's time zone |
 | `llm/client.ts` | `makeComplete`, `makeProbe`, `stripThinking` | Calls `POST {base_url}/chat/completions` (OpenAI format), timeouts, Qwen thinking switch |
@@ -194,6 +194,7 @@ Request and response bodies are JSON unless noted. Input schemas live next to ea
 | POST | `/auth/login` | anyone | `{ email, password, as_admin?, set_cookie? }` → `{ access, refresh, user }` (+ cookies when `set_cookie`) |
 | POST | `/auth/refresh` | anyone with a refresh token | `{ refresh? }` or the cookie → new `{ access, refresh, user }` (old token revoked) |
 | POST | `/auth/logout` | anyone | revokes the refresh token, clears cookies → 204 |
+| GET | `/auth/signup` | anyone | → `{ open, allowed_domains }`, for the sign-up page |
 | POST | `/auth/signup` | anyone, when sign-up is open | `{ name, email, password, department?, reason? }` → `{ detail }`; account is `pending` |
 | POST | `/auth/change-password` | User | `{ current, new }` → new tokens; other sessions signed out |
 | GET | `/me` | User | the user (`userJson`) |

@@ -15,6 +15,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Every page except sign-in, the API and static files.
-  matcher: ["/((?!api|login|_next/static|_next/image|favicon.ico|.*\\.(?:png|svg|jpg|ico|txt)$).*)"],
+  // Every page except sign-in, sign-up, the API and static files.
+  matcher: ["/((?!api|login|signup|_next/static|_next/image|favicon.ico|.*\\.(?:png|svg|jpg|ico|txt)$).*)"],
 };

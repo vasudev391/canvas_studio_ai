@@ -146,3 +146,6 @@ export interface SharedChat extends ChatSummary {
   owner_email: string;
   current: string | null;
 }
+
+/** GET /api/auth/signup: whether the sign-up page takes requests, and which email domains. */
+export type SignupInfo = { open: boolean; allowed_domains: string[] };
