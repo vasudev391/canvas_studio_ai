@@ -27,6 +27,7 @@ import {
 import { getProvider, type ProviderRow } from "../llm/providers";
 import { checkHtml } from "./checks";
 import { revisionJson } from "./json";
+import { resolvedFor } from "../kits/service";
 import type { FileInput } from "./schemas";
 import { insertRow } from "../db/rows";
 
@@ -258,6 +259,13 @@ export async function plan(ctx: Ctx, user: User, body: { chat_id: string; prompt
   const [, projectName] = await reference(ctx, chat);
   let text = `Request: ${body.prompt}`;
   if (projectName) text += `\nThe screens must follow the reference "${projectName}".`;
+  if (chat.kit_id) {
+    // Kit chat: analysis happens before the screen plan; the model should know the kit's rules.
+    if (!["requirement", "analysis"].includes(chat.stage)) throw new HttpError(409, "This chat is past the analysis step. Change screens from the screen plan instead.");
+    const kit = await resolvedFor(ctx, chat.kit_id, chat.kit_version!);
+    text += `\nThe screens must use only the design kit "${kit.name}" (widgets: ${kit.widgets.map((w) => w.name).join(", ") || "none"}).`;
+    if (kit.rules.length) text += `\nKit rules:\n${kit.rules.map((r) => `${r.id} ${r.text}`).join("\n")}`;
+  }
   const { msgs, maxTokens, notices } = await fit(ctx, provider, PLAN_SYSTEM, text, body.files, 1024);
   const userMsg = await addMessage(ctx, { chat_id: chat.id, sender: "user", text: body.prompt });
   await saveFiles(ctx, user, userMsg.id, body.files);
@@ -290,6 +298,7 @@ export async function plan(ctx: Ctx, user: User, body: { chat_id: string; prompt
   const planned: Plan = { ...cleanPlan(data), user_message_id: userMsg.id };
   const ai = await addMessage(ctx, { chat_id: chat.id, sender: "ai", text: planned.summary, plan_json: { ...planned } });
   await touch(ctx, chat);
+  if (chat.kit_id) await ctx.db.update(chats).set({ stage: "analysis" }).where(eq(chats.id, chat.id));
   await limits.record(ctx, user, { ...base, success: true, seconds: took, ...tokens(usage) });
   const n = body.files.length;
   return { message_id: ai.id, plan: planned, steps: [...(n ? [`Read ${n} file${n === 1 ? "" : "s"}`] : []), ...notices] };
@@ -357,6 +366,7 @@ export async function generate(
   live: Live = {},
 ) {
   const chat = await ownChat(ctx, user, body.chat_id);
+  if (chat.kit_id) throw new HttpError(409, "This chat follows a kit: build its screens from the screen plan.");
   await limits.check(ctx, user);
   const provider = await getProvider(ctx, body.provider_id, user);
   const [profile, projectName] = await reference(ctx, chat);

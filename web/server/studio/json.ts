@@ -1,7 +1,7 @@
 /** JSON shapes the clients read (snake_case, matching the Flutter app's fromJson). */
 import { asc, eq, inArray } from "drizzle-orm";
 import type { Ctx } from "../context";
-import { attachments, messages, revisions, styles, type Chat, type Revision } from "../db/schema";
+import { attachments, kits, messages, revisions, styles, type Chat, type Revision } from "../db/schema";
 import * as htmlFiles from "../files/html";
 import { iso } from "../users/json";
 
@@ -43,6 +43,12 @@ export async function chatJson(ctx: Ctx, c: Chat, full = true) {
     out.style_removed = !st || Boolean(st.deleted_at);
     out.style_name = st?.name ?? "";
   }
+  if (c.kit_id) {
+    const [k] = await ctx.db.select().from(kits).where(eq(kits.id, c.kit_id));
+    Object.assign(out, { kit_id: c.kit_id, kit_version: c.kit_version, stage: c.stage, kit_name: k?.name ?? "", kit_latest: k?.latest_version ?? c.kit_version, kit_removed: !k || Boolean(k.deleted_at) });
+  } else {
+    Object.assign(out, { kit_id: null, kit_version: null, stage: "" });
+  }
   if (!full) return out;
   const msgs = await ctx.db.select().from(messages).where(eq(messages.chat_id, c.id)).orderBy(asc(messages.created_at), asc(messages.id));
   const atts: Record<string, ReturnType<typeof attachmentJson>[]> = {};
@@ -60,6 +66,7 @@ export async function chatJson(ctx: Ctx, c: Chat, full = true) {
     error: Boolean(m.error),
     created_at: iso(m.created_at),
     plan: m.plan_json,
+    screen_plan: m.screen_plan_json ?? null,
   }));
   out.revisions = revs.map(revisionJson);
   return out;

@@ -3,6 +3,8 @@ import { ownChat, visibleStyle } from "../collab/access";
 import type { Ctx } from "../context";
 import { chats, type User } from "../db/schema";
 import { ownProject } from "../projects";
+import { visibleKit } from "../kits/service";
+import { HttpError } from "../errors";
 import { chatJson } from "./json";
 import { insertRow } from "../db/rows";
 
@@ -15,14 +17,24 @@ export async function list(ctx: Ctx, user: User) {
   return { chats: await Promise.all(rows.map((c) => chatJson(ctx, c))) };
 }
 
-export async function create(ctx: Ctx, user: User, body: { title: string; project_id?: string | null; style_id?: string | null; input: string }) {
+export async function create(
+  ctx: Ctx,
+  user: User,
+  body: { title: string; project_id?: string | null; style_id?: string | null; kit_id?: string | null; input: string },
+) {
   if (body.project_id) await ownProject(ctx, user, body.project_id);
   if (body.style_id) await visibleStyle(ctx, user, body.style_id);
+  // A kit chat is pinned to the kit's latest version and starts the strict workflow.
+  const kit = body.kit_id ? await visibleKit(ctx, user, body.kit_id) : null;
+  if (kit && !kit.latest_version) throw new HttpError(422, "That kit has no saved version yet.");
   const now = ctx.now();
   const c = await insertRow(ctx.db, chats, {
       user_id: user.id,
       project_id: body.project_id ?? null,
       style_id: body.style_id ?? null,
+      kit_id: kit?.id ?? null,
+      kit_version: kit?.latest_version ?? null,
+      stage: kit ? "requirement" : "",
       title: body.title.trim() || "Untitled",
       input_kind: body.input,
       created_at: now,
