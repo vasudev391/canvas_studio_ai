@@ -145,6 +145,16 @@ describe("admin users", () => {
     expect(lim.monthly_override).toBe(50);
   });
 
+  it("shows and audits the allowed models", async () => {
+    const uid = await userId(app, USER_EMAIL);
+    expect((await get(`/api/admin/users/${uid}`)).limits.allowed_provider_ids).toBeNull();
+    await app.client.put(`/api/admin/users/${uid}/limits`, { allowed_provider_ids: ["p1"] }, as(admin));
+    await app.client.put(`/api/admin/users/${uid}/limits`, { allowed_provider_ids: null }, as(admin));
+    expect((await get(`/api/admin/users/${uid}`)).limits.allowed_provider_ids).toBeNull();
+    const sets = await app.ctx.db.select().from(auditLogs).where(eq(auditLogs.action, "limits.set"));
+    expect(sets.map((a) => a.before_json?.allowed_provider_ids)).toContainEqual(["p1"]);
+  });
+
   it("gives 404 for an unknown user", async () => {
     expect((await app.client.get("/api/admin/users/nope", as(admin))).status).toBe(404);
   });

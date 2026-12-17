@@ -14,7 +14,13 @@ import { ROLE_NAMES, type AdminUser } from "./users";
 
 type Detail = AdminUser & {
   usage: { month_used: number; month_limit: number; day_used: number; day_limit: number };
-  limits: { plan_id: string | null; monthly_override: number | null; daily_override: number | null; topups: { extra_generations: number; reason: string; created_at: string }[] };
+  limits: {
+    plan_id: string | null;
+    monthly_override: number | null;
+    daily_override: number | null;
+    /** Models this person may use; null or empty: every model. */
+    allowed_provider_ids: string[] | null;
+    topups: { extra_generations: number; reason: string; created_at: string }[] };
 };
 export type Plan = { id: string; name: string; monthly_generations: number; daily_generations: number; max_upload_mb: number; is_default: boolean };
 
@@ -222,6 +228,8 @@ const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Math.floor(Numb
 
 function LimitsCard({ u, onSaved }: { u: Detail; onSaved: (m: string) => void }) {
   const plans = useResource<Plan[]>("/admin/plans");
+  const { providers } = useStudio();
+  const [models, setModels] = useState<string[]>(u.limits.allowed_provider_ids ?? []);
   const [plan, setPlan] = useState(u.limits.plan_id ?? "");
   const [monthly, setMonthly] = useState(u.limits.monthly_override?.toString() ?? "");
   const [daily, setDaily] = useState(u.limits.daily_override?.toString() ?? "");
@@ -257,7 +265,10 @@ function LimitsCard({ u, onSaved }: { u: Detail; onSaved: (m: string) => void })
         className="mt-4 flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          run("limits", () => api(`/admin/users/${u.id}/limits`, { method: "PUT", body: JSON.stringify({ plan_id: plan || null, monthly_override: num(monthly), daily_override: num(daily) }) }), "Limits saved.");
+          // Drop models that were deleted since; an empty list means every model.
+          const ids = providers.data?.providers.map((p) => p.id);
+          const allowed = ids ? models.filter((id) => ids.includes(id)) : models;
+          run("limits", () => api(`/admin/users/${u.id}/limits`, { method: "PUT", body: JSON.stringify({ plan_id: plan || null, monthly_override: num(monthly), daily_override: num(daily), allowed_provider_ids: allowed.length ? allowed : null }) }), "Limits saved.");
         }}
       >
         <Field label="Plan">
@@ -278,6 +289,7 @@ function LimitsCard({ u, onSaved }: { u: Detail; onSaved: (m: string) => void })
             <Input type="number" min={0} inputMode="numeric" value={daily} onChange={(e) => setDaily(e.target.value)} />
           </Field>
         </div>
+        <ModelPicker list={providers.data?.providers} loading={providers.loading} chosen={models} onChange={setModels} />
         <div className="flex flex-wrap justify-end gap-2">
           <Button dense kind="ghost" busy={busy === "today"} onClick={() => run("today", () => api(`/admin/users/${u.id}/reset-today`, { method: "POST" }), "Today's count starts again from 0.")}>
             Reset today&apos;s count
@@ -329,6 +341,52 @@ function LimitsCard({ u, onSaved }: { u: Detail; onSaved: (m: string) => void })
         </div>
       )}
     </Card>
+  );
+}
+
+/** Which AI models this person may use. Nothing ticked: every model, including ones added later. */
+function ModelPicker({
+  list,
+  loading,
+  chosen,
+  onChange,
+}: {
+  list: { id: string; name: string; model: string }[] | undefined;
+  loading: boolean;
+  chosen: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const known = new Set(list?.map((p) => p.id));
+  const gone = chosen.filter((id) => list && !known.has(id)).length;
+  return (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className="text-[13px] text-text2">AI models</legend>
+      {loading && !list ? (
+        <Skeleton lines={2} label="Loading AI models" />
+      ) : !list?.length ? (
+        <p className="text-xs text-text3">No AI models are set up yet.</p>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {list.map((p) => (
+            <li key={p.id}>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-text">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-accent"
+                  checked={chosen.includes(p.id)}
+                  onChange={(e) => onChange(e.target.checked ? [...chosen, p.id] : chosen.filter((id) => id !== p.id))}
+                />
+                {p.name} <span className="text-text3">· {p.model}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      <span className="text-xs text-text3">
+        {chosen.length === 0 ? "None ticked: this person can use every model." : "This person can only use the ticked models."}
+        {gone > 0 && ` ${gone} removed model${gone === 1 ? " is" : "s are"} still listed and will be dropped when you save.`}
+      </span>
+    </fieldset>
   );
 }
 

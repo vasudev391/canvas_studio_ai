@@ -44,6 +44,7 @@ export async function detail(ctx: Ctx, uid: string) {
       plan_id: lim?.plan_id ?? null,
       monthly_override: lim?.monthly_override ?? null,
       daily_override: lim?.daily_override ?? null,
+      allowed_provider_ids: lim?.allowed_provider_ids ?? null,
       topups: tops.map((t) => ({ extra_generations: t.extra_generations, reason: t.reason, created_at: iso(t.created_at) })),
     },
   };
@@ -106,7 +107,12 @@ export async function resetPassword(ctx: Ctx, actor: User, uid: string, ip = "")
 export async function setLimits(ctx: Ctx, actor: User, uid: string, body: LimitsInput, ip = "") {
   const u = await target(ctx, uid);
   const [lim] = await ctx.db.select().from(userLimits).where(eq(userLimits.user_id, uid));
-  const before = { plan_id: lim?.plan_id ?? null, monthly_override: lim?.monthly_override ?? null, daily_override: lim?.daily_override ?? null };
+  const before = {
+    plan_id: lim?.plan_id ?? null,
+    monthly_override: lim?.monthly_override ?? null,
+    daily_override: lim?.daily_override ?? null,
+    allowed_provider_ids: lim?.allowed_provider_ids ?? null,
+  };
   if (body.plan_id != null) {
     const [plan] = await ctx.db.select({ id: usagePlans.id }).from(usagePlans).where(eq(usagePlans.id, body.plan_id));
     if (!plan) throw new HttpError(422, "That plan doesn't exist.");
