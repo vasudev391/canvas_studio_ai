@@ -136,12 +136,13 @@ build their own with `createCtx` and a fake model.
 | `auth/` | `login`, `refresh`, `logout`, `currentUser`, `changePassword`, `signup`; `hashPassword`, `verifyPassword`, `checkPasswordRule`, `tempPassword`; `accessToken`, `decodeAccess` | Accounts, lockout (5 wrong passwords → 15 min), tokens, password rule (10+ chars with a letter, number and symbol) |
 | `users/json.ts` | `userJson`, `iso` | The user as the API returns it |
 | `limits/` | `usageFor`, `check`, `record`, `topups`, `resetToday`, `maxUploadBytes`, `starts`, `monthKey` | Monthly and daily generation limits in the studio's time zone |
-| `llm/client.ts` | `makeComplete`, `makeProbe`, `stripThinking` | Calls `POST {base_url}/chat/completions` (OpenAI format), timeouts, Qwen thinking switch |
+| `llm/client.ts` | `makeComplete`, `makeProbe`, `makeContext`, `requestBody`, `stripThinking` | Calls `POST {base_url}/chat/completions` (OpenAI format), always streamed; idle time limit; Qwen thinking switch and recommended sampling per task; structured outputs (JSON Schema) with a fallback; reads the context window from `/models` |
 | `llm/prompts.ts` | `SYSTEM`, `PLAN_SYSTEM`, `SRS_SYSTEM`, `systemPrompt`, `planText`, `cleanPlan`, `extractHtml`, `extractJson` | Prompt text and answer parsing |
 | `llm/providers.ts` | `getProvider`, `list`, `create`, `edit`, `remove`, `setActive`, `test` | Model servers; per-user allowed models |
 | `llm/secrets.ts` | `encrypt`, `decrypt`, `keySecret` | AES-256-GCM for API keys |
 | `studio/chats.ts` | `list`, `create`, `get`, `patch`, `remove` | Chats (delete is soft: `deleted_at`) |
-| `studio/generate.ts` | `plan`, `generate`, `analyze` | The model calls: plan with questions, build or change the HTML, read an SRS |
+| `studio/generate.ts` | `plan`, `generate`, `analyze` | The model calls: plan with questions, build or change the HTML, read an SRS. Fits each request to the context window, continues a cut-off answer once, repairs bad JSON or a failing page once |
+| `studio/checks.ts` | `checkHtml` | Quick checks on a generated page: complete document, nothing loaded from outside |
 | `studio/json.ts` | `chatJson`, `revisionJson`, `fileUrls`, `projectJson` | Response shapes |
 | `files/html.ts` | `save`, `read`, `bytes`, `pathFor` | Generated HTML files on disk: `STORAGE_DIR/html/<owner>/<chat>/<revision>.html`, written atomically |
 | `files/access.ts` | `revisionFile`, `chatZip` | Who may read a file (owner, shared users, admins with audit); everyone else gets 404 |
@@ -210,7 +211,7 @@ Request and response bodies are JSON unless noted. Input schemas live next to ea
 | PATCH | `/chats/{id}` | owner | `{ title?, archived? }` |
 | DELETE | `/chats/{id}` | owner | soft delete → 204 |
 | POST | `/plan-ui` | owner | `{ chat_id, prompt, files[], provider_id? }` → `{ message_id, plan, steps }` |
-| POST | `/generate-ui` | owner | `{ chat_id, prompt, files[], provider_id?, plan_message_id?, answers[] }` → `{ reply, revision }` |
+| POST | `/generate-ui` | owner | `{ chat_id, prompt, files[], provider_id?, plan_message_id?, answers[] }` → `{ reply, revision, steps }` |
 | POST | `/analyze-brd` | User | `{ file, provider_id? }` → `{ summary, screens[], questions[] }` |
 | POST | `/files/read` | User | multipart `file` fields (≤10) → `{ files: [{ name, mime, size, text, note }] }`; nothing stored |
 | GET | `/revisions/{id}/html` | owner, shared users, admins | the HTML, sandboxed |
@@ -218,6 +219,8 @@ Request and response bodies are JSON unless noted. Input schemas live next to ea
 | GET | `/chats/{id}/download` | same | every revision as `<chat>.zip` |
 
 `files[]` items are `{ name, mime, text?, data_url? }`: documents as text, images as `data:` URLs.
+
+`/plan-ui`, `/generate-ui` and `/analyze-brd` stream when the request sends `Accept: text/event-stream` (the web app does, through `apiStream` in `lib/api/client.ts`). The events are `status` `{ stage }` (`thinking`, `writing`, `continuing`, `repairing`), `text` `{ append }` or `{ text }` (the answer so far, without thinking), then `done` with the same JSON as the plain call, or `error` `{ status, detail }`. Without that header they answer with JSON at the end, as before. Closing the connection stops the model call.
 
 ### Projects and styles
 

@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStudio } from "@/components/studio/studio-data";
 import { Button, ButtonLink, Skeleton, cx } from "@/components/ui";
-import { api, errorMessage } from "@/lib/api/client";
+import { apiStream, errorMessage, type StreamStage } from "@/lib/api/client";
 import type { Chat, Message } from "@/lib/api/types";
 import { toFileIn, type Picked } from "@/lib/files";
 import { takePending } from "@/lib/pending";
@@ -15,6 +15,8 @@ import { ChatPanel, type PanelTab } from "./chat-panel";
 import { Preview } from "./preview";
 
 export type Busy = null | "plan" | "build";
+/** What the model is doing right now, and its answer so far. */
+export type LiveAnswer = { stage: StreamStage | null; text: string };
 
 /** One chat: the preview in the centre, the conversation on the right (one at a time when narrow). */
 export function Workspace() {
@@ -22,6 +24,8 @@ export function Workspace() {
   const { chats } = useStudio();
   const chat = useResource<Chat>(`/chats/${id}`);
   const [busy, setBusy] = useState<Busy>(null);
+  const [live, setLive] = useState<LiveAnswer>({ stage: null, text: "" });
+  const stopRef = useRef<AbortController | null>(null);
   const [sent, setSent] = useState<Message[]>([]); // shown until the chat reloads with them
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<string | null>(null); // revision label; null: the latest
@@ -40,15 +44,25 @@ export function Workspace() {
     async (kind: "plan" | "build", path: string, body: object, echo: Message | null) => {
       setBusy(kind);
       setError(null);
+      setLive({ stage: null, text: "" });
       if (echo) setSent([echo]);
+      const stop = new AbortController();
+      stopRef.current = stop;
       try {
-        await api(path, { method: "POST", body: JSON.stringify({ chat_id: id, ...body }) });
+        await apiStream(
+          path,
+          { chat_id: id, ...body },
+          { onStatus: (stage) => setLive((l) => ({ ...l, stage })), onText: (text) => setLive((l) => ({ ...l, text })) },
+          stop.signal,
+        );
         setShown(null);
         if (kind === "build") setPane("preview");
       } catch (e) {
         setError(errorMessage(e));
       } finally {
+        stopRef.current = null;
         setBusy(null);
+        setLive({ stage: null, text: "" });
         setSent([]);
         reloadChat();
         reloadList();
@@ -77,6 +91,9 @@ export function Workspace() {
   );
 
   const approve = (messageId: string, answers: string[]) => run("build", "/generate-ui", { prompt: "", plan_message_id: messageId, answers }, null);
+
+  // Leaving the chat stops the model call.
+  useEffect(() => () => stopRef.current?.abort(), []);
 
   // A request typed on the home page is sent once, as soon as the chat opens.
   const started = useRef(false);
@@ -116,6 +133,7 @@ export function Workspace() {
       chat={data}
       sent={sent}
       busy={busy}
+      live={live}
       error={error}
       planFirst={planFirst}
       onPlanFirst={(on) => setPlanOff(on ? null : "1")}

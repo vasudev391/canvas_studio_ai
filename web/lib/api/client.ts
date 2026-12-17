@@ -61,3 +61,64 @@ export async function api<T>(path: string, init: RequestInit = {}, fetchImpl: ty
 /** A readable message for anything a call can throw. */
 export const errorMessage = (e: unknown) =>
   e instanceof ApiError ? e.message : e instanceof TypeError ? "Can't reach the server. Check your connection and try again." : "Something went wrong. Try again.";
+
+/** What a streaming model call reports while it runs. */
+export type StreamStage = "thinking" | "writing" | "continuing" | "repairing";
+export interface StreamHandlers {
+  onStatus?: (stage: StreamStage) => void;
+  /** The answer so far, thinking left out. */
+  onText?: (soFar: string) => void;
+}
+
+/**
+ * POSTs to a model route and reads its server-sent events: progress and the answer as it
+ * is written, then the same JSON the plain call returns. Errors throw ApiError as api() does.
+ */
+export async function apiStream<T>(path: string, body: unknown, handlers: StreamHandlers = {}, signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<T> {
+  const init: RequestInit = { method: "POST", body: JSON.stringify(body), headers: { Accept: "text/event-stream" }, signal };
+  let res = await send(path, init, fetchImpl);
+  if (res.status === 401 && (await refreshSession(fetchImpl))) res = await send(path, init, fetchImpl);
+  if (!(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
+    // An error before streaming started, or a server that answers with JSON.
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`;
+      try {
+        const b = (await res.json()) as { detail?: unknown };
+        if (typeof b.detail === "string") message = b.detail;
+      } catch {
+        // keep the generic message
+      }
+      throw new ApiError(res.status, message);
+    }
+    return (await res.json()) as T;
+  }
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let event = "message";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (!data) continue;
+      const payload = JSON.parse(data) as Record<string, unknown>;
+      if (event === "status") handlers.onStatus?.(payload.stage as StreamStage);
+      else if (event === "text") {
+        text = typeof payload.text === "string" ? payload.text : text + String(payload.append ?? "");
+        handlers.onText?.(text);
+      } else if (event === "done") return payload as T;
+      else if (event === "error") throw new ApiError(Number(payload.status) || 500, String(payload.detail ?? "Something went wrong. Try again."));
+    }
+  }
+  throw new ApiError(0, "The connection closed before the answer finished. Try again.");
+}
