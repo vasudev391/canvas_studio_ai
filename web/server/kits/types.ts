@@ -78,3 +78,28 @@ export interface ResolvedKit {
 }
 
 export const emptyTokens = (): Tokens => ({ colors: [], fonts: [], type: [], spacing: [], radius: [], shadows: [], borders: [] });
+
+/** One screen of an approved screen plan. */
+export interface ScreenPlanItem {
+  name: string;
+  purpose: string;
+  widgets: string[];
+  patterns: string[];
+  new_widgets: string[];
+}
+
+/** A widget the kit doesn't have, proposed by the model; built from kit tokens only. */
+export interface NewWidget {
+  name: string;
+  why: string;
+  kind: string;
+  tokens_used: string[];
+  status: "waiting" | "approved" | "rejected";
+}
+
+export interface ScreenPlan {
+  screens: ScreenPlanItem[];
+  new_widgets: NewWidget[];
+  status: "waiting" | "approved";
+  problems: string[];
+}
