@@ -83,10 +83,13 @@ objects and a context object, so any module can later move behind a separate API
 |---|---|---|
 | `/login` | `app/login/login-form.tsx` | Email + password. Sends `set_cookie: true`, then goes to `?next=` or home. |
 | `/` | `components/home/home.tsx` | "What screen do you need?": prompt, SRS document or screenshot tabs, 8 examples, recent chats and projects, project or style picker, model picker. Creates a chat, hands the first request to the chat page (`lib/pending.ts`). |
-| `/chat/[id]` | `components/workspace/workspace.tsx` | Preview (device sizes, revision picker, open, download, zip, **Share**) and the right panel: **Chat** (plan card, approve, change requests, attachments), **Comments**, **Code**. On phones the three are tabs. |
+| `/chat/[id]` | `components/workspace/workspace.tsx` | Preview (device sizes, revision picker, open, download, zip, **Share**) and the right panel: **Chat** (plan card, approve, change requests, attachments), **Comments**, **Code**. On phones the three are tabs. A **kit chat** also shows the stage strip, the kit version (with **Move to vN** when a newer version is out), the screen plan card, and a **Screens** tab (build each screen, its versions, the kit check, **Approve this screen**); see `components/workspace/kit-flow.tsx`. |
 | `/history` | `components/studio/history.tsx` | All chats with search |
 | `/projects`, `/projects/[id]` | `components/projects/*` | Import a Flutter project folder; see its colours, type, spacing, widgets; toggle widget reuse; delete |
 | `/styles` | `components/collab/styles.tsx` | Shared styles: use, publish from a project, delete own; admins mark official |
+| `/kits` | `components/kits/kits.tsx` | Design kits: use for new chats, import a kit zip, edit, export, delete own; admins mark official (only kits shared with everyone) |
+| `/kits/new` | `components/kits/kit-new.tsx` | Stage 0: pick the Flutter monorepo folder, the model drafts one kit per package; check roles and publish. `?draft=<id>` keeps the page on a running draft |
+| `/kits/[kitId]` | `components/kits/kit-editor.tsx` | One kit: colours, type, widgets (HTML twin beside the app screenshot), patterns, rules and tokens. Saving makes a new version |
 | `/shared`, `/shared/[id]` | `components/collab/shared.tsx` | Chats shared with me; read-only preview, comments, **Make a copy** |
 | `/settings` | `components/settings/settings.tsx` | Account, usage meters, theme, AI model servers (admins edit) |
 | `/settings/password` | `components/studio/change-password.tsx` | Change password (forced when `must_change_password`) |
@@ -149,6 +152,8 @@ build their own with `createCtx` and a fake model.
 | `documents/` | `readDocument`, `pdfText`, `xmlToText` | Text from PDF, DOCX, XLSX, PPTX, ODF (max 60,000 chars) |
 | `projects/` | `list`, `create`, `profile`, `setReuse`, `remove`; `scan.ts → scanProject` | Reference projects; reads colours, type, spacing, widgets and state management from Dart files |
 | `collab/` | `styles.*`, `shares.share/unshare/sharedWithMe/shared/fork`, `comments.list/add/setResolved/remove`, `access.chatAccess/ownChat/visibleStyle` | Shared styles, sharing, copies, comments, and the permission check (`owner`, `comment`, `view`) |
+| `kits/` | `types.ts` (schemas), `resolve.ts → resolveKit`, `checker.ts → checkHtml/reportOk`, `css.ts`, `storage.ts` (zip, files, manifest), `service.ts` (list, get, import, versions, export, delete, official, `resolvedFor`, `fileReader`), `monorepo.ts → findPackages`, `scan.ts → scanLayer`, `screens.ts → findScreens`, `prompts.ts` (K1–K4, screen plan, build, repair), `draft.ts` (stage 0: `startDraft`, `getDraft`, `publishDraft`), `prompt-build.ts → buildScreenPrompt`, `fonts.ts → inlineFonts` | Design kits: the only colours, fonts, sizes, widgets and rules a kit chat may use. Layers shared → module → app; the nearer layer wins. Each version is immutable under `STORAGE_DIR/kits/<kit>/<version>/` |
+| `studio/kit-flow.ts` | `screenPlan`, `approveScreenPlan`, `buildScreen`, `checkRevision`, `approveRevision`, `moveToLatest` | The strict workflow for chats with a kit: analysis → screen plan → one screen per call, checked against the kit and repaired up to 2 times → owner approves each screen |
 | `admin/` | `users.list/detail/changeStatus/edit/resetPassword/setLimits/topup/resetToday`, `overview.overview`, `config.plans/savePlans/auditList/settings/putSettings`, `history.*` | Admin panel |
 | `audit/` | `log` | Writes `audit_logs` rows |
 | `app-settings/` | `getAll`, `get`, `put` | Key/value settings: `signup_open`, `allowed_domains`, `retention_days` |
@@ -235,6 +240,30 @@ Request and response bodies are JSON unless noted. Input schemas live next to ea
 | POST | `/styles` | User | `{ name, description?, source_project_id?, profile?, visibility }` |
 | PATCH / DELETE | `/styles/{id}` | owner | edit / soft delete |
 | PUT | `/admin/styles/{id}/official` | Admin | `{ official }` |
+
+### Design kits and kit chats
+
+| Method | Path | Who | Request → Response |
+|---|---|---|---|
+| GET | `/kits` | User | `{ kits: [] }`: own + shared with everyone, official first; deleted kits left out |
+| POST | `/kits/import` | User | `{ zip (base64), visibility?, kit_id? }` → kit (with `kit_id`: a new version of your kit). 422 for a bad zip, `..` paths, over 2,000 files or 50 MB |
+| GET / PATCH / DELETE | `/kits/{id}` | read: visible; edit: owner | `?version=` → kit + `manifest` + `files[]`; `{ name?, description?, visibility? }`; soft delete (chats on it keep building) |
+| POST | `/kits/{id}/versions` | owner | `{ files: {path: text or data URL}, remove[] }` → the next version, on top of the latest |
+| GET | `/kits/{id}/export` | visible | `?version=` → zip |
+| GET | `/kits/{id}/files` | visible | `?path&version` → one file (HTML is served sandboxed) |
+| PUT | `/admin/kits/{id}/official` | Admin | `{ official }`; 422 unless shared with everyone |
+| POST | `/kits/draft` | User | stage 0: `{ files[{name,text}], binaries[{name,data_url}], roles? }` → `{ draft_id }`; runs in the background |
+| GET | `/kits/draft/{id}` | owner | `{ status running|ready|failed|published, step, done, total, packages[], kit_ids[] }` |
+| GET | `/kits/draft/{id}/files` | owner | `?package&path` → one drafted file |
+| POST | `/kits/draft/{id}/publish` | owner | `{ packages[{name, include?, role?, files?}], visibility }` → `{ kits[] }` (parents linked by pubspec path dependencies) |
+| POST | `/screen-plan` | chat owner | `{ chat_id, plan_message_id, answers[] }` → `{ message_id, screen_plan }`; 409 without a kit or an analysis plan |
+| POST | `/screen-plan/{messageId}/approve` | chat owner | `{ new_widgets[{name, approved}] }`; 422 unless every new widget has a decision; a rejection asks the model again |
+| POST | `/chats/{id}/screens/build` | chat owner | `{ screen, change }` → `{ reply, revision }`; counts as one request with its repairs; 422 if the prompt is too big for the model's context |
+| POST | `/revisions/{uuid}/check` | anyone who can see the chat | → `{ report, rules_ok }` (saved only when the owner asks) |
+| POST | `/revisions/{uuid}/approve` | chat owner | → revision; 422 "This screen failed the rules and can't be approved." |
+| POST | `/chats/{id}/kit/latest` | chat owner | → `{ kit_version, screens[{screen, revision_id, report, rules_ok}] }` |
+
+The chat zip (`/chats/{id}/download`) of a kit chat holds only the approved version of each screen, named `<screen>.html`.
 
 ### Sharing and comments
 
@@ -327,21 +356,25 @@ Index (`user_id`, `created_at`). **Only successful `generate` and `srs` rows cou
 
 ### Work
 
-**`chats`**: `user_id` (owner), `project_id` → projects, `style_id` → styles (one or neither), `title`, `input_kind`
+**`chats`**: `user_id` (owner), `project_id` → projects, `style_id` → styles, `kit_id` → kits (one or none), `kit_version` (pinned), `stage` (`requirement`, `analysis`, `screen_plan`, `build`, `check`, `approved`; empty for chats without a kit), `title`, `input_kind`
 (`prompt` or `screenshot`, as the home page sends it), `archived`, `created_at`, `updated_at` (bumped on each message), `deleted_at`.
 Index (`user_id`, `updated_at`).
 
 **`messages`**: `chat_id`, `sender` (`user` | `ai`), `text`, `revision_id` (the **label** of the revision an AI reply
 made, e.g. `B`), `error` (non-empty when the call failed), `plan_json` (the plan for a plan message:
 `summary`, `from_images`, `screens[]`, `approach`, `questions[]`, `status` `waiting|approved`, `answers[]`,
-`user_message_id`), `created_at`.
+`user_message_id`), `screen_plan_json` (kit chats: `screens[{name, purpose, widgets, patterns, new_widgets}]`, `new_widgets[{name, why, kind, tokens_used, status}]`, `status` `waiting|approved|replaced`, `problems[]`, `analysis_message_id`), `created_at`. In kit chats `revision_id` holds the revision's id, not its label.
 
 **`attachments`**: files sent with a message: `message_id`, `user_id`, `file_name`, `mime`, `size_bytes`,
 `storage_path` (images, under `STORAGE_DIR/uploads/<user>/`), `text_excerpt` (document text, ≤60,000 chars).
 
 **`revisions`**: one generated screen: `chat_id`, `label` (A, B, … Z, then R27…), `note` (what changed),
 `file_path`, `sha256`, `size_bytes` (the HTML file), `html` (empty for new rows; kept for imported rows),
-`model`, `seconds`, `is_alternative`, `created_by`, `created_at`.
+`model`, `seconds`, `is_alternative`, `created_by`, `created_at`. Kit chats add `screen` (labels count per screen), `report_json` (the kit check), `rules_ok`, `approved_at` (one approved version per screen).
+
+**`kits`**: `owner_id`, `name`, `description`, `layer` (`shared` | `module` | `app`), `app`, `module`, `parent_ids` (kits it builds on), `visibility`, `is_official`, `latest_version`, `created_at`, `updated_at`, `deleted_at`.
+
+**`kit_versions`**: `kit_id`, `version` (unique together), `manifest_json` (tokens, widgets, rules, patterns, fonts), `storage_path` (the version's files), `created_by`, `created_at`.
 
 **`projects`**: reference Flutter projects: `owner_id`, `name`, `state_management`, `widget_count`, `created_at`, `deleted_at`.
 

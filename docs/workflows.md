@@ -289,6 +289,52 @@ Turning a widget's **reuse** off (`PATCH /projects/{id}/widgets/{name}`) rewrite
 under "Do not use". **Publish a style** copies a project's profile into `styles` so others can build on it without the
 project; a chat with `style_id` uses that profile instead of a project's.
 
+## 3.7a Design kits and kit chats (the Intermediate)
+
+A **design kit** is the filter between a requirement and the model: the only colours, fonts, type sizes and weights,
+spacing, radius, widgets, rules and patterns a screen may use. Chats that pick a kit follow a strict, signed-off
+workflow; chats without a kit work as in 3.6.
+
+**Kit bundle** (one zip per layer): `kit.json` (`name`, `layer`, `app`/`module`, `description`, `parents` by name),
+`tokens.json`, `rules.md` (`R1 text (from: where)` per line), `widgets/<Name>/{meta.json, widget.dart, widget.html, preview.png}`,
+`patterns/<name>/{pattern.md, pattern.html, screenshot}`, `screenshots/`, `fonts/<Family>-<weight>.woff2`.
+`web/samples/kits/nj-demo/` is a worked example; `npm run sample:kit` zips it for import.
+
+**Layers.** The monorepo's shared package is the `shared` kit, function modules are `module` kits, each app is an `app`
+kit with its modules and the shared kit as parents. A chat on an app kit gets all of them merged, nearer layer winning
+(`server/kits/resolve.ts`), each value tagged with the layer it came from.
+
+### Stage 0: make the kits from the Flutter code (`/kits/new`)
+
+1. The person picks the monorepo folder. The browser keeps `.dart`, `pubspec.yaml`, fonts and images in a
+   `screenshots` folder, and posts them to `POST /api/kits/draft`.
+2. `server/kits/draft.ts → startDraft` finds packages from the pubspecs (`monorepo.ts`: app if it has `lib/main.dart`,
+   shared if every app depends on it, otherwise module) and runs in the background:
+   K1 tokens per package (colours not found in the code are dropped) → K2 one call per widget for its HTML twin,
+   checked against the kit and repaired up to 2 times → K4 one call per screen (max 80) → K3 rules and patterns
+   (consecutive repeated screen structures fold into one pattern). Progress is in `STORAGE_DIR/kit-drafts/<id>/state.json`.
+   Model calls are recorded as kind `kit-draft` and don't count toward limits.
+3. The person checks each package (include, role) and publishes (`/publish`). Kits are created parents first.
+
+Edit a kit at `/kits/[id]`: saving makes version N+1. Chats stay on their version until the owner presses **Move to vN**,
+which re-checks the latest version of every screen against the new version.
+
+### A kit chat, step by step
+
+| Stage | What the person does | Server |
+|---|---|---|
+| requirement | picks the kit in the reference picker, describes the screens (SRS, screenshots, notes) | `POST /chats` with `kit_id` pins `kit_version` to the latest |
+| analysis | reads the plan, answers questions, presses **Approve and plan screens** | `plan()` adds the kit's widgets and rules to the request |
+| screen_plan | approves the screen plan; decides on every new widget (approve, or reject to ask again without it) | `kit-flow.ts → screenPlan`, `approveScreenPlan`. Unknown widget names become new widgets |
+| build | **Build** each screen in the Screens tab; later messages ask for a change to the selected screen | `buildScreen`: one prompt per screen with the kit, the widgets' HTML twins, the rules, the approved new widgets; 422 if it is over 85% of the model's context |
+| check | reads the Rules list; **Approve this screen** is disabled while it fails | `checkHtml` + page checks; up to 2 repairs; one request toward the limit |
+| approved | every planned screen has an approved version | the zip download holds only approved screens |
+
+**The checker** (`server/kits/checker.ts`) fails a screen for a colour, font family, font size or font weight outside the
+kit (inline styles, `<style>`, SVG attributes and `var()` values all count; alpha variants of kit colours are allowed),
+an unknown widget name in `data-nj-widget`, anything loaded from outside the page, or a script that writes styles.
+Spacing and radius outside the scale only warn.
+
 ## 3.8 Reading documents
 
 `POST /api/files/read` (multipart, ≤10 files, each ≤ the default plan's `max_upload_mb`) →

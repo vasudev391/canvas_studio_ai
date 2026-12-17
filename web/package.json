@@ -12,7 +12,8 @@
     "e2e": "playwright test",
     "api:types": "openapi-typescript ${API_ORIGIN:-http://localhost:8000}/openapi.json -o lib/api/schema.d.ts",
     "db:generate": "DB=pg drizzle-kit generate && DB=mysql drizzle-kit generate",
-    "test:mysql": "TEST_DB=mysql vitest run"
+    "test:mysql": "TEST_DB=mysql vitest run",
+    "sample:kit": "node scripts/sample-kit.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",

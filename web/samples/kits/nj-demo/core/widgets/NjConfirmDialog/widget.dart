@@ -1,0 +1,1 @@
+Future<bool> showNjConfirmDialog(BuildContext context, {required String title, required String message}) async => await showDialog<bool>(context: context, builder: (_) => AlertDialog(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), title: Text(title, style: NjText.title), content: Text(message, style: NjText.body))) ?? false;

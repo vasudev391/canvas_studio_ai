@@ -1,0 +1,1 @@
+Future<T?> showNjBottomSheet<T>(BuildContext context, {required Widget child}) => showModalBottomSheet<T>(context: context, shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))), builder: (_) => Padding(padding: const EdgeInsets.all(16), child: child));

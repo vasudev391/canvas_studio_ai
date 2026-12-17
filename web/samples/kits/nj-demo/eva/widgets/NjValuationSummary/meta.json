@@ -1,0 +1,5 @@
+{
+  "name": "NjValuationSummary",
+  "kind": "Card",
+  "when_to_use": "The total value and change at the top of an EVA report."
+}

@@ -1,0 +1,9 @@
+{
+  "name": "NJ Demo EVA",
+  "layer": "app",
+  "app": "eva",
+  "description": "Demo app layer: EVA's own widget and accent colour, on top of NJ Demo Core.",
+  "parents": [
+    "NJ Demo Core"
+  ]
+}

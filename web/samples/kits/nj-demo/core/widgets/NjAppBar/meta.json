@@ -1,0 +1,5 @@
+{
+  "name": "NjAppBar",
+  "kind": "AppBar",
+  "when_to_use": "Top of every screen, with the screen title and an optional back button."
+}

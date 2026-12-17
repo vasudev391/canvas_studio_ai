@@ -1,0 +1,5 @@
+{
+  "name": "NjAlertBox",
+  "kind": "Alert",
+  "when_to_use": "Errors, warnings and success messages inside the page."
+}

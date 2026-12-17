@@ -1,0 +1,5 @@
+{
+  "name": "NjConfirmDialog",
+  "kind": "Dialog",
+  "when_to_use": "Asks before a destructive or final action."
+}

@@ -1,0 +1,5 @@
+{
+  "name": "NjTextField",
+  "kind": "Input",
+  "when_to_use": "Every text input; label above, hint in textMuted."
+}

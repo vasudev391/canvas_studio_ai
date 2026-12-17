@@ -1,0 +1,5 @@
+{
+  "name": "NjPrimaryButton",
+  "kind": "Button",
+  "when_to_use": "The one main action of a screen. Full width on phone."
+}
