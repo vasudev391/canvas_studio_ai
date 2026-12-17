@@ -126,3 +126,17 @@ describe("resolvedFor", () => {
     expect((await r.json()).detail).toContain("Missing");
   });
 });
+
+describe("zip limits (final review #6)", () => {
+  it("refuses a zip whose files unpack past 50 MB, before unpacking them", async () => {
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    for (const [k, v] of Object.entries(sharedKitFiles())) zip.file(k, v);
+    zip.file("screenshots/huge.png", Buffer.alloc(60 * 1024 * 1024));
+    const b64 = (await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" })).toString("base64");
+    expect(b64.length).toBeLessThan(1024 * 1024);
+    const r = await app.client.post("/api/kits/import", { zip: b64 }, bearer(user));
+    expect(r.status).toBe(422);
+    expect((await r.json()).detail).toContain("50 MB");
+  });
+});

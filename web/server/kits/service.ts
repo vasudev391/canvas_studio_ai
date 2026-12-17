@@ -193,13 +193,15 @@ export async function setOfficial(ctx: Ctx, admin: User, id: string, official: b
 }
 
 /**
- * The kit a chat follows: this kit at `version`, plus every layer it builds on, each at
- * the newest version that existed when `version` was saved (so old chats stay stable).
+ * The kit a chat follows: this kit at `version`, plus every layer it builds on, each at its
+ * pinned version in `pins` (a chat pins every layer), else the newest version that existed
+ * when `version` was saved (so old chats stay stable).
  * Deleted kits still resolve: a chat pinned to them keeps working.
  */
-export async function resolvedFor(ctx: Ctx, kitId: string, version: number): Promise<ResolvedKit> {
+export async function resolvedFor(ctx: Ctx, kitId: string, version: number, pins?: Record<string, number> | null): Promise<ResolvedKit> {
   const top = await versionRow(ctx, kitId, version);
   const asOf = top.created_at;
+  const pinned = async (id: string) => (pins?.[id] ? (await ctx.db.select().from(kitVersions).where(and(eq(kitVersions.kit_id, id), eq(kitVersions.version, pins[id]))))[0] : undefined);
   const layers: KitManifest[] = [];
   const seen = new Set<string>();
   const visit = async (id: string, v?: KitVersion) => {
@@ -209,6 +211,7 @@ export async function resolvedFor(ctx: Ctx, kitId: string, version: number): Pro
     if (!k) return;
     const row =
       v ??
+      (await pinned(id)) ??
       (await ctx.db.select().from(kitVersions).where(and(eq(kitVersions.kit_id, id), lte(kitVersions.created_at, asOf))).orderBy(desc(kitVersions.version)).limit(1))[0];
     if (!row) return;
     layers.push({ ...manifestOf(row), id: k.id, version: row.version });
@@ -232,4 +235,18 @@ export async function fileReader(ctx: Ctx, kit: ResolvedKit): Promise<(rel: stri
     }
     return null;
   };
+}
+
+/** The newest version of a kit and of every layer under it: what a new chat, or a move to latest, pins. */
+export async function latestLayers(ctx: Ctx, kitId: string): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  const visit = async (id: string) => {
+    if (id in out) return;
+    const [k] = await ctx.db.select().from(kits).where(eq(kits.id, id));
+    if (!k || !k.latest_version) return;
+    out[id] = k.latest_version;
+    for (const p of k.parent_ids ?? []) await visit(p);
+  };
+  await visit(kitId);
+  return out;
 }

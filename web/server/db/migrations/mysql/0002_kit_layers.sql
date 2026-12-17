@@ -1,0 +1,1 @@
+ALTER TABLE `chats` ADD `kit_layers` json;

@@ -2,6 +2,7 @@
 import { asc, eq, inArray } from "drizzle-orm";
 import type { Ctx } from "../context";
 import { attachments, kits, messages, revisions, styles, type Chat, type Revision } from "../db/schema";
+import { latestLayers } from "../kits/service";
 import * as htmlFiles from "../files/html";
 import { iso } from "../users/json";
 
@@ -51,7 +52,11 @@ export async function chatJson(ctx: Ctx, c: Chat, full = true) {
   }
   if (c.kit_id) {
     const [k] = await ctx.db.select().from(kits).where(eq(kits.id, c.kit_id));
-    Object.assign(out, { kit_id: c.kit_id, kit_version: c.kit_version, stage: c.stage, kit_name: k?.name ?? "", kit_latest: k?.latest_version ?? c.kit_version, kit_removed: !k || Boolean(k.deleted_at) });
+    // Newer when this kit or any layer under it has a version the chat isn't pinned to.
+    const latest = await latestLayers(ctx, c.kit_id);
+    const pins = c.kit_layers ?? { [c.kit_id]: c.kit_version ?? 0 };
+    const kit_newer = Object.entries(latest).some(([id, v]) => v > (pins[id] ?? (id === c.kit_id ? (c.kit_version ?? 0) : v)));
+    Object.assign(out, { kit_id: c.kit_id, kit_version: c.kit_version, stage: c.stage, kit_name: k?.name ?? "", kit_latest: k?.latest_version ?? c.kit_version, kit_newer, kit_removed: !k || Boolean(k.deleted_at) });
   } else {
     Object.assign(out, { kit_id: null, kit_version: null, stage: "" });
   }

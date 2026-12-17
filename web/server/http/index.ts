@@ -116,8 +116,14 @@ const VIEW_HEADERS = {
   "Cross-Origin-Resource-Policy": "same-origin",
 };
 
-export const htmlView = (body: Buffer) =>
-  new Response(new Uint8Array(body), { headers: { "Content-Type": "text/html; charset=utf-8", ...VIEW_HEADERS } });
+// Kit screens and kit files: the page may use only what it carries inline, so nothing reaches
+// outside the company network even if the checker missed a way to call out.
+const OFFLINE_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+
+export const htmlView = (body: Buffer, offline = false) =>
+  new Response(new Uint8Array(body), {
+    headers: { "Content-Type": "text/html; charset=utf-8", ...VIEW_HEADERS, ...(offline ? { "Content-Security-Policy": OFFLINE_CSP } : {}) },
+  });
 
 export const download = (body: Buffer, name: string, type: string) =>
   new Response(new Uint8Array(body), {

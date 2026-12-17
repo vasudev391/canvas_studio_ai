@@ -44,7 +44,7 @@ export function buildScreenPrompt(a: ScreenPromptArgs): ChatMessage[] {
   if (kit.rules.length) parts.push("Rules:\n" + kit.rules.map((r) => `${r.id} ${r.text}`).join("\n"));
   parts.push(
     "Kit widgets (only these exist):\n" +
-      kit.widgets.map((w) => `- ${w.name} (${w.kind})${w.when_to_use ? `: ${w.when_to_use}` : ""}${Object.keys(w.options).length ? ` options ${JSON.stringify(w.options)}` : ""}`).join("\n"),
+      kit.widgets.map((w) => `- ${w.name} (${w.kind}, ${w.layer} layer)${w.when_to_use ? `: ${w.when_to_use}` : ""}${Object.keys(w.options).length ? ` options ${JSON.stringify(w.options)}` : ""}`).join("\n"),
   );
   for (const name of screen.widgets) {
     const html = a.readFile(`widgets/${name}/widget.html`);

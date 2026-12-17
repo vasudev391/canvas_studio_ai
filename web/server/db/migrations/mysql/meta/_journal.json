@@ -15,6 +15,13 @@
       "when": 1797530444454,
       "tag": "0001_kits",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1797533290436,
+      "tag": "0002_kit_layers",
+      "breakpoints": true
     }
   ]
 }

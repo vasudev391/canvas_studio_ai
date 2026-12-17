@@ -17,3 +17,19 @@ export function inlineFonts(html: string, kit: Pick<ResolvedKit, "fonts">, readF
   const style = `<style data-nj-fonts>${rules.join("\n")}</style>`;
   return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${style}</head>`) : style + html;
 }
+
+/** What this module adds to a saved screen; taken off again before the page goes back to the model or the checker. */
+export const stripAdded = (html: string) => html.replace(/<style data-nj-(?:fonts|reset)>[\s\S]*?<\/style>/g, "");
+
+/**
+ * Turns off browser defaults that would put off-kit values on screen without being written
+ * in the page: bold 32px headings, link blue, Times. The page's own rules come after and win.
+ */
+export function addReset(html: string, kit: Pick<ResolvedKit, "tokens">): string {
+  const family = kit.tokens.fonts[0]?.family;
+  const body = kit.tokens.type.find((t) => t.name.toLowerCase() === "body") ?? kit.tokens.type[0];
+  const base = [family ? `font-family:"${family}",sans-serif` : "", body ? `font-size:${body.size}px;font-weight:${body.weight}` : ""].filter(Boolean).join(";");
+  const css = `h1,h2,h3,h4,h5,h6,b,strong,th,small,big{font:inherit}a{color:inherit}button,input,select,textarea{font:inherit;color:inherit}${base ? `body{${base}}` : ""}`;
+  const style = `<style data-nj-reset>${css}</style>`;
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + style) : style + html;
+}

@@ -49,6 +49,8 @@ export interface DraftState {
 }
 
 const running = new Map<string, Promise<void>>();
+/** Who has a draft running: one at a time per person, since each draft makes hundreds of model calls. */
+const runningBy = new Map<string, string>();
 
 /** Resolves when a draft has finished (for tests and the publish route). */
 export const draftDone = (id: string) => running.get(id) ?? Promise.resolve();
@@ -66,6 +68,12 @@ export function getDraft(ctx: Ctx, user: Pick<User, "id">, id: string): DraftSta
   if (!/^[\w-]+$/.test(id)) throw new HttpError(404, "That draft wasn't found.");
   const s = load(ctx, id);
   if (!s || s.owner_id !== user.id) throw new HttpError(404, "That draft wasn't found.");
+  // Says running but has no job in this process: the server restarted while it ran.
+  if (s.status === "running" && !running.has(id)) {
+    s.status = "failed";
+    s.error = "The draft stopped when the server restarted. Start it again.";
+    save(ctx, s);
+  }
   return s;
 }
 
@@ -139,6 +147,7 @@ export async function startDraft(
   user: User,
   body: { files: ScannedFile[]; binaries: { name: string; data_url: string }[]; roles: Record<string, Layer>; provider_id?: string | null },
 ): Promise<{ draft_id: string }> {
+  if (runningBy.has(user.id)) throw new HttpError(409, "You already have a draft running. Wait for it to finish, then start another.");
   const provider = await getProvider(ctx, body.provider_id, user);
   const pkgs = findPackages(body.files);
   if (!pkgs.length) throw new HttpError(422, "No pubspec.yaml was found. Choose the monorepo's root folder.");
@@ -157,7 +166,11 @@ export async function startDraft(
     kit_ids: [],
   };
   save(ctx, state);
-  const job = run(ctx, user, provider, state, pkgs, body.binaries).finally(() => running.delete(id));
+  runningBy.set(user.id, id);
+  const job = run(ctx, user, provider, state, pkgs, body.binaries).finally(() => {
+    running.delete(id);
+    runningBy.delete(user.id);
+  });
   running.set(id, job);
   return { draft_id: id };
 }

@@ -188,6 +188,8 @@ export const chats = pgTable("chats", {
   // Kit chats follow the strict workflow; kit_id null = quick mode.
   kit_id: varchar("kit_id", { length: 36 }).references(() => kits.id),
   kit_version: integer("kit_version"),
+  // The version of every kit layer the chat follows, { kitId: version }; the app kit's own is kit_version too.
+  kit_layers: jsonb("kit_layers").$type<Record<string, number>>(),
   stage: varchar("stage", { length: 20 }).notNull().default(""), // "" | requirement | analysis | screen_plan | build | check | approved
   title: varchar("title", { length: 200 }).notNull(),
   input_kind: varchar("input_kind", { length: 20 }).notNull().default("text"),

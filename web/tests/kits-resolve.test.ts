@@ -57,3 +57,14 @@ describe("KitManifestSchema", () => {
     expect(ok.tokens.colors[0].hex).toBe("#0B4EA2");
   });
 });
+
+describe("rules across layers (final review #3)", () => {
+  it("keeps every layer's rules even when their ids repeat", () => {
+    const r = resolveKit([
+      kit("core", "shared", { rules: [{ id: "R1", text: "Shared rule", from: "" }] }),
+      kit("app", "app", { rules: [{ id: "R1", text: "App rule", from: "" }] }),
+    ]);
+    expect(r.rules.map((x) => x.text)).toEqual(["Shared rule", "App rule"]);
+    expect(new Set(r.rules.map((x) => x.id)).size).toBe(2);
+  });
+});

@@ -120,13 +120,13 @@ export function ScreenPlanCard({ plan, busy, onApprove }: { plan: ScreenPlan; bu
 /** A kit chat stays on the kit version it started with until the owner moves it. */
 export function KitBanner({ chat, busy, onMove }: { chat: Chat; busy: boolean; onMove: () => void }) {
   if (chat.kit_removed) return <p className="border-b border-line bg-warning/10 px-3.5 py-2 text-xs text-warning">The kit {chat.kit_name} was deleted. This chat keeps building on version {chat.kit_version}.</p>;
-  const newer = (chat.kit_latest ?? 0) > (chat.kit_version ?? 0);
+  const newer = Boolean(chat.kit_newer);
   return (
     <div className="flex items-center gap-2 border-b border-line px-3.5 py-1.5">
       <p className="min-w-0 flex-1 truncate font-mono text-[11px] text-reference" title={`${chat.kit_name} v${chat.kit_version}`}>◆ Kit · {chat.kit_name} · v{chat.kit_version}</p>
       {newer && (
-        <Button dense kind="ghost" busy={busy} onClick={onMove} title={`Version ${chat.kit_latest} is out. Moving re-checks every screen against it.`}>
-          Move to v{chat.kit_latest}
+        <Button dense kind="ghost" busy={busy} onClick={onMove} title="This kit or a kit under it has a newer version. Moving re-checks every screen against it.">
+          Move to latest kit
         </Button>
       )}
     </div>

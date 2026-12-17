@@ -56,6 +56,7 @@ export function readFile(dir: string, rel: string): Buffer {
 }
 
 export async function unzip(base64: string): Promise<Files> {
+  if (base64.length > Math.ceil((MAX_BYTES * 4) / 3) + 1024) throw new HttpError(422, "The kit is bigger than 50 MB.");
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(Buffer.from(base64, "base64"));
@@ -66,6 +67,9 @@ export async function unzip(base64: string): Promise<Files> {
   if (names.length > MAX_FILES) throw new HttpError(422, `A kit can hold at most ${MAX_FILES} files.`);
   // A zip made by zipping the kit folder itself has one top folder: drop it.
   const top = names.every((n) => n.includes("/")) && new Set(names.map((n) => n.split("/")[0])).size === 1 ? names[0].split("/")[0] + "/" : "";
+  // Sizes from the zip's own directory, before anything is unpacked: a small zip can unpack to gigabytes.
+  const declared = names.reduce((n, name) => n + Number((zip.files[name] as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0), 0);
+  if (declared > MAX_BYTES) throw new HttpError(422, "The kit is bigger than 50 MB.");
   const out: Files = {};
   let total = 0;
   for (const name of names) {

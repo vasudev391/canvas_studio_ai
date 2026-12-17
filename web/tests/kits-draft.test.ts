@@ -150,3 +150,29 @@ describe("groupPatterns", () => {
     expect(g).toHaveLength(2);
   });
 });
+
+describe("one draft at a time (final review #10)", () => {
+  it("refuses a second draft while one is running, and marks a draft left running by a restart as failed", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow = draftModel();
+    app.ctx.llm = (async (...a: Parameters<typeof slow>) => (await gate, slow(...a))) as never;
+    const first = await app.client.post("/api/kits/draft", { files: MONOREPO }, bearer(user));
+    expect(first.status).toBe(200);
+    const second = await app.client.post("/api/kits/draft", { files: MONOREPO }, bearer(user));
+    expect(second.status).toBe(409);
+    release();
+    await draftDone((await first.json()).draft_id);
+
+    // A state file that says running, with no job behind it (the server restarted).
+    const { draft_id } = await (await app.client.post("/api/kits/draft", { files: MONOREPO }, bearer(user))).json();
+    await draftDone(draft_id);
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const path = (await import("node:path")).default;
+    const f = path.join(app.ctx.settings.STORAGE_DIR, "kit-drafts", draft_id, "state.json");
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), status: "running" }));
+    const d = await (await app.client.get(`/api/kits/draft/${draft_id}`, bearer(user))).json();
+    expect(d.status).toBe("failed");
+    expect(d.error).toContain("stopped");
+  });
+});

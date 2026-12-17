@@ -53,11 +53,13 @@ function bytesOf(rev: Revision): Buffer {
 export interface FileOut {
   body: Buffer;
   name: string;
+  /** A kit chat's screen: served with no network at all. */
+  offline?: boolean;
 }
 
 export async function revisionFile(ctx: Ctx, user: User, revisionId: string, ip = ""): Promise<FileOut> {
   const [rev, chat] = await readable(ctx, user, revisionId, ip);
-  return { body: bytesOf(rev), name: `${slug(chat.title)}-${rev.label}.html` };
+  return { body: bytesOf(rev), name: `${slug(chat.title)}-${rev.label}.html`, offline: Boolean(chat.kit_id) };
 }
 
 /** Every revision of a chat as one .zip: <chat>-A.html, <chat>-B.html, ... */

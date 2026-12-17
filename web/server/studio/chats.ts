@@ -3,7 +3,7 @@ import { ownChat, visibleStyle } from "../collab/access";
 import type { Ctx } from "../context";
 import { chats, type User } from "../db/schema";
 import { ownProject } from "../projects";
-import { visibleKit } from "../kits/service";
+import { latestLayers, visibleKit } from "../kits/service";
 import { HttpError } from "../errors";
 import { chatJson } from "./json";
 import { insertRow } from "../db/rows";
@@ -34,6 +34,7 @@ export async function create(
       style_id: body.style_id ?? null,
       kit_id: kit?.id ?? null,
       kit_version: kit?.latest_version ?? null,
+      kit_layers: kit ? await latestLayers(ctx, kit.id) : null,
       stage: kit ? "requirement" : "",
       title: body.title.trim() || "Untitled",
       input_kind: body.input,

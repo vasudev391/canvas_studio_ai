@@ -65,6 +65,9 @@ function hslToHex(h: number, s: number, l: number): string {
 /** Colours written in a CSS value, as #RRGGBB (alpha dropped: alpha variants are allowed). */
 export function colorsIn(value: string, colourProp: boolean): { raw: string; hex: string }[] {
   const out: { raw: string; hex: string }[] = [];
+  // url(#gradient) points at an element, it is not a colour.
+  value = value.replace(/url\([^)]*\)/gi, "url()");
+  for (const m of value.matchAll(/(?<![\w-])(oklch|oklab|hwb|lab|lch|color)\(([^)]*)\)/gi)) out.push({ raw: m[0], hex: m[0] });
   for (const m of value.matchAll(/#([0-9a-fA-F]{3,8})\b/g)) {
     const h = m[1];
     if (![3, 4, 6, 8].includes(h.length)) continue;
@@ -227,14 +230,18 @@ function externalCheck(html: string): Check[] {
   return collect("external", issues, "Nothing loads from outside the page.");
 }
 
-const STYLE_WRITES = /\.style\s*(?:\.|\[|=)|setAttribute\(\s*["']style|cssText|insertRule|\.setProperty\(/;
+const STYLE_WRITES =
+  /\.style\s*(?:\.|\[|=|\))|\.style\s*,|setAttribute\(\s*["'](?:style|fill|stroke|color|bgcolor|stop-color)|cssText|insertRule|\.setProperty\(|style\s*=\s*\\?["']|adoptedStyleSheets|new\s+CSSStyleSheet/;
+const NETWORK = /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\bimport\s*\(|importScripts|\.src\s*=|location\s*(?:\.href\s*)?=|window\.open\s*\(/;
 
 function scriptCheck(html: string): Check[] {
   const issues: Issue[] = [];
-  const code = [...scriptBlocks(html), ...[...html.matchAll(/\son\w+\s*=\s*"([^"]*)"/gi)].map((m) => m[1])];
+  const code = [...scriptBlocks(html), ...[...html.matchAll(/\son\w+\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((m) => m[1] ?? m[2])];
   for (const js of code) {
     const m = STYLE_WRITES.exec(js);
     if (m) issues.push({ status: "fail", detail: `A script changes styles (${js.slice(Math.max(0, m.index - 20), m.index + 30).trim()}); toggle classes instead`, where: "<script>" });
+    const n = NETWORK.exec(js);
+    if (n) issues.push({ status: "fail", detail: `A script reaches outside the page (${js.slice(Math.max(0, n.index - 10), n.index + 30).trim()}); prototypes use no network`, where: "<script>" });
   }
   return collect("scripts", issues, "Scripts only toggle classes.");
 }

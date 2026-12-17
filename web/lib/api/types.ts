@@ -79,6 +79,8 @@ export interface ChatSummary {
   kit_version?: number | null;
   kit_name?: string;
   kit_latest?: number;
+  /** This kit or a layer under it has a version the chat isn't on. */
+  kit_newer?: boolean;
   kit_removed?: boolean;
   stage?: string;
 }

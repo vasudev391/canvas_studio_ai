@@ -119,3 +119,33 @@ describe("reportOk", () => {
     expect(reportOk([{ check: "spacing", status: "warn", detail: "", where: "" }])).toBe(true);
   });
 });
+
+describe("checkHtml: values the first version missed (final review #7)", () => {
+  it("fails a colour set on a custom property in any scope", () => {
+    const r = checkHtml(page(".a{--x:#ff0000} :root{--x:#0B4EA2} p{color:var(--x)}"), kit, []);
+    expect(fails(r, "colours").map((f) => f.detail).join()).toContain("#FF0000");
+  });
+
+  it("fails colour functions it can't read as kit colours", () => {
+    for (const fn of ["oklch(60% 0.2 30)", "hwb(0 0% 0%)", "lab(50% 40 59)", "lch(50% 80 30)", "color(srgb 1 0 0)"]) {
+      expect(fails(checkHtml(page(`p{color:${fn}}`), kit, []), "colours").length, fn).toBeGreaterThan(0);
+    }
+  });
+
+  it("reads unquoted style and SVG attributes", () => {
+    expect(fails(checkHtml(page("", `<p style=color:#ff0000>x</p>`), kit, []), "colours").length).toBe(1);
+    expect(fails(checkHtml(page("", `<svg><rect fill=#ff0000 /></svg>`), kit, []), "colours").length).toBe(1);
+  });
+
+  it("fails scripts that style through other doors or call the network", () => {
+    for (const js of ["Object.assign(el.style,{color:'red'})", "el.innerHTML='<b style=\"color:#f00\">x</b>'", "el.setAttribute('fill','#f00')", "fetch('https://example.com/x')", "new XMLHttpRequest()"]) {
+      const r = checkHtml(`<!DOCTYPE html><html><body><script>${js}</script></body></html>`, kit, []);
+      expect(reportOk(r), js).toBe(false);
+    }
+    expect(reportOk(checkHtml(`<!DOCTYPE html><html><body><button onclick='this.style.color="red"'>x</button></body></html>`, kit, []))).toBe(false);
+  });
+
+  it("does not read a url(#id) reference as a colour", () => {
+    expect(fails(checkHtml(page("", `<svg><rect fill="url(#bad)" /></svg>`), kit, []), "colours")).toEqual([]);
+  });
+});

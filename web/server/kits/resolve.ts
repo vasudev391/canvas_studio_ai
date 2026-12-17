@@ -16,8 +16,15 @@ export function resolveKit(layers: KitManifest[]): ResolvedKit {
   const each = <T>(pick: (k: KitManifest) => T[]) => sorted.map((k) => ({ layer: k.layer, items: pick(k) }));
   const widgets = new Map<string, KitManifest["widgets"][number]>();
   for (const k of sorted) for (const w of k.widgets) widgets.set(w.name, { ...w, layer: k.layer });
+  // Every layer keeps its own rules: each numbers them from R1, so a repeated id gets its layer added.
   const rules = new Map<string, KitManifest["rules"][number]>();
-  for (const k of sorted) for (const r of k.rules) rules.set(r.id, r);
+  const ids = new Set<string>();
+  for (const k of sorted)
+    for (const r of k.rules) {
+      const id = ids.has(r.id) ? `${r.id} (${k.layer}${k.layer === "shared" ? "" : ` ${k.name}`})` : r.id;
+      ids.add(id);
+      rules.set(`${k.id}:${r.id}`, { ...r, id });
+    }
   const patterns = new Map<string, KitManifest["patterns"][number]>();
   for (const k of sorted) for (const p of k.patterns) patterns.set(p.name, p);
   const fonts = new Map<string, KitManifest["fonts"][number]>();

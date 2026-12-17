@@ -342,3 +342,83 @@ describe("check, approve, move to latest kit, download", () => {
     expect(Object.keys(zip.files)).toEqual(["Policy list.html"]);
   });
 });
+
+describe("final review fixes", () => {
+  it("does not send inlined font files back to the model with a change request (#1)", async () => {
+    kitId = (await importKit(app, user, sharedKitFiles({ "fonts/Inter-400.woff2": Buffer.alloc(60_000, 7), "widgets/NjChart/meta.json": JSON.stringify({ name: "NjChart", kind: "Chart" }) }))).id;
+    const llm = kitModel();
+    const chat = await readyToBuild(llm);
+    const first = await (await build(chat.id, "Policy list")).json();
+    expect(first.revision.html).toContain("data-nj-fonts");
+    const r = await build(chat.id, "Policy list", "bigger title");
+    expect(r.status, await r.clone().text()).toBe(200);
+    const sent = llm.calls.at(-1)!.map((m) => String(m.content)).join("\n");
+    expect(sent).toContain("bigger title");
+    expect(sent).not.toContain("data:font");
+  });
+
+  it("stops repairing when the next call would not fit the model's context, and keeps the failing version (#2)", async () => {
+    const huge = BAD_SCREEN.replace("<h1>x</h1>", `<h1>x</h1><!-- ${"x".repeat(30_000)} -->`);
+    const llm = kitModel({ screens: [huge, huge, huge] });
+    const chat = await readyToBuild(llm);
+    app.ctx.llmContext = (async () => 12_000) as never;
+    const before = llm.calls.length;
+    const r = await build(chat.id, "Policy list");
+    expect(r.status, await r.clone().text()).toBe(200);
+    const out = await r.json();
+    expect(llm.calls.length - before).toBe(1);
+    expect(out.revision.rules_ok).toBe(false);
+    expect(out.reply).toContain("context");
+  });
+
+  it("gives new chats the newest version of every layer, and offers a move when a parent changes (#4)", async () => {
+    const core = await importKit(app, user, sharedKitFiles({ "kit.json": JSON.stringify({ name: "Core", layer: "shared" }) }));
+    const appKit = await importKit(app, user, {
+      "kit.json": JSON.stringify({ name: "EVA", layer: "app", app: "eva", parents: ["Core"] }),
+      "tokens.json": JSON.stringify({ colors: [{ name: "accent", hex: "#00796B" }] }),
+    });
+    const chat = await kitChat(app, user, appKit.id);
+    const tokens = { ...(await import("./kits-helpers")).TOKENS, colors: [{ name: "primary", hex: "#0B4EA2", use: "" }, { name: "new", hex: "#123456", use: "" }] };
+    expect((await app.client.post(`/api/kits/${core.id}/versions`, { files: { "tokens.json": JSON.stringify(tokens) }, remove: [] }, bearer(user))).status).toBe(200);
+    expect((await chatOf(chat.id)).kit_newer).toBe(true);
+    const fresh = await kitChat(app, user, appKit.id);
+    const { kitOf } = await import("@/server/studio/kit-flow");
+    const { chats } = await import("@/server/db/schema");
+    const { eq } = await import("drizzle-orm");
+    const [row] = await app.ctx.db.select().from(chats).where(eq(chats.id, fresh.id));
+    expect((await kitOf(app.ctx, row)).tokens.colors.map((c) => c.hex)).toContain("#123456");
+    expect((await chatOf(fresh.id)).kit_newer).toBe(false);
+  });
+
+  it("re-checks on approval and un-approves screens that fail a newer kit (#5)", async () => {
+    const chat = await readyToBuild(kitModel());
+    const a = (await (await build(chat.id, "Policy list")).json()).revision.revision_uuid;
+    const b = (await (await build(chat.id, "Policy list", "again")).json()).revision.revision_uuid;
+    await approve(b);
+    const tokens = { ...(await import("./kits-helpers")).TOKENS };
+    tokens.colors = tokens.colors.filter((c) => c.name !== "text");
+    await app.client.post(`/api/kits/${kitId}/versions`, { files: { "tokens.json": JSON.stringify(tokens) }, remove: [] }, bearer(user));
+    expect((await app.client.post(`/api/chats/${chat.id}/kit/latest`, {}, bearer(user))).status).toBe(200);
+    const revs = (await chatOf(chat.id)).revisions as { revision_uuid: string; approved: boolean }[];
+    expect(revs.find((r) => r.revision_uuid === b)!.approved).toBe(false);
+    expect((await chatOf(chat.id)).stage).toBe("check");
+    expect((await approve(a)).status).toBe(422);
+  });
+
+  it("serves kit-chat screens with a policy that blocks every network call (#7)", async () => {
+    const chat = await readyToBuild(kitModel());
+    const rev = (await (await build(chat.id, "Policy list")).json()).revision;
+    const r = await app.client.get(rev.view_url, bearer(user));
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(r.headers.get("content-security-policy")).toContain("sandbox");
+  });
+
+  it("adds a kit reset so browser default fonts and link colours don't show (#8)", async () => {
+    const chat = await readyToBuild(kitModel());
+    const html = (await (await build(chat.id, "Policy list")).json()).revision.html as string;
+    expect(html).toContain("data-nj-reset");
+    expect(html).toMatch(/h1,h2,h3,h4,h5,h6[^{]*\{font:inherit\}/);
+    expect(html).toContain('font-family:"Inter"');
+  });
+});

@@ -10,6 +10,14 @@ export interface Declaration {
   where: string;
 }
 
+/** Character references in attribute values: &#35;f00 is #f00 to the browser. */
+const decode = (v: string) =>
+  v
+    .replace(/&#(\d+);?/g, (_m, n: string) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, n: string) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&");
+
 const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
 
 /** "a:b; c:d" → [[a,b],[c,d]] (keeps `;` inside url(...) and quotes intact enough for our use). */
@@ -62,10 +70,12 @@ export function declarations(html: string): Declaration[] {
   const noScripts = html.replace(/<script\b[\s\S]*?<\/script>/gi, "").replace(/<style\b[\s\S]*?<\/style>/gi, "");
   for (const m of noScripts.matchAll(/<[a-zA-Z][^>]*>/g)) {
     const tag = m[0];
-    const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-    if (style) for (const [prop, value] of splitDecls(style[1] ?? style[2] ?? "")) raw.push({ prop, value, where: `${tagLabel(tag)} style` });
-    for (const a of tag.matchAll(/\s(fill|stroke|stop-color|flood-color|lighting-color|color)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
-      raw.push({ prop: a[1].toLowerCase(), value: (a[2] ?? a[3] ?? "").trim(), where: `${tagLabel(tag)} ${a[1].toLowerCase()}` });
+    // Quoted or not: style="a:b", style='a:b' and style=a:b all style the element.
+    const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
+    if (style) for (const [prop, value] of splitDecls(decode(style[1] ?? style[2] ?? style[3] ?? ""))) raw.push({ prop, value, where: `${tagLabel(tag)} style` });
+    for (const a of tag.matchAll(/\s(fill|stroke|stop-color|flood-color|lighting-color|color|bgcolor|to|from|values)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) {
+      const prop = a[1].toLowerCase();
+      raw.push({ prop: prop === "bgcolor" ? "background-color" : ["to", "from", "values"].includes(prop) ? "fill" : prop, value: decode(a[2] ?? a[3] ?? a[4] ?? "").trim(), where: `${tagLabel(tag)} ${prop}` });
     }
   }
   const vars = new Map<string, string>();
@@ -76,5 +86,6 @@ export function declarations(html: string): Declaration[] {
       : value.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^)]*))?\)/g, (_m, name: string, fallback?: string) =>
           resolve(vars.get(name) ?? fallback ?? "", depth + 1),
         );
-  return raw.filter((d) => !d.prop.startsWith("--")).map((d) => ({ ...d, value: resolve(d.value) }));
+  // Custom properties are kept too: a colour set on one in any scope is on the page somewhere.
+  return raw.map((d) => (d.prop.startsWith("--") ? d : { ...d, value: resolve(d.value) }));
 }

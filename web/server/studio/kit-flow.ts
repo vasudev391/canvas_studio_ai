@@ -15,10 +15,10 @@ import type { ChatMessage, Usage } from "../llm/client";
 import { CONTINUE, JSON_REPAIR, extractHtml, extractJson, planText, type Plan } from "../llm/prompts";
 import { getProvider, type ProviderRow } from "../llm/providers";
 import { checkHtml, reportOk, type Report } from "../kits/checker";
-import { inlineFonts } from "../kits/fonts";
+import { addReset, inlineFonts, stripAdded } from "../kits/fonts";
 import { buildScreenPrompt, estimateTokens } from "../kits/prompt-build";
 import { SCREEN_PLAN_SYSTEM, repairPrompt } from "../kits/prompts";
-import { fileReader, resolvedFor } from "../kits/service";
+import { fileReader, latestLayers, resolvedFor } from "../kits/service";
 import { checkHtml as structureProblems } from "./checks";
 import { revisionJson } from "./json";
 import type { NewWidget, ResolvedKit, ScreenPlan, ScreenPlanItem } from "../kits/types";
@@ -35,7 +35,7 @@ export async function ownKitChat(ctx: Ctx, user: Pick<User, "id">, chatId: strin
   return chat;
 }
 
-export const kitOf = (ctx: Ctx, chat: Chat) => resolvedFor(ctx, chat.kit_id!, chat.kit_version!);
+export const kitOf = (ctx: Ctx, chat: Chat) => resolvedFor(ctx, chat.kit_id!, chat.kit_version!, chat.kit_layers);
 
 const setStage = (ctx: Ctx, chat: Chat, stage: string) => ctx.db.update(chats).set({ stage, updated_at: ctx.now() }).where(eq(chats.id, chat.id));
 
@@ -248,7 +248,7 @@ export async function buildScreen(ctx: Ctx, user: User, chatId: string, body: { 
     newWidgets: current.plan.new_widgets,
     requirement,
     answers,
-    previousHtml: previous && body.change.trim() ? htmlFiles.read(previous) : undefined,
+    previousHtml: previous && body.change.trim() ? stripAdded(htmlFiles.read(previous) ?? "") : undefined,
     change: body.change.trim() || undefined,
     contextTokens: window,
   });
@@ -263,17 +263,24 @@ export async function buildScreen(ctx: Ctx, user: User, chatId: string, body: { 
   let report: Report;
   let html: string | null;
   let repairs = 0;
+  let noRoom = false;
   try {
     [answer, usage] = await askHtml(ctx, provider, msgs, maxTokens);
     [html] = extractHtml(answer);
     report = fullReport(html, kit, approvedNew);
     while (!reportOk(report) && repairs < MAX_REPAIRS) {
-      repairs++;
       const fix = repairPrompt(report, kit);
+      // Each repair carries the last answer: stop when the next call would not fit the context.
+      const room = window - estimateTokens([...msgs, { content: answer }, fix].map((m) => String(m.content)).join("")) - 512;
+      if (room < 1024) {
+        noRoom = true;
+        break;
+      }
+      repairs++;
       msgs.push({ role: "assistant", content: answer }, fix);
       const t = performance.now();
       try {
-        [answer, usage] = await askHtml(ctx, provider, msgs, maxTokens);
+        [answer, usage] = await askHtml(ctx, provider, msgs, Math.min(maxTokens, room));
       } catch (e) {
         await limits.record(ctx, user, { ...base, kind: "repair", success: false, error: errText(e), seconds: (performance.now() - t) / 1000 });
         throw e;
@@ -293,7 +300,7 @@ export async function buildScreen(ctx: Ctx, user: User, chatId: string, body: { 
   const ok = reportOk(report);
   let revision: typeof revisions.$inferSelect | undefined;
   if (html) {
-    const final = ok ? inlineFonts(html, kit, read) : html;
+    const final = addReset(ok ? inlineFonts(html, kit, read) : html, kit);
     const [{ n }] = await ctx.db.select({ n: count() }).from(revisions).where(and(eq(revisions.chat_id, chat.id), eq(revisions.screen, screen.name)));
     const file = htmlFiles.save(ctx.settings, chat, final);
     revision = await insertRow(ctx.db, revisions, {
@@ -315,7 +322,7 @@ export async function buildScreen(ctx: Ctx, user: User, chatId: string, body: { 
     ? "The model didn't send an HTML page. Try again."
     : ok
       ? `${screen.name} ${revision!.label} is ready${repairs ? ` (fixed after ${repairs} repair${repairs === 1 ? "" : "s"})` : ""}. Every value is from the kit.`
-      : `${screen.name} ${revision!.label} failed the kit rules after ${repairs} repairs: ${fails.slice(0, 3).map((f) => f.detail).join("; ")}. Ask for a change to fix it.`;
+      : `${screen.name} ${revision!.label} failed the kit rules after ${repairs} repair${repairs === 1 ? "" : "s"}${noRoom ? " (the next repair would not fit the model's context)" : ""}: ${fails.slice(0, 3).map((f) => f.detail).join("; ")}. Ask for a change to fix it.`;
   await insertRow(ctx.db, messages, { chat_id: chat.id, sender: "ai", text: reply, revision_id: revision?.id ?? null, error: html ? "" : "no html", created_at: ctx.now() });
   await setStage(ctx, chat, "check");
   await limits.record(ctx, user, { ...base, kind: "generate", success: Boolean(html), error: html ? "" : "No HTML in the answer", seconds: took });
@@ -333,7 +340,8 @@ async function revisionOf(ctx: Ctx, revisionId: string): Promise<Revision> {
 async function recheck(ctx: Ctx, chat: Chat, rev: Revision, kit: ResolvedKit): Promise<{ report: Report; rules_ok: boolean }> {
   const current = await currentScreenPlan(ctx, chat);
   const approvedNew = (current?.plan.new_widgets ?? []).filter((n) => n.status === "approved").map((n) => n.name);
-  const report = fullReport(htmlFiles.read(rev), kit, approvedNew);
+  const html = htmlFiles.read(rev);
+  const report = fullReport(html === null ? null : stripAdded(html), kit, approvedNew);
   return { report, rules_ok: reportOk(report) };
 }
 
@@ -362,7 +370,10 @@ export async function approveRevision(ctx: Ctx, user: User, revisionId: string) 
     if (e instanceof HttpError && e.status === 409) throw e;
     throw new HttpError(404, "That screen wasn't found.");
   }
-  if (!rev.rules_ok) throw new HttpError(422, "This screen failed the rules and can't be approved.");
+  // Checked again against the kit the chat follows now: it may have moved since this version was built.
+  const out = await recheck(ctx, chat, rev, await kitOf(ctx, chat));
+  await ctx.db.update(revisions).set({ report_json: out.report as unknown as Record<string, unknown>[], rules_ok: out.rules_ok }).where(eq(revisions.id, rev.id));
+  if (!out.rules_ok) throw new HttpError(422, "This screen failed the rules and can't be approved.");
   const now = ctx.now();
   await ctx.db.update(revisions).set({ approved_at: null }).where(and(eq(revisions.chat_id, chat.id), eq(revisions.screen, rev.screen!)));
   await ctx.db.update(revisions).set({ approved_at: now }).where(eq(revisions.id, rev.id));
@@ -379,8 +390,9 @@ export async function moveToLatest(ctx: Ctx, user: User, chatId: string) {
   const chat = await ownKitChat(ctx, user, chatId);
   const [k] = await ctx.db.select().from(kits).where(eq(kits.id, chat.kit_id!));
   if (!k || k.deleted_at) throw new HttpError(409, "This kit was deleted, so there is no newer version.");
-  await ctx.db.update(chats).set({ kit_version: k.latest_version, updated_at: ctx.now() }).where(eq(chats.id, chat.id));
-  const moved = { ...chat, kit_version: k.latest_version };
+  const layers = await latestLayers(ctx, k.id);
+  await ctx.db.update(chats).set({ kit_version: k.latest_version, kit_layers: layers, updated_at: ctx.now() }).where(eq(chats.id, chat.id));
+  const moved = { ...chat, kit_version: k.latest_version, kit_layers: layers };
   const kit = await kitOf(ctx, moved);
   const all = await ctx.db.select().from(revisions).where(eq(revisions.chat_id, chat.id)).orderBy(desc(revisions.created_at), desc(revisions.id));
   const latest = new Map<string, Revision>();
@@ -395,5 +407,13 @@ export async function moveToLatest(ctx: Ctx, user: User, chatId: string) {
     await ctx.db.update(revisions).set({ report_json: out.report as unknown as Record<string, unknown>[], rules_ok: out.rules_ok }).where(eq(revisions.id, r.id));
     screens.push({ screen: name, revision_id: r.id, ...out });
   }
-  return { kit_version: k.latest_version, screens };
+  // A signed-off version that fails the new kit is no longer signed off.
+  let unapproved = 0;
+  for (const r of all.filter((x) => x.approved_at)) {
+    const out = await recheck(ctx, moved, r, kit);
+    await ctx.db.update(revisions).set({ report_json: out.report as unknown as Record<string, unknown>[], rules_ok: out.rules_ok, ...(out.rules_ok ? {} : { approved_at: null }) }).where(eq(revisions.id, r.id));
+    if (!out.rules_ok) unapproved++;
+  }
+  if (unapproved && chat.stage === "approved") await setStage(ctx, chat, "check");
+  return { kit_version: k.latest_version, screens, unapproved };
 }

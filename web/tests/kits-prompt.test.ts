@@ -82,3 +82,10 @@ describe("repairPrompt", () => {
     expect(text).toContain("primary #0B4EA2");
   });
 });
+
+describe("layer names (final review #9)", () => {
+  it("names the layer each kit widget comes from", () => {
+    const text = buildScreenPrompt(args).map((m) => String(m.content)).join("\n");
+    expect(text).toContain("NjButton (Widget, shared layer)");
+  });
+});
