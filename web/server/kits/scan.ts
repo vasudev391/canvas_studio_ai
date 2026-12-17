@@ -111,7 +111,8 @@ export function scanLayer(files: ScannedFile[]): { tokens: Tokens; widgets: Widg
   for (const f of dart) {
     for (const m of f.text.matchAll(WIDGET_CLASS)) {
       const name = m[1];
-      if (name.startsWith("_") || widgetSources[name]) continue;
+      // Screens are not common widgets: *Screen / *Page classes, or files under screens/ or pages/.
+      if (name.startsWith("_") || widgetSources[name] || /(Screen|Page)$/.test(name) || /\/(screens|pages|views)\//.test(f.name)) continue;
       // The State class holds the build method of a StatefulWidget.
       widgetSources[name] = classSource(f.text, name) + (classSource(f.text, `_${name}State`) ? "\n" + classSource(f.text, `_${name}State`) : "");
       widgets.push({ name, kind: kindOf(name), when_to_use: "", options: {}, required: [], layer: "shared", source: f.name });
