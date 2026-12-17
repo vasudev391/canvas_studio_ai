@@ -27,7 +27,8 @@ export const settingsSchema = z.object({
   LLM_API_URL: z.string().default(""),
   LLM_MODEL: z.string().default(""),
   LLM_API_KEY: z.string().default(""),
-  LLM_READS_IMAGES: bool.default(true),
+  // Off by default: most Qwen models (e.g. Qwen3-32B) are text-only and reject screenshots.
+  LLM_READS_IMAGES: bool.default(false),
 
   SMTP_HOST: z.string().default(""),
   SMTP_PORT: z.coerce.number().int().default(587),
