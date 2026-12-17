@@ -3,11 +3,11 @@
  * requirement → analysis (plan-ui) → screen plan → build one screen at a time → check → approve.
  * Chats without a kit never come here; they use generate() as before.
  */
-import { and, count, desc, eq } from "drizzle-orm";
-import { ownChat } from "../collab/access";
+import { and, count, desc, eq, isNotNull } from "drizzle-orm";
+import { chatAccess, ownChat } from "../collab/access";
 import type { Ctx } from "../context";
 import { insertRow } from "../db/rows";
-import { attachments, chats, messages, revisions, type Chat, type User } from "../db/schema";
+import { attachments, chats, kits, messages, revisions, type Chat, type User } from "../db/schema";
 import * as htmlFiles from "../files/html";
 import { HttpError } from "../errors";
 import * as limits from "../limits";
@@ -320,4 +320,80 @@ export async function buildScreen(ctx: Ctx, user: User, chatId: string, body: { 
   await setStage(ctx, chat, "check");
   await limits.record(ctx, user, { ...base, kind: "generate", success: Boolean(html), error: html ? "" : "No HTML in the answer", seconds: took });
   return { reply, revision: revision ? revisionJson(revision) : null };
+}
+
+type Revision = typeof revisions.$inferSelect;
+
+async function revisionOf(ctx: Ctx, revisionId: string): Promise<Revision> {
+  const [rev] = await ctx.db.select().from(revisions).where(eq(revisions.id, revisionId));
+  if (!rev || !rev.screen) throw new HttpError(404, "That screen wasn't found.");
+  return rev;
+}
+
+async function recheck(ctx: Ctx, chat: Chat, rev: Revision, kit: ResolvedKit): Promise<{ report: Report; rules_ok: boolean }> {
+  const current = await currentScreenPlan(ctx, chat);
+  const approvedNew = (current?.plan.new_widgets ?? []).filter((n) => n.status === "approved").map((n) => n.name);
+  const report = fullReport(htmlFiles.read(rev), kit, approvedNew);
+  return { report, rules_ok: reportOk(report) };
+}
+
+/** Runs the checker again on one screen version, against the chat's pinned kit. Anyone who can see the chat may; only the owner's call is saved. */
+export async function checkRevision(ctx: Ctx, user: User, revisionId: string) {
+  const rev = await revisionOf(ctx, revisionId);
+  let chat: Chat, perm: string;
+  try {
+    [chat, perm] = await chatAccess(ctx, user, rev.chat_id);
+  } catch {
+    throw new HttpError(404, "That screen wasn't found.");
+  }
+  if (!chat.kit_id || !chat.kit_version) throw new HttpError(409, "This chat has no kit.");
+  const out = await recheck(ctx, chat, rev, await kitOf(ctx, chat));
+  if (perm === "owner") await ctx.db.update(revisions).set({ report_json: out.report as unknown as Record<string, unknown>[], rules_ok: out.rules_ok }).where(eq(revisions.id, rev.id));
+  return out;
+}
+
+/** The owner signs off one screen version. One approved version per screen; the chat is approved once every planned screen has one. */
+export async function approveRevision(ctx: Ctx, user: User, revisionId: string) {
+  const rev = await revisionOf(ctx, revisionId);
+  let chat: Chat;
+  try {
+    chat = await ownKitChat(ctx, user, rev.chat_id);
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 409) throw e;
+    throw new HttpError(404, "That screen wasn't found.");
+  }
+  if (!rev.rules_ok) throw new HttpError(422, "This screen failed the rules and can't be approved.");
+  const now = ctx.now();
+  await ctx.db.update(revisions).set({ approved_at: null }).where(and(eq(revisions.chat_id, chat.id), eq(revisions.screen, rev.screen!)));
+  await ctx.db.update(revisions).set({ approved_at: now }).where(eq(revisions.id, rev.id));
+  const current = await currentScreenPlan(ctx, chat);
+  const approved = await ctx.db.select({ screen: revisions.screen }).from(revisions).where(and(eq(revisions.chat_id, chat.id), isNotNull(revisions.approved_at)));
+  const done = new Set(approved.map((a) => a.screen));
+  if (current && current.plan.screens.every((x) => done.has(x.name))) await setStage(ctx, chat, "approved");
+  const [fresh] = await ctx.db.select().from(revisions).where(eq(revisions.id, rev.id));
+  return revisionJson(fresh);
+}
+
+/** Pins the chat to its kit's newest version and re-checks the latest version of each screen against it. */
+export async function moveToLatest(ctx: Ctx, user: User, chatId: string) {
+  const chat = await ownKitChat(ctx, user, chatId);
+  const [k] = await ctx.db.select().from(kits).where(eq(kits.id, chat.kit_id!));
+  if (!k || k.deleted_at) throw new HttpError(409, "This kit was deleted, so there is no newer version.");
+  await ctx.db.update(chats).set({ kit_version: k.latest_version, updated_at: ctx.now() }).where(eq(chats.id, chat.id));
+  const moved = { ...chat, kit_version: k.latest_version };
+  const kit = await kitOf(ctx, moved);
+  const all = await ctx.db.select().from(revisions).where(eq(revisions.chat_id, chat.id)).orderBy(desc(revisions.created_at), desc(revisions.id));
+  const latest = new Map<string, Revision>();
+  for (const r of all) if (r.screen && !latest.has(r.screen)) latest.set(r.screen, r);
+  const current = await currentScreenPlan(ctx, chat);
+  const order = (current?.plan.screens ?? []).map((x) => x.name);
+  const screens = [];
+  for (const name of [...order, ...[...latest.keys()].filter((n) => !order.includes(n))]) {
+    const r = latest.get(name);
+    if (!r) continue;
+    const out = await recheck(ctx, moved, r, kit);
+    await ctx.db.update(revisions).set({ report_json: out.report as unknown as Record<string, unknown>[], rules_ok: out.rules_ok }).where(eq(revisions.id, r.id));
+    screens.push({ screen: name, revision_id: r.id, ...out });
+  }
+  return { kit_version: k.latest_version, screens };
 }

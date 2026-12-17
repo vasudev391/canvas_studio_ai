@@ -72,6 +72,16 @@ export async function chatZip(ctx: Ctx, user: User, chatId: string, ip = ""): Pr
   if (!revs.length) throw new HttpError(404, "This chat has no screens yet.");
   const name = slug(chat.title);
   const zip = new JSZip();
+  if (chat.kit_id) {
+    // Kit chats: only the signed-off version of each screen, named by screen.
+    const approved = revs.filter((r) => r.approved_at && r.screen);
+    if (!approved.length) throw new HttpError(404, "No screen is approved yet.");
+    for (const r of approved) {
+      const b = htmlFiles.bytes(r);
+      if (b) zip.file(`${r.screen!.replace(/[\\/:*?"<>|]+/g, "-").slice(0, 80)}.html`, b);
+    }
+    return { body: await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }), name: `${name}.zip` };
+  }
   for (const r of revs) {
     const b = htmlFiles.bytes(r);
     if (b) zip.file(`${name}-${r.label}.html`, b); // a file that has gone is left out, not a failed download

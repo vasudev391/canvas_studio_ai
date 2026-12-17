@@ -248,3 +248,97 @@ describe("building one screen at a time", () => {
     expect((await build(chat.id, "Settings")).status).toBe(422);
   });
 });
+
+/** Builds both plan screens cleanly and returns their revision ids. */
+async function builtBoth(llm = kitModel()) {
+  const chat = await readyToBuild(llm);
+  const a = await (await build(chat.id, "Policy list")).json();
+  const b = await (await build(chat.id, "Policy detail")).json();
+  return { chat, list: a.revision.revision_uuid as string, detail: b.revision.revision_uuid as string };
+}
+const approve = (revId: string, token = user) => app.client.post(`/api/revisions/${revId}/approve`, {}, bearer(token));
+const chatOf = async (id: string) => (await app.client.get(`/api/chats/${id}`, bearer(user))).json();
+
+describe("check, approve, move to latest kit, download", () => {
+  it("approves a passing screen; the chat is approved once every screen is", async () => {
+    const { chat, list, detail } = await builtBoth();
+    const r = await approve(list);
+    expect(r.status, await r.clone().text()).toBe(200);
+    expect((await r.json()).approved).toBe(true);
+    expect((await chatOf(chat.id)).stage).toBe("check");
+    await approve(detail);
+    expect((await chatOf(chat.id)).stage).toBe("approved");
+  });
+
+  it("keeps one approved version per screen", async () => {
+    const chat = await readyToBuild(kitModel());
+    const a = (await (await build(chat.id, "Policy list")).json()).revision.revision_uuid;
+    const b = (await (await build(chat.id, "Policy list", "bigger title")).json()).revision.revision_uuid;
+    await approve(a);
+    await approve(b);
+    const revs = (await chatOf(chat.id)).revisions as { revision_uuid: string; approved: boolean }[];
+    expect(revs.find((r) => r.revision_uuid === a)!.approved).toBe(false);
+    expect(revs.find((r) => r.revision_uuid === b)!.approved).toBe(true);
+  });
+
+  it("refuses to approve a screen that failed the rules", async () => {
+    const chat = await readyToBuild(kitModel({ screens: [BAD_SCREEN, BAD_SCREEN, BAD_SCREEN] }));
+    const rev = (await (await build(chat.id, "Policy list")).json()).revision.revision_uuid;
+    const r = await approve(rev);
+    expect(r.status).toBe(422);
+    expect((await r.json()).detail).toContain("failed the rules");
+  });
+
+  it("lets only the owner approve a screen", async () => {
+    const { chat, list } = await builtBoth();
+    await third(app);
+    const other = await app.token(THIRD, THIRD_PW);
+    await app.client.post(`/api/chats/${chat.id}/shares`, { email: THIRD, permission: "comment" }, bearer(user));
+    expect((await approve(list, other)).status).toBe(404);
+  });
+
+  it("re-checks a screen for anyone who can see the chat", async () => {
+    const { chat, list } = await builtBoth();
+    await third(app);
+    const other = await app.token(THIRD, THIRD_PW);
+    await app.client.post(`/api/chats/${chat.id}/shares`, { email: THIRD, permission: "view" }, bearer(user));
+    const r = await app.client.post(`/api/revisions/${list}/check`, {}, bearer(other));
+    expect(r.status, await r.clone().text()).toBe(200);
+    expect((await r.json()).rules_ok).toBe(true);
+  });
+
+  it("stays on its kit version until moved to the latest, which re-checks the screens", async () => {
+    const { chat } = await builtBoth();
+    const tokens = { ...(await import("./kits-helpers")).TOKENS };
+    tokens.colors = tokens.colors.filter((c) => c.name !== "text");
+    const v2 = await app.client.post(`/api/kits/${kitId}/versions`, { files: { "tokens.json": JSON.stringify(tokens) }, remove: [] }, bearer(user));
+    expect(v2.status, await v2.clone().text()).toBe(200);
+    expect(await chatOf(chat.id)).toMatchObject({ kit_version: 1, kit_latest: 2 });
+    expect((await build(chat.id, "Policy list", "again")).status).toBe(200);
+    const m = await app.client.post(`/api/chats/${chat.id}/kit/latest`, {}, bearer(user));
+    expect(m.status, await m.clone().text()).toBe(200);
+    const out = await m.json();
+    expect(out.kit_version).toBe(2);
+    expect(out.screens.map((x: { rules_ok: boolean }) => x.rules_ok)).toEqual([false, false]);
+    expect(JSON.stringify(out.screens[0].report)).toContain("#1A1A1A");
+  });
+
+  it("keeps building on a deleted kit, which leaves the kit list", async () => {
+    const { chat } = await builtBoth();
+    expect((await app.client.delete(`/api/kits/${kitId}`, bearer(user))).status).toBe(204);
+    expect((await build(chat.id, "Policy list", "again")).status).toBe(200);
+    const list = await (await app.client.get("/api/kits", bearer(user))).json();
+    expect(JSON.stringify(list)).not.toContain(kitId);
+    expect((await chatOf(chat.id)).kit_removed).toBe(true);
+  });
+
+  it("downloads only the approved screens, named by screen", async () => {
+    const { chat, list } = await builtBoth();
+    await approve(list);
+    const r = await app.client.get(`/api/chats/${chat.id}/download`, bearer(user));
+    expect(r.status).toBe(200);
+    const JSZip = (await import("jszip")).default;
+    const zip = await JSZip.loadAsync(Buffer.from(await r.arrayBuffer()));
+    expect(Object.keys(zip.files)).toEqual(["Policy list.html"]);
+  });
+});
