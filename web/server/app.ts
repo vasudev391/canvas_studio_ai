@@ -3,7 +3,7 @@ import { loadSettings, type Settings } from "./config";
 import type { Ctx } from "./context";
 import { openDatabase } from "./db/client";
 import { stamp } from "./db/clock";
-import { makeComplete, makeProbe } from "./llm/client";
+import { makeComplete, makeContext, makeProbe } from "./llm/client";
 import { keySecret } from "./llm/secrets";
 import { seed } from "./seed";
 
@@ -17,6 +17,7 @@ export async function createCtx(settings: Settings, now: () => Date = () => new 
     close,
     llm: makeComplete(keySecret(settings)),
     llmProbe: makeProbe(keySecret(settings)),
+    llmContext: makeContext(keySecret(settings)),
   };
   await seed(ctx);
   return ctx;

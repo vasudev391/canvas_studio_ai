@@ -29,6 +29,52 @@ Answer ONLY with JSON in this shape:
 Ask 3 to 6 questions about things the request leaves open: platform, navigation, which data to show, empty/error states, branding.
 Give each question 2 to 4 short options. Use at most 8 screens. Never invent client names or personal data.`;
 
+/** JSON Schemas for structured outputs: vLLM then only lets the model write JSON of this shape. */
+const text = { type: "string" };
+export const PLAN_SCHEMA = {
+  name: "design_plan",
+  schema: {
+    type: "object",
+    properties: {
+      summary: text,
+      from_images: text,
+      screens: { type: "array", maxItems: 8, items: { type: "object", properties: { name: text, purpose: text }, required: ["name", "purpose"] } },
+      approach: text,
+      questions: {
+        type: "array",
+        maxItems: 6,
+        items: { type: "object", properties: { question: text, options: { type: "array", maxItems: 4, items: text } }, required: ["question", "options"] },
+      },
+    },
+    required: ["summary", "from_images", "screens", "approach", "questions"],
+  },
+};
+export const SRS_SCHEMA = {
+  name: "screen_list",
+  schema: {
+    type: "object",
+    properties: {
+      summary: text,
+      screens: {
+        type: "array",
+        maxItems: 12,
+        items: { type: "object", properties: { code: text, name: text, summary: text, refs: text }, required: ["code", "name", "summary", "refs"] },
+      },
+      questions: { type: "array", maxItems: 5, items: text },
+    },
+    required: ["summary", "screens", "questions"],
+  },
+};
+
+/** Sent back once when an answer can't be used, so the model can fix it. */
+export const JSON_REPAIR = "That answer wasn't valid JSON in the shape asked for. Answer again with only the JSON object, nothing before or after it.";
+export const htmlRepair = (problems: string[]) =>
+  "Your HTML has these problems:\n" +
+  problems.map((p) => `- ${p}`).join("\n") +
+  "\nSend the whole corrected HTML document again in one ```html code block, with 1–3 sentences before it saying what you built.";
+export const CONTINUE =
+  "You stopped before finishing. Continue exactly where you stopped: don't repeat anything, don't start a new code block, and close the code block when the document ends.";
+
 type J = Record<string, unknown>;
 const s = (v: unknown, n = 2000) => String(v ?? "").slice(0, n);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);

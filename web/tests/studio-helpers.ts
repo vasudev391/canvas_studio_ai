@@ -3,28 +3,36 @@ import { expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { hashPassword } from "@/server/auth/passwords";
 import { users } from "@/server/db/schema";
-import type { ChatMessage, Provider } from "@/server/llm/client";
+import type { ChatMessage, LlmOptions, Provider, Usage } from "@/server/llm/client";
 import { bearer, type TestApp } from "./helpers";
 import { insertRow } from "@/server/db/rows";
 
 export const HTML_ANSWER = "Built a login screen.\n```html\n<!DOCTYPE html><html><body><h1>Login</h1></body></html>\n```";
 
+/** A scripted answer: its text, and optionally why it stopped ("length": cut off). */
+export type FakeAnswer = string | { text: string; finish_reason?: string };
+
 export interface FakeLlm {
-  (provider: Provider, messages: ChatMessage[], temperature: number): Promise<[string, { prompt_tokens: number; completion_tokens: number }]>;
+  (provider: Provider, messages: ChatMessage[], options: LlmOptions): Promise<[string, Usage]>;
   calls: ChatMessage[][];
+  options: LlmOptions[];
 }
 
 /** Answers with each item of `answers` in turn (the last one repeats), or throws when `fail`. */
-export function fakeLlm(answers: string | string[] = HTML_ANSWER, fail = false): FakeLlm {
+export function fakeLlm(answers: FakeAnswer | FakeAnswer[] = HTML_ANSWER, fail = false): FakeLlm {
   const queue = Array.isArray(answers) ? [...answers] : [answers];
   const calls: ChatMessage[][] = [];
-  const fn = async (_p: Provider, messages: ChatMessage[]): Promise<[string, { prompt_tokens: number; completion_tokens: number }]> => {
+  const options: LlmOptions[] = [];
+  const fn = async (_p: Provider, messages: ChatMessage[], o: LlmOptions): Promise<[string, Usage]> => {
     calls.push(messages);
+    options.push(o);
     if (fail) throw new Error("model server is down");
-    const answer = queue.length > 1 ? queue.shift()! : queue[0];
-    return [answer, { prompt_tokens: 10, completion_tokens: 20 }];
+    const next = queue.length > 1 ? queue.shift()! : queue[0];
+    const { text, finish_reason = "stop" } = typeof next === "string" ? { text: next } : next;
+    o?.onText?.(text);
+    return [text, { prompt_tokens: 10, completion_tokens: 20, finish_reason }];
   };
-  return Object.assign(fn, { calls });
+  return Object.assign(fn, { calls, options });
 }
 
 export async function provider(app: TestApp, adminToken: string): Promise<string> {
