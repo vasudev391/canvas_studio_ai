@@ -1,6 +1,6 @@
 # The Intermediate: rules-only screen prototypes — design
 
-Date: 2026-12-16 · Status: draft for the lead's approval
+Date: 2026-12-16 · Status: approved by the lead in chat (17 Dec, "Go ahead")
 
 ## Why
 
