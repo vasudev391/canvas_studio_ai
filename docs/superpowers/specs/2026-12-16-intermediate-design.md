@@ -220,8 +220,8 @@ nothing is overwritten.
 | 1 | Requirement | User uploads SRS / BRD, screenshots, notes; picks a kit. | "Continue" |
 | 2 | Analysis | Model lists screens, fields, actions, and questions (today's plan step, `PLAN_SYSTEM`). | User answers questions, approves |
 | 3 | Screen plan | Per screen, the model lists which kit widgets and patterns it will use, and any **new widgets** it needs (name, why, which tokens). Checked: every named widget exists in the kit or is listed as new. | User approves screen plan and each new widget (or rejects a new widget, which sends the model back to use kit widgets) |
-| 4 | Build | Model writes the HTML per the approved screen plan. Checker runs; failures go back to the model (≤2 retries). | — (goes straight to 5) |
-| 5 | Check | User sees the preview and the rule report. Can ask for changes (back to 4, new version) or approve the version. | User approves version (only if the report has no failures) |
+| 4 | Build | Model writes the HTML per the approved screen plan, **one call and one file per screen**. Checker runs; failures go back to the model (≤2 retries). | — (goes straight to 5) |
+| 5 | Check | Per screen: user sees the preview and the rule report. Can ask for changes to that screen (back to 4 for it, new version) or approve it. | User approves each screen's version (only if its report has no failures) |
 
 Stage 4 prompt contents, in order: system rules (today's `SYSTEM`, made stricter), full
 `tokens.json`, `rules.md`, `meta.json` of every kit widget (so it knows what exists), and the
@@ -262,6 +262,11 @@ cannot approve it.
 - **Only kit chats are strict** (17 Dec). The 5-stage workflow and the checker apply when a
   chat picks a kit. A chat without a kit works as today (quick mode, no checker, no stages).
   Old Styles and scanned projects without a kit stay in quick mode.
+- **One HTML file per screen** (17 Dec). In a kit chat, each screen from the approved screen
+  plan is built by its own model call, checked on its own, versioned on its own (A, B, C per
+  screen) and approved on its own. A failing screen does not block the others. The chat is
+  done when every screen has an approved version. Download gives all approved screens as a
+  zip. Quick-mode chats keep one file per version as today.
 
 ## Our calls (made in writing this up; the lead can change them)
 
@@ -282,7 +287,8 @@ cannot approve it.
   under `STORAGE_DIR/kits/<kit_id>/<version>/`, served only to people who can see the kit.
 - `chats` gain `kit_id`, `kit_version`, and a `stage` (requirement · analysis · screen_plan ·
   build · check · approved).
-- `revisions` gain `report_json` and `rules_ok`.
+- `revisions` gain `screen` (screen name from the plan, null in quick mode), `report_json`,
+  `rules_ok` and `approved_at`; labels count per screen.
 - Messages gain a `screen_plan_json` like today's `plan_json`.
 - Routes: kits CRUD + import/export zip + "make kit from project scan"; `POST /api/screen-plan`,
   `POST /api/screen-plan/{id}/approve`; `POST /api/revisions/{id}/check`;
