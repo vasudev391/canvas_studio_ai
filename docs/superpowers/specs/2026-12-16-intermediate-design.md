@@ -114,6 +114,31 @@ kit they used.
 (`styles`, `design_profiles`). A kit replaces both as the thing a chat follows. Existing
 Styles keep working as "kits with tokens only" (no rules, no widget HTML) so nothing breaks.
 
+## Monorepo: layered kits
+
+NJ's Flutter code is a monorepo: several packages split by function (modules), shared
+common widgets, and **3 apps**, each of which adds or replaces some common widgets.
+So one app's kit is not one folder of code; it is layers:
+
+```
+shared kit      common widgets/tokens used by every app   (e.g. packages/core_ui)
+  └ module kits widgets that live inside a feature module (e.g. modules/insurance/widgets)
+      └ app kit the app's own widgets and overrides       (app_a, app_b, app_c)
+```
+
+- Stage 0 finds the layers itself: every folder with its own `pubspec.yaml` is a package,
+  and `path:` dependencies between them show which app uses which modules and shared
+  packages. The user confirms the map (which package is shared, module, app).
+- Each layer is its own kit bundle with its own versions. An app's **resolved kit** =
+  shared + the modules that app depends on + the app layer. When two layers define the same
+  token or widget name, the nearer layer wins (app over module over shared), and the kit
+  editor shows the override.
+- A chat picks an **app** (and optionally a module); the Intermediate builds the prompt and
+  runs the checker against that app's resolved kit only. Widgets from another app's layer
+  are not allowed.
+- Every widget's `meta.json` records its layer and source path, so the report can say
+  "NjPolicyCard (insurance module)".
+
 ## Stage 0: make the kit from code
 
 Done once per app (and again when the app's common code changes). Owner: the kit owner.
@@ -124,7 +149,8 @@ Done once per app (and again when the app's common code changes). Owner: the kit
 | 0.2 Scan | Code scan finds colour constants, theme, text styles (size, weight, family), spacing, radius, shadows, and every public widget class with its source file and use count (`scan.ts`, extended). Output: draft `tokens.json` and a widget list. | no |
 | 0.3 Tokens | One model call reads the colour/constant/theme files and the draft tokens, and names each value's use ("primary: buttons, links"), merges duplicates, and flags hard-coded values. Prompt K1. | yes |
 | 0.4 Widgets | One model call **per common widget** (small prompts): reads `widget.dart` + `tokens.json`, writes `meta.json` and `widget.html`. Each `widget.html` goes through the same checker as screens, with the same repair loop. Prompt K2. | yes |
-| 0.5 Rules & patterns | One model call reads the tokens, the widget list and the screenshots, and drafts `rules.md` and a list of patterns with their HTML. Prompt K3. | yes |
+| 0.45 Screens | Code scan finds every screen (classes named `*Screen`/`*Page`, or used as routes) in each app and module, and reads which kit widgets each screen's `build` uses and in what order (top bar, filters, list, form, bottom actions, dialogs, sheets). Then one small model call **per screen** (prompt K4) summarises its layout as a short structure. | scan + yes |
+| 0.5 Rules & patterns | Screen structures are grouped in code (same widget sequence = same pattern) and counted. One model call per app reads the tokens, the widget list, the pattern groups with counts and the screenshots, and drafts `rules.md` and `patterns/` (each with example screens). A pattern used on many screens becomes a rule ("list screens use SearchBar + FilterChips + NjCard list"). Prompt K3. | yes |
 | 0.6 Review | Kit editor shows every token, every widget's HTML preview next to its screenshot if any, and the draft rules. The person fixes, deletes or accepts. **Publish** makes version 1. Nothing is usable before this. | no |
 
 The prompts (the builder may tune wording; the shape of each answer is fixed):
@@ -156,6 +182,19 @@ Answer with two parts:
    colours, fonts, sizes, weights, spacing, radius and shadows.
 No external assets. If the widget uses a value not in the allowed list,
 use the nearest allowed value and say which in a "deviations" field of the JSON.
+```
+
+**K4 · one screen** (sent once per screen; code-found widget list attached)
+```
+You are reading one screen of a Flutter app. Kit widgets available: <names>.
+Screen source: <screen.dart>   Widgets found by scan, in order: <list>
+Answer ONLY with JSON:
+{"screen":"<ClassName>","app":"","module":"","purpose":"one line",
+ "structure":["AppBar: NjAppBar(title, back)","Filter: NjSearchBar + NjChipRow",
+   "Body: list of NjPolicyCard","Bottom: NjPrimaryButton full width"],
+ "dialogs":["NjConfirmDialog on delete"],"states":["empty: NjEmptyState","loading: NjLoader"],
+ "off_kit":["raw Container with Color(0xFF..) at line 88"]}
+Use only widget names from the kit or the screen source. Do not guess what you can't see.
 ```
 
 **K3 · rules and patterns**
