@@ -257,6 +257,12 @@ document. At most 2 retries. If it still fails, the version is saved with its re
 marked **"rules failed"**; the user sees exactly what failed and can ask for changes, but
 cannot approve it.
 
+## Decided by the lead
+
+- **Only kit chats are strict** (17 Dec). The 5-stage workflow and the checker apply when a
+  chat picks a kit. A chat without a kit works as today (quick mode, no checker, no stages).
+  Old Styles and scanned projects without a kit stay in quick mode.
+
 ## Our calls (made in writing this up; the lead can change them)
 
 - **Sign-off:** only the chat owner approves stages and versions. Comment and view grantees
