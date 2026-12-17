@@ -24,7 +24,7 @@ const noSubscribe = () => () => {};
 /** Home (layout C1, "Grid"): the request box, examples in a grid, recent chats and projects. */
 export function Home() {
   const router = useRouter();
-  const { me, providers, chats: chatsRes, projects, activeProjectId, activeStyleId } = useStudio();
+  const { me, providers, chats: chatsRes, projects, activeProjectId, activeStyleId, activeKitId } = useStudio();
   const chats = useOpenChats();
   const greeting = useSyncExternalStore(noSubscribe, greetingNow, () => "Hello");
   const [mode, setMode] = useState<Mode>("prompt");
@@ -64,7 +64,7 @@ export function Home() {
       const text = prompt.trim();
       const chat = await api<ChatSummary>("/chats", {
         method: "POST",
-        body: JSON.stringify({ title: (text || files[0]?.name || "Untitled").slice(0, 80), project_id: activeProjectId, style_id: activeStyleId, input: files.some((f) => f.kind === "image") ? "screenshot" : "prompt" }),
+        body: JSON.stringify({ title: (text || files[0]?.name || "Untitled").slice(0, 80), project_id: activeProjectId, style_id: activeStyleId, kit_id: activeKitId, input: files.some((f) => f.kind === "image") ? "screenshot" : "prompt" }),
       });
       setPending(chat.id, { prompt: text, files });
       chatsRes.set((old) => (old ? { chats: [chat, ...old.chats] } : old));

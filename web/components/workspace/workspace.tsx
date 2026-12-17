@@ -4,14 +4,15 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStudio } from "@/components/studio/studio-data";
 import { Button, ButtonLink, Skeleton, cx } from "@/components/ui";
-import { apiStream, errorMessage, type StreamStage } from "@/lib/api/client";
+import { api, apiStream, errorMessage, type StreamStage } from "@/lib/api/client";
 import type { Chat, Message } from "@/lib/api/types";
 import { toFileIn, type Picked } from "@/lib/files";
 import { takePending } from "@/lib/pending";
 import { useStored } from "@/lib/stored";
 import { useResource } from "@/lib/use-resource";
 import { ShareDialog } from "@/components/collab/share-dialog";
-import { ChatPanel, type PanelTab } from "./chat-panel";
+import { ChatPanel, type KitControls, type PanelTab } from "./chat-panel";
+import { currentScreenPlan } from "./kit-flow";
 import { Preview } from "./preview";
 
 export type Busy = null | "plan" | "build";
@@ -33,7 +34,14 @@ export function Workspace() {
   const [tab, setTab] = useState<PanelTab>("chat");
   const [sharing, setSharing] = useState(false);
   const [planOff, setPlanOff] = useStored("nj.planOff");
-  const planFirst = planOff !== "1";
+  // Kit chats: the screen in view, the screen being built, and the step being signed off.
+  const [screenChoice, setScreen] = useState<string | null>(null);
+  const [building, setBuilding] = useState<string | null>(null);
+  const [kitBusy, setKitBusy] = useState<null | "approve" | "move">(null);
+  const kitChat = Boolean(chat.data?.kit_id);
+  const stage = chat.data?.stage ?? "";
+  // A kit chat always plans first, until its screen plan is approved.
+  const planFirst = kitChat || planOff !== "1";
   const revisions = chat.data?.revisions ?? [];
   // Narrow screens: the preview once there is a screen to see, the chat before that.
   const pane = paneChoice ?? (revisions.length ? "preview" : "chat");
@@ -71,10 +79,42 @@ export function Workspace() {
     [id, reloadChat, reloadList],
   );
 
+  /** Kit chat steps answer with JSON (no streaming): the screen plan, a screen, a sign-off. */
+  const kitRun = useCallback(
+    async (kind: "plan" | "build", path: string, body: object, after?: () => void) => {
+      setBusy(kind);
+      setError(null);
+      try {
+        await api(path, { method: "POST", body: JSON.stringify(body) });
+        after?.();
+      } catch (e) {
+        setError(errorMessage(e));
+      } finally {
+        setBusy(null);
+        setBuilding(null);
+        reloadChat();
+        reloadList();
+      }
+    },
+    [reloadChat, reloadList],
+  );
+
+  const buildScreen = useCallback(
+    (name: string, change: string) => {
+      setScreen(name);
+      setBuilding(name);
+      void kitRun("build", `/chats/${id}/screens/build`, { screen: name, change }, () => {
+        setShown(null);
+        setPane("preview");
+      });
+    },
+    [id, kitRun],
+  );
+
   const send = useCallback(
     (text: string, files: Picked[], hasRevisions: boolean) => {
       const prompt = text.trim() || (files.some((f) => f.kind === "image") ? "Recreate this screen" : "Build the screen described in the attached file");
-      const plan = planFirst && (!hasRevisions || files.length > 0);
+      const plan = kitChat ? ["requirement", "analysis"].includes(stage) : planFirst && (!hasRevisions || files.length > 0);
       const echo: Message = {
         id: "sending",
         sender: "user",
@@ -87,10 +127,13 @@ export function Workspace() {
       };
       void run(plan ? "plan" : "build", plan ? "/plan-ui" : "/generate-ui", { prompt, files: toFileIn(files) }, echo);
     },
-    [planFirst, run],
+    [planFirst, run, kitChat, stage],
   );
 
-  const approve = (messageId: string, answers: string[]) => run("build", "/generate-ui", { prompt: "", plan_message_id: messageId, answers }, null);
+  const approve = (messageId: string, answers: string[]) =>
+    kitChat
+      ? kitRun("plan", "/screen-plan", { chat_id: id, plan_message_id: messageId, answers })
+      : run("build", "/generate-ui", { prompt: "", plan_message_id: messageId, answers }, null);
 
   // Leaving the chat stops the model call.
   useEffect(() => () => stopRef.current?.abort(), []);
@@ -128,6 +171,62 @@ export function Workspace() {
   }
 
   const data = chat.data;
+  // Kit chats: one screen at a time; the preview, versions and code are that screen's.
+  const planned = currentScreenPlan(data);
+  const screens = planned?.plan.status === "approved" ? planned.plan.screens.map((x) => x.name) : [];
+  const screen = screenChoice && screens.includes(screenChoice) ? screenChoice : (screens.find((n) => revisions.some((r) => r.screen === n)) ?? screens[0] ?? null);
+  const view = kitChat ? { ...data, revisions: revisions.filter((r) => r.screen === screen) } : data;
+  const shownRev = view.revisions.find((r) => r.id === shown) ?? view.revisions.at(-1);
+  const kitControls: KitControls | undefined = kitChat
+    ? {
+        screen,
+        shownRev,
+        building,
+        approving: kitBusy === "approve",
+        moving: kitBusy === "move",
+        canChange: screen !== null && ["build", "check", "approved"].includes(stage),
+        onScreen: (n) => (setScreen(n), setShown(null)),
+        onShow: (label) => (setShown(label), setPane("preview")),
+        onBuild: (n) => buildScreen(n, ""),
+        onChange: (text) => screen && buildScreen(screen, text),
+        onApproveScreenPlan: (messageId, decisions) => kitRun("plan", `/screen-plan/${messageId}/approve`, { new_widgets: decisions }),
+        onApproveScreen: async (rev) => {
+          setKitBusy("approve");
+          setError(null);
+          try {
+            await api(`/revisions/${rev.revision_uuid}/approve`, { method: "POST" });
+          } catch (e) {
+            setError(errorMessage(e));
+          } finally {
+            setKitBusy(null);
+            reloadChat();
+          }
+        },
+        onMove: async () => {
+          setKitBusy("move");
+          setError(null);
+          try {
+            await api(`/chats/${id}/kit/latest`, { method: "POST" });
+          } catch (e) {
+            setError(errorMessage(e));
+          } finally {
+            setKitBusy(null);
+            reloadChat();
+          }
+        },
+        onShowMessageRevision: (uuid) => {
+          const r = revisions.find((x) => x.revision_uuid === uuid);
+          if (!r) return;
+          setScreen(r.screen ?? null);
+          setShown(r.id);
+          setPane("preview");
+        },
+        labelOf: (uuid) => {
+          const r = revisions.find((x) => x.revision_uuid === uuid);
+          return r ? `${r.screen} ${r.id}` : "";
+        },
+      }
+    : undefined;
   const panel = (
     <ChatPanel
       chat={data}
@@ -143,11 +242,13 @@ export function Workspace() {
       shown={shown}
       tab={tab}
       onTab={setTab}
+      kit={kitControls}
+      view={view}
     />
   );
   const preview = (
     <Preview
-      chat={data}
+      chat={view}
       shown={shown}
       onShow={setShown}
       busy={busy}
@@ -163,8 +264,8 @@ export function Workspace() {
     <div className="flex h-full min-h-0 flex-col min-[900px]:flex-row">
       {/* Narrow: one pane at a time. */}
       <div role="tablist" aria-label="View" className="flex shrink-0 items-center gap-1 border-b border-line bg-bg1 px-3 py-2 min-[900px]:hidden">
-        {(["chat", "preview", "comments"] as const).map((p) => {
-          const on = p === "preview" ? pane === "preview" : pane === "chat" && (p === "comments" ? tab === "comments" : tab !== "comments");
+        {(kitChat ? (["chat", "screens", "preview", "comments"] as const) : (["chat", "preview", "comments"] as const)).map((p) => {
+          const on = p === "preview" ? pane === "preview" : pane === "chat" && (p === "chat" ? tab === "chat" || tab === "code" : tab === p);
           return (
             <button
               key={p}
@@ -177,7 +278,7 @@ export function Workspace() {
               }}
               className={cx("h-8 rounded-md px-3 text-[13px]", on ? "bg-bg2 text-text" : "text-text2")}
             >
-              {p === "chat" ? "Chat" : p === "preview" ? "Preview" : "Comments"}
+              {p === "chat" ? "Chat" : p === "preview" ? "Preview" : p === "screens" ? "Screens" : "Comments"}
             </button>
           );
         })}

@@ -5,8 +5,9 @@ import { Comments } from "@/components/collab/comments";
 import { AttachmentChip } from "@/components/studio/attachment-chip";
 import { ModelChip } from "@/components/studio/pickers";
 import { Button, Icon, Spinner, cx } from "@/components/ui";
-import type { Chat, Message } from "@/lib/api/types";
+import type { Chat, Message, Revision } from "@/lib/api/types";
 import { ACCEPT, readFile, type Picked } from "@/lib/files";
+import { KitBanner, ScreenPlanCard, ScreensPanel, StageStrip, currentScreenPlan } from "./kit-flow";
 import { PlanCard } from "./plan-card";
 import type { Busy, LiveAnswer } from "./workspace";
 
@@ -25,10 +26,33 @@ type Props = {
   shown: string | null;
   tab: PanelTab;
   onTab: (t: PanelTab) => void;
+  /** Kit chats only: the screen workflow. */
+  kit?: KitControls;
+  /** The chat as the preview shows it (in kit chats, only the selected screen's versions). */
+  view?: Chat;
 };
 
-export type PanelTab = "chat" | "comments" | "code";
-const TAB_NAMES: Record<PanelTab, string> = { chat: "Chat", comments: "Comments", code: "Code" };
+export type KitControls = {
+  screen: string | null;
+  shownRev: Revision | undefined;
+  building: string | null;
+  approving: boolean;
+  moving: boolean;
+  /** A message now asks for a change to the selected screen. */
+  canChange: boolean;
+  onScreen: (name: string) => void;
+  onShow: (label: string) => void;
+  onBuild: (name: string) => void;
+  onChange: (text: string) => void;
+  onApproveScreenPlan: (messageId: string, decisions: { name: string; approved: boolean }[]) => void;
+  onApproveScreen: (rev: Revision) => void;
+  onMove: () => void;
+  onShowMessageRevision: (uuid: string) => void;
+  labelOf: (uuid: string) => string;
+};
+
+export type PanelTab = "chat" | "screens" | "comments" | "code";
+const TAB_NAMES: Record<PanelTab, string> = { chat: "Chat", screens: "Screens", comments: "Comments", code: "Code" };
 
 /** The right panel: the conversation and the composer, and the shown screen's HTML. */
 export function ChatPanel(props: Props) {
@@ -37,7 +61,7 @@ export function ChatPanel(props: Props) {
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Narrow screens pick Chat, Preview or Comments in the workspace's own tabs. */}
       <div role="tablist" aria-label="Panel" className="hidden h-11 shrink-0 items-stretch border-b border-line px-2 min-[900px]:flex">
-        {(["chat", "comments", "code"] as const).map((t) => (
+        {(props.kit ? (["chat", "screens", "comments", "code"] as const) : (["chat", "comments", "code"] as const)).map((t) => (
           <button
             key={t}
             type="button"
@@ -50,7 +74,22 @@ export function ChatPanel(props: Props) {
           </button>
         ))}
       </div>
-      {tab === "comments" ? (
+      {props.kit && <StageStrip stage={props.chat.stage ?? ""} />}
+      {props.kit && <KitBanner chat={props.chat} busy={props.kit.moving} onMove={props.kit.onMove} />}
+      {tab === "screens" && props.kit ? (
+        <ScreensPanel
+          chat={props.chat}
+          screen={props.kit.screen}
+          shown={props.kit.shownRev}
+          building={props.kit.building}
+          approving={props.kit.approving}
+          error={props.error}
+          onScreen={props.kit.onScreen}
+          onShow={props.kit.onShow}
+          onBuild={props.kit.onBuild}
+          onApprove={props.kit.onApproveScreen}
+        />
+      ) : tab === "comments" ? (
         <Comments chatId={props.chat.id} canComment isOwner revision={props.shown ?? props.chat.revisions.at(-1)?.id ?? null} />
       ) : (
         <>
@@ -60,7 +99,7 @@ export function ChatPanel(props: Props) {
           </div>
           {tab === "code" && (
             <div className="hidden min-h-0 flex-1 flex-col min-[900px]:flex">
-              <Code chat={props.chat} shown={props.shown} />
+              <Code chat={props.view ?? props.chat} shown={props.shown} />
             </div>
           )}
         </>
@@ -69,7 +108,7 @@ export function ChatPanel(props: Props) {
   );
 }
 
-function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, onSend, onApprove, onShowRevision }: Props) {
+function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, onSend, onApprove, onShowRevision, kit }: Props) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Picked[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -78,10 +117,16 @@ function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, o
   const fileRef = useRef<HTMLInputElement>(null);
   const messages = [...chat.messages, ...sent];
   const hasRevisions = chat.revisions.length > 0;
-  const willPlan = planFirst && (!hasRevisions || files.length > 0);
-  const canSend = (text.trim() !== "" || files.length > 0) && !busy && !reading;
+  const stage = chat.stage ?? "";
+  // Kit chats: messages plan until the screen plan exists, then ask for changes to one screen.
+  const kitChange = Boolean(kit?.canChange);
+  const kitLocked = Boolean(kit) && !kitChange && !["requirement", "analysis"].includes(stage);
+  const willPlan = kit ? !kitChange : planFirst && (!hasRevisions || files.length > 0);
+  const canSend = (text.trim() !== "" || (files.length > 0 && !kitChange)) && !busy && !reading && !kitLocked;
   // The latest plan still waiting is the only one that can be approved.
   const waitingPlan = [...chat.messages].reverse().find((m) => m.plan)?.id;
+  const screenPlan = kit ? currentScreenPlan(chat) : null;
+  const waitingScreenPlan = screenPlan?.plan.status === "waiting" ? screenPlan.id : undefined;
 
   // Keep the newest message in view.
   useEffect(() => {
@@ -90,7 +135,8 @@ function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, o
 
   function send() {
     if (!canSend) return;
-    onSend(text, files);
+    if (kit && kitChange) kit.onChange(text);
+    else onSend(text, files);
     setText("");
     setFiles([]);
     setFileError(null);
@@ -113,7 +159,7 @@ function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, o
 
   return (
     <>
-      {chat.style_removed ? (
+      {kit ? null : chat.style_removed ? (
         <p className="border-b border-line bg-warning/10 px-3.5 py-2 text-xs text-warning">The shared style this chat used was deleted. New requests use no reference.</p>
       ) : chat.style_id ? (
         <p className="truncate border-b border-line px-3.5 py-1.5 font-mono text-[11px] text-reference">◆ Style · {chat.style_name}</p>
@@ -125,7 +171,16 @@ function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, o
           <ol className="flex flex-col gap-4">
             {messages.map((m) => (
               <li key={m.id}>
-                <MessageView m={m} busy={busy} canApprove={m.id === waitingPlan} onApprove={onApprove} onShowRevision={onShowRevision} />
+                <MessageView
+                  m={m}
+                  busy={busy}
+                  canApprove={m.id === waitingPlan && !(kit && stage !== "analysis")}
+                  onApprove={onApprove}
+                  onShowRevision={kit ? kit.onShowMessageRevision : onShowRevision}
+                  revisionLabel={kit?.labelOf}
+                  kitChat={Boolean(kit)}
+                  onApproveScreenPlan={m.id === waitingScreenPlan && busy === null ? kit?.onApproveScreenPlan : undefined}
+                />
               </li>
             ))}
             {busy && (
@@ -155,7 +210,7 @@ function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, o
         )}
         {fileError && <p className="mb-2 text-xs text-warning">{fileError}</p>}
         <label htmlFor="composer" className="mb-1 block text-xs text-text3">
-          {hasRevisions ? "Ask for a change" : "Describe the screen"}
+          {kitChange ? `Ask for a change to ${kit!.screen}` : kitLocked ? "Approve the screen plan to start building" : hasRevisions && !kit ? "Ask for a change" : "Describe the screen"}
         </label>
         <textarea
           id="composer"
@@ -163,7 +218,8 @@ function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, o
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKey}
           rows={2}
-          placeholder={hasRevisions ? "e.g. Make the summary a card with a gradient" : "e.g. A login screen with mobile number and OTP"}
+          disabled={kitLocked}
+          placeholder={kitChange ? "e.g. Put the totals in a card at the top" : hasRevisions && !kit ? "e.g. Make the summary a card with a gradient" : "e.g. A login screen with mobile number and OTP"}
           className="field-sizing-content max-h-40 min-h-14 w-full resize-none rounded-md border border-line bg-bg2 px-2.5 py-2 text-[13px] leading-snug outline-none placeholder:text-text3 focus:border-accent"
         />
         <div className="mt-2 flex items-end gap-2">
@@ -177,6 +233,7 @@ function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, o
               {reading ? "Reading…" : "Attach"}
             </button>
             <input ref={fileRef} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
+            {!kit && (
             <button
               type="button"
               aria-pressed={planFirst}
@@ -187,10 +244,11 @@ function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, o
               <Icon name="plan" size={14} className={planFirst ? "text-accent" : undefined} />
               Plan first
             </button>
+            )}
             <ModelChip />
           </div>
           <Button kind="primary" dense busy={busy !== null} disabled={!canSend} onClick={send} title="Enter to send · Shift+Enter for a new line">
-            {willPlan ? "Plan" : "Send"}
+            {kitChange ? "Change screen" : willPlan ? "Plan" : "Send"}
           </Button>
         </div>
       </div>
@@ -204,12 +262,18 @@ function MessageView({
   canApprove,
   onApprove,
   onShowRevision,
+  revisionLabel,
+  onApproveScreenPlan,
+  kitChat,
 }: {
   m: Message;
   busy: Busy;
   canApprove: boolean;
   onApprove: (id: string, answers: string[]) => void;
   onShowRevision: (label: string) => void;
+  revisionLabel?: (uuid: string) => string;
+  onApproveScreenPlan?: (messageId: string, decisions: { name: string; approved: boolean }[]) => void;
+  kitChat?: boolean;
 }) {
   if (m.sender === "user") {
     return (
@@ -227,7 +291,8 @@ function MessageView({
       </div>
     );
   }
-  if (m.plan) return <PlanCard plan={m.plan} busy={busy === "build"} onApprove={canApprove && busy === null ? (answers) => onApprove(m.id, answers) : undefined} />;
+  if (m.screen_plan) return <ScreenPlanCard plan={m.screen_plan} busy={busy !== null} onApprove={onApproveScreenPlan ? (d) => onApproveScreenPlan(m.id, d) : undefined} />;
+  if (m.plan) return <PlanCard approveLabel={kitChat ? "Approve and plan screens" : undefined} plan={m.plan} busy={busy === "build"} onApprove={canApprove && busy === null ? (answers) => onApprove(m.id, answers) : undefined} />;
   return (
     <div className="mr-4">
       <p className={cx("whitespace-pre-wrap text-[13px] leading-normal [overflow-wrap:anywhere]", m.error ? "text-warning" : "text-text")}>
@@ -240,7 +305,7 @@ function MessageView({
           onClick={() => onShowRevision(m.revision!)}
           className="mt-1.5 inline-flex h-7 items-center gap-1.5 rounded-full border border-line px-2.5 font-mono text-[11px] text-text2 hover:border-accent hover:text-text"
         >
-          REV {m.revision} · show
+          REV {revisionLabel?.(m.revision) || m.revision} · show
         </button>
       )}
     </div>

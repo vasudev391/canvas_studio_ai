@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { api } from "@/lib/api/client";
-import type { ChatSummary, Project, Providers, Style, User } from "@/lib/api/types";
+import type { ChatSummary, Kit, Project, Providers, Style, User } from "@/lib/api/types";
 import { useStored } from "@/lib/stored";
 import { useResource, type Resource } from "@/lib/use-resource";
 
@@ -20,9 +20,14 @@ type StudioData = {
   activeStyleId: string | null;
   setActiveStyleId: (id: string | null) => void;
   styles: Resource<{ styles: Style[] }>;
+  /** Or a design kit: new chats then follow the strict kit workflow. */
+  activeKitId: string | null;
+  setActiveKitId: (id: string | null) => void;
+  kits: Resource<{ kits: Kit[] }>;
 };
 
 const STYLE_KEY = "nj.activeStyle";
+const KIT_KEY = "nj.activeKit";
 
 const ACTIVE_KEY = "nj.activeProject";
 
@@ -50,28 +55,46 @@ export function StudioDataProvider({ children }: { children: ReactNode }) {
   const styles = useResource<{ styles: Style[] }>("/styles");
   const [storedProject, setStoredProject] = useStored(ACTIVE_KEY);
   const [storedStyle, setStoredStyle] = useStored(STYLE_KEY);
+  const [storedKit, setStoredKit] = useStored(KIT_KEY);
+  const kits = useResource<{ kits: Kit[] }>("/kits");
+  // One reference at a time: a project, a shared style or a design kit.
   const setActiveProjectId = useCallback(
     (id: string | null) => {
       setStoredProject(id);
       setStoredStyle(null);
+      setStoredKit(null);
     },
-    [setStoredProject, setStoredStyle],
+    [setStoredProject, setStoredStyle, setStoredKit],
   );
   const setActiveStyleId = useCallback(
     (id: string | null) => {
       setStoredStyle(id);
-      if (id) setStoredProject(null);
+      if (id) {
+        setStoredProject(null);
+        setStoredKit(null);
+      }
     },
-    [setStoredProject, setStoredStyle],
+    [setStoredProject, setStoredStyle, setStoredKit],
   );
+  const setActiveKitId = useCallback(
+    (id: string | null) => {
+      setStoredKit(id);
+      if (id) {
+        setStoredProject(null);
+        setStoredStyle(null);
+      }
+    },
+    [setStoredProject, setStoredStyle, setStoredKit],
+  );
+  const activeKitId = storedKit && kits.data?.kits.some((k) => k.id === storedKit) ? storedKit : null;
   const activeStyleId = storedStyle && styles.data?.styles.some((st) => st.id === storedStyle) ? storedStyle : null;
   // A remembered project that was deleted (or belongs to someone else) counts as none.
   const list = projects.data?.projects;
   const activeProjectId = storedProject && list?.some((p) => p.id === storedProject) ? storedProject : null;
 
   const value = useMemo(
-    () => ({ me, chats, projects, providers, signOut, activeProjectId, setActiveProjectId, activeStyleId, setActiveStyleId, styles }),
-    [me, chats, projects, providers, signOut, activeProjectId, setActiveProjectId, activeStyleId, setActiveStyleId, styles],
+    () => ({ me, chats, projects, providers, signOut, activeProjectId, setActiveProjectId, activeStyleId, setActiveStyleId, styles, activeKitId, setActiveKitId, kits }),
+    [me, chats, projects, providers, signOut, activeProjectId, setActiveProjectId, activeStyleId, setActiveStyleId, styles, activeKitId, setActiveKitId, kits],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

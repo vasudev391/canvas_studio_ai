@@ -7,10 +7,10 @@ import { Icon, IconButton, StudioMark, cx, initials, type IconName } from "@/com
 import { Sidebar } from "./sidebar";
 import { useOpenChats, useStudio } from "./studio-data";
 
-type Area = "chats" | "projects" | "prototypes" | "history" | "styles" | "shared" | "settings" | "admin";
+type Area = "chats" | "projects" | "prototypes" | "history" | "styles" | "kits" | "shared" | "settings" | "admin";
 
 const areaOf = (path: string): Area => {
-  for (const a of ["projects", "prototypes", "history", "styles", "shared", "settings", "admin"] as const) {
+  for (const a of ["projects", "prototypes", "history", "styles", "kits", "shared", "settings", "admin"] as const) {
     if (path.startsWith(`/${a}`)) return a;
   }
   return "chats";
@@ -21,6 +21,7 @@ const RAIL: { area: Area; icon: IconName; label: string; href: string }[] = [
   { area: "prototypes", icon: "phone", label: "Prototypes", href: "/prototypes" },
   { area: "history", icon: "history", label: "Chat history", href: "/history" },
   { area: "styles", icon: "palette", label: "Shared styles", href: "/styles" },
+  { area: "kits", icon: "badge", label: "Design kits", href: "/kits" },
   { area: "shared", icon: "people", label: "Shared with me", href: "/shared" },
 ];
 
@@ -31,7 +32,7 @@ function useCrumb(path: string): string {
   if (seg[0] === "chat" && seg[1]) {
     const chat = chats.data?.chats.find((c) => c.id === seg[1]);
     if (!chat) return "Chat";
-    const project = chat.style_id ? `Style · ${chat.style_name ?? ""}` : (projects.data?.projects.find((p) => p.id === chat.project_id)?.name ?? "No reference");
+    const project = chat.kit_id ? `Kit · ${chat.kit_name ?? ""}` : chat.style_id ? `Style · ${chat.style_name ?? ""}` : (projects.data?.projects.find((p) => p.id === chat.project_id)?.name ?? "No reference");
     return `${project} / ${chat.title}`;
   }
   const names: Record<string, string> = {
@@ -39,6 +40,7 @@ function useCrumb(path: string): string {
     prototypes: "Prototypes",
     history: "Chat history",
     styles: "Shared styles",
+    kits: "Design kits",
     shared: "Shared with me",
     settings: "Settings",
     admin: "Admin panel",
@@ -146,7 +148,7 @@ function BottomTabs({ area }: { area: Area }) {
     { area: "settings", icon: "settings", label: "Settings", href: "/settings" },
   ];
   // Styles and Shared live in the drawer on phones; light up the nearest tab.
-  const lit = area === "styles" ? "projects" : area === "shared" ? "chats" : area;
+  const lit = area === "styles" || area === "kits" ? "projects" : area === "shared" ? "chats" : area;
   return (
     <nav aria-label="Main" className="grid shrink-0 grid-cols-5 border-t border-line bg-bg0 pb-[env(safe-area-inset-bottom)] min-[700px]:hidden">
       {tabs.map((t) => (

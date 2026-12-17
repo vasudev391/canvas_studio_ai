@@ -8,7 +8,7 @@ import type { Plan } from "@/lib/api/types";
  * The model's plan for a request: what it understood, the screens, its approach and
  * questions. Nothing is built until "Approve and build".
  */
-export function PlanCard({ plan, busy, onApprove }: { plan: Plan; busy: boolean; onApprove?: (answers: string[]) => void }) {
+export function PlanCard({ plan, busy, onApprove, approveLabel = "Approve and build" }: { plan: Plan; busy: boolean; onApprove?: (answers: string[]) => void; approveLabel?: string }) {
   const waiting = plan.status !== "approved";
   const [picked, setPicked] = useState<string[]>(() => plan.questions.map(() => ""));
   const [typing, setTyping] = useState<boolean[]>(() => plan.questions.map(() => false));
@@ -90,7 +90,7 @@ export function PlanCard({ plan, busy, onApprove }: { plan: Plan; busy: boolean;
             {plan.questions.length ? `${answered} of ${plan.questions.length} answered. ` : ""}Not right? Reply below and I&apos;ll plan again.
           </p>
           <Button kind="primary" dense icon="play" busy={busy} onClick={() => onApprove(answers)}>
-            Approve and build
+            {approveLabel}
           </Button>
         </div>
       )}
