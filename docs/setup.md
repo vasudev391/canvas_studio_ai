@@ -3,7 +3,7 @@
 How to get NJ Canvas AI Studio running on your machine, configure it, and run its tests.
 Everything lives in `web/`: the pages, the API and the database code are one Next.js project.
 
-> Next: [architecture.md](architecture.md) explains how the parts fit together.
+> Next: [architecture.md](architecture.md) explains how the parts fit together. Design kits on your own servers: [kits-quickstart.md](kits-quickstart.md).
 
 ## 1.1 What you need
 
