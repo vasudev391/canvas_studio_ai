@@ -152,6 +152,7 @@ export async function testApp(over: Record<string, string> = {}): Promise<TestAp
   const clock = { offsetMs: 0 };
   if (ON_MYSQL) await emptyDatabase();
   const ctx = await createCtx(testSettings(over), () => new Date(Date.now() + clock.offsetMs));
+  ctx.llmContext = async () => null; // no model server in tests; a test sets a window to measure requests
   setApp(ctx);
   const client = makeClient();
   const login = (email: string, password: string, asAdmin = false) =>

@@ -138,6 +138,7 @@ describe("model from .env", () => {
     LLM_API_URL: "http://10.0.0.5:8000/v1",
     LLM_MODEL: "Qwen/Qwen2.5-VL-7B-Instruct",
     LLM_API_KEY: "sk-env",
+    LLM_READS_IMAGES: "true", // a VL model
   };
 
   it("is created from the env file, reads images, and updates on the next start", async () => {
@@ -154,6 +155,18 @@ describe("model from .env", () => {
       expect(rows).toHaveLength(1);
       expect(rows[0].model).toBe("qwen3-vl");
       expect(rows[0].settings_json).toMatchObject({ vision: false });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("assumes a text-only model unless the env says it reads images", async () => {
+    const textOnly: Record<string, string> = { ...env, LLM_MODEL: "Qwen/Qwen3-32B" };
+    delete textOnly.LLM_READS_IMAGES;
+    const ctx = await createCtx(testSettings(textOnly), () => new Date());
+    try {
+      const [p] = await ctx.db.select().from(llmProviders);
+      expect(p.settings_json).toMatchObject({ vision: false });
     } finally {
       await ctx.close();
     }

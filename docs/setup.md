@@ -67,11 +67,23 @@ Two ways, use either:
   LLM_API_URL=http://<qwen-host>:8000/v1
   LLM_MODEL=Qwen/Qwen3-32B
   LLM_API_KEY=            # only if the server needs one
-  LLM_READS_IMAGES=true   # false if the model can't read screenshots
+  LLM_READS_IMAGES=false  # true only for a vision model (e.g. Qwen-VL) that reads screenshots
   ```
 - **In the app**: sign in as admin → Settings → AI model servers → Add. You can test the connection before you save. API keys are stored encrypted (AES-256-GCM, see `server/llm/secrets.ts`).
 
 To try the app without a real model, run any server that answers `POST /v1/chat/completions` in the OpenAI format.
+
+**How the app talks to Qwen** (`server/llm/client.ts`):
+
+- Every call is streamed. The model's "Time limit" is an idle limit: the call stops when the model sends nothing for that long (180 s by default), with a 15-minute ceiling (`max_seconds`).
+- Qwen models get Qwen's recommended sampling: 0.7 / top_p 0.8 / top_k 20 without thinking, 0.6 / 0.95 / 20 with it. Screens are always built without thinking. Plans and BRD reading think when "Thinking" is Medium or High.
+- Plans and BRD screen lists ask for JSON of a fixed shape (`response_format: json_schema`). A server that rejects it is asked again without it.
+- Each request is fitted to the model's context window, read from vLLM's `/v1/models` (`max_model_len`). Long documents are shortened, and a request that can't fit is refused before anything is saved.
+- A cut-off answer (`finish_reason: length`) is continued once. A page that is cut off or loads files from outside is sent back once for repair.
+
+Advanced settings, set through the API (`PATCH /api/llm/providers/{id}`), are kept in the model's settings: `sampling` (per task: `{ "plan": {...}, "build": {...}, "srs": {...} }` with `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`), `context_tokens` (overrides the window), `structured_output: false`, `max_output_tokens` (8192), `max_seconds` (900).
+
+Recommended vLLM flags for Qwen3: `--reasoning-parser qwen3` (thinking comes back separately) and a `--max-model-len` that fits your GPUs.
 
 ## 1.4 Every setting
 
@@ -87,9 +99,9 @@ All settings come from environment variables, checked at start-up by `server/con
 | `DEFAULT_ADMIN_EMAIL` / `DEFAULT_ADMIN_PASSWORD` | `johndeo@gmail.com` / empty | First super admin, created only when the password is set |
 | `DEFAULT_USER_EMAIL` / `DEFAULT_USER_PASSWORD` | `catdeo@gmail.com` / empty | First plain user, same rule |
 | `LLM_DISPLAY_NAME` | Qwen on NJ server | Name shown in the model picker |
-| `LLM_PROVIDER` | vllm | The server kind, e.g. `vllm` or `ollama`. Only `vllm` with a Qwen model changes behaviour: it sends Qwen's thinking switch (`server/llm/client.ts`). |
+| `LLM_PROVIDER` | vllm | The server kind, e.g. `vllm` or `ollama`. With `vllm` and a Qwen model the app sends Qwen's thinking switch and `top_k`/`min_p` (see 1.3). |
 | `LLM_API_URL` / `LLM_MODEL` / `LLM_API_KEY` | empty | The model added at start-up |
-| `LLM_READS_IMAGES` | true | Send screenshots to the model |
+| `LLM_READS_IMAGES` | false | Send screenshots to the model. Only for vision models such as Qwen-VL: text-only models (e.g. Qwen3-32B) reject them. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | empty, 587 | Outgoing mail. With no `SMTP_HOST`, mail stays queued in `email_outbox`. |
 | `APP_URL` | http://localhost:3000 | Used in links inside emails |
 | `TIMEZONE` | Asia/Kolkata | Where "today" and "this month" start for usage limits |

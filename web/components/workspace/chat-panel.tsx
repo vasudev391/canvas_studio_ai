@@ -8,12 +8,14 @@ import { Button, Icon, Spinner, cx } from "@/components/ui";
 import type { Chat, Message } from "@/lib/api/types";
 import { ACCEPT, readFile, type Picked } from "@/lib/files";
 import { PlanCard } from "./plan-card";
-import type { Busy } from "./workspace";
+import type { Busy, LiveAnswer } from "./workspace";
 
 type Props = {
   chat: Chat;
   sent: Message[];
   busy: Busy;
+  /** Progress of the running model call. */
+  live?: LiveAnswer;
   error: string | null;
   planFirst: boolean;
   onPlanFirst: (on: boolean) => void;
@@ -67,7 +69,7 @@ export function ChatPanel(props: Props) {
   );
 }
 
-function Conversation({ chat, sent, busy, error, planFirst, onPlanFirst, onSend, onApprove, onShowRevision }: Props) {
+function Conversation({ chat, sent, busy, live, error, planFirst, onPlanFirst, onSend, onApprove, onShowRevision }: Props) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Picked[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -127,9 +129,8 @@ function Conversation({ chat, sent, busy, error, planFirst, onPlanFirst, onSend,
               </li>
             ))}
             {busy && (
-              <li role="status" className="flex items-center gap-2.5 text-[13px] text-text2">
-                <Spinner size={14} className="text-accent" />
-                {busy === "plan" ? "Reading your request and planning…" : "Building the screen… this can take a minute or two."}
+              <li>
+                <LiveStatus busy={busy} live={live ?? { stage: null, text: "" }} />
               </li>
             )}
           </ol>
@@ -266,6 +267,41 @@ function Code({ chat, shown }: { chat: Chat; shown: string | null }) {
       <pre tabIndex={0} aria-label={`HTML of revision ${rev.id}`} className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-text2">
         {rev.html}
       </pre>
+    </div>
+  );
+}
+
+const STAGES: Record<string, string> = {
+  thinking: "Thinking it through…",
+  continuing: "The answer hit the length limit. Continuing it…",
+  repairing: "Checking the answer and fixing problems…",
+};
+
+/** The running call: what the model is doing, and for a screen the last lines it wrote. */
+function LiveStatus({ busy, live }: { busy: Exclude<Busy, null>; live: LiveAnswer }) {
+  const lines = live.text ? live.text.split("\n") : [];
+  const label =
+    (live.stage && STAGES[live.stage]) ??
+    (live.stage === "writing"
+      ? busy === "plan"
+        ? "Writing the plan…"
+        : `Writing the screen… ${lines.length} line${lines.length === 1 ? "" : "s"} so far`
+      : busy === "plan"
+        ? "Reading your request and planning…"
+        : "Building the screen… this can take a minute or two.");
+  const tail = busy === "build" && live.text ? lines.slice(-6).join("\n") : "";
+  return (
+    <div className="flex flex-col gap-2">
+      <p role="status" className="flex items-center gap-2.5 text-[13px] text-text2">
+        <Spinner size={14} className="text-accent" />
+        {label}
+      </p>
+      {tail && (
+        // The newest lines stay in view: the box fills from the bottom.
+        <div aria-hidden className="flex max-h-32 flex-col justify-end overflow-hidden rounded-md border border-line bg-bg2 p-2.5">
+          <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-snug text-text3">{tail}</pre>
+        </div>
+      )}
     </div>
   );
 }

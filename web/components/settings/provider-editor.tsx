@@ -37,7 +37,7 @@ export function ProviderEditor({ provider, onClose, onSaved }: { provider: Provi
     base_url: provider?.base_url ?? "",
     model: provider?.model ?? "",
     api_key: "",
-    vision: provider?.vision ?? true,
+    vision: provider?.vision ?? false,
     timeout_seconds: provider?.timeout_seconds ?? 180,
     reasoning_effort: provider?.reasoning_effort ?? "low",
     html_temperature: provider?.temperature?.html ?? 0.15,
@@ -118,10 +118,10 @@ export function ProviderEditor({ provider, onClose, onSaved }: { provider: Provi
         <Field label="API key" hint={provider?.has_api_key ? "Saved. Leave blank to keep it." : "Only if the server asks for one."}>
           <Input value={form.api_key} onChange={(e) => set("api_key", e.target.value)} type="password" autoComplete="new-password" />
         </Field>
-        <Field label="Time limit (seconds)">
+        <Field label="Time limit (seconds)" hint="Stops when the model sends nothing for this long.">
           <Input type="number" min={10} max={900} value={form.timeout_seconds} onChange={(e) => set("timeout_seconds", Number(e.target.value))} />
         </Field>
-        <Field label="Thinking (Qwen)">
+        <Field label="Thinking (Qwen)" hint="For plans and reading documents. Screens are built without it.">
           <Select value={form.reasoning_effort} onChange={(e) => set("reasoning_effort", e.target.value)}>
             <option value="off">Off</option>
             <option value="low">Low (faster)</option>
@@ -129,11 +129,15 @@ export function ProviderEditor({ provider, onClose, onSaved }: { provider: Provi
             <option value="high">High (slower, more careful)</option>
           </Select>
         </Field>
-        <Field label="Creativity for screens" hint="0 = the same answer every time, 1 = more varied.">
-          <Input type="number" min={0} max={1} step={0.05} value={form.html_temperature} onChange={(e) => set("html_temperature", Number(e.target.value))} />
-        </Field>
+        {/qwen/i.test(form.model) ? (
+          <p className="self-end pb-2 text-xs text-text3">Qwen models use Qwen&apos;s recommended sampling settings.</p>
+        ) : (
+          <Field label="Creativity for screens" hint="0 = the same answer every time, 1 = more varied.">
+            <Input type="number" min={0} max={1} step={0.05} value={form.html_temperature} onChange={(e) => set("html_temperature", Number(e.target.value))} />
+          </Field>
+        )}
         <div className="flex items-end pb-2">
-          <Toggle checked={form.vision} onChange={(v) => set("vision", v)} label="Reads images (screenshots)" />
+          <Toggle checked={form.vision} onChange={(v) => set("vision", v)} label="Reads images (vision models such as Qwen-VL)" />
         </div>
         <datalist id="probe-models">
           {probe?.models.map((m) => (
