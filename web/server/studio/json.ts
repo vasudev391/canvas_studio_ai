@@ -25,6 +25,12 @@ export const revisionJson = (r: Revision) => ({
   model: r.model,
   seconds: r.seconds,
   alternative: r.is_alternative,
+  // Kit chats: one file per screen, checked against the kit, approved by the owner.
+  screen: r.screen ?? null,
+  report: r.report_json ?? null,
+  rules_ok: r.rules_ok,
+  approved: Boolean(r.approved_at),
+  revision_uuid: r.id,
 });
 
 export async function chatJson(ctx: Ctx, c: Chat, full = true) {

@@ -3,18 +3,24 @@
  * requirement → analysis (plan-ui) → screen plan → build one screen at a time → check → approve.
  * Chats without a kit never come here; they use generate() as before.
  */
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq } from "drizzle-orm";
 import { ownChat } from "../collab/access";
 import type { Ctx } from "../context";
 import { insertRow } from "../db/rows";
-import { attachments, chats, messages, type Chat, type User } from "../db/schema";
+import { attachments, chats, messages, revisions, type Chat, type User } from "../db/schema";
+import * as htmlFiles from "../files/html";
 import { HttpError } from "../errors";
 import * as limits from "../limits";
 import type { ChatMessage, Usage } from "../llm/client";
-import { JSON_REPAIR, extractJson, planText, type Plan } from "../llm/prompts";
+import { CONTINUE, JSON_REPAIR, extractHtml, extractJson, planText, type Plan } from "../llm/prompts";
 import { getProvider, type ProviderRow } from "../llm/providers";
-import { SCREEN_PLAN_SYSTEM } from "../kits/prompts";
-import { resolvedFor } from "../kits/service";
+import { checkHtml, reportOk, type Report } from "../kits/checker";
+import { inlineFonts } from "../kits/fonts";
+import { buildScreenPrompt, estimateTokens } from "../kits/prompt-build";
+import { SCREEN_PLAN_SYSTEM, repairPrompt } from "../kits/prompts";
+import { fileReader, resolvedFor } from "../kits/service";
+import { checkHtml as structureProblems } from "./checks";
+import { revisionJson } from "./json";
 import type { NewWidget, ResolvedKit, ScreenPlan, ScreenPlanItem } from "../kits/types";
 
 type Message = typeof messages.$inferSelect;
@@ -185,3 +191,133 @@ export async function approveScreenPlan(ctx: Ctx, user: User, messageId: string,
   return { message_id: msg.id, screen_plan: next };
 }
 
+
+// ---------- Build one screen ----------
+
+const label = (n: number) => (n < 26 ? String.fromCharCode(65 + n) : `R${n + 1}`);
+const MAX_REPAIRS = 2;
+
+/** The kit checker plus the page-structure checks every build gets (cut off, outside files). */
+function fullReport(html: string | null, kit: ResolvedKit, approvedNew: string[]): Report {
+  if (!html) return [{ check: "document", status: "fail", detail: "There is no HTML document in the answer, or it is cut off before it ends.", where: "" }];
+  const doc = structureProblems(html).filter((p) => !p.startsWith("It loads files"));
+  return [...checkHtml(html, kit, approvedNew), ...doc.map((d) => ({ check: "document" as const, status: "fail" as const, detail: d, where: "" }))];
+}
+
+/** One call; an answer cut off by the output limit is continued once. */
+async function askHtml(ctx: Ctx, provider: ProviderRow, msgs: ChatMessage[], maxTokens: number): Promise<[string, Usage]> {
+  let [answer, usage] = await ctx.llm(provider, [...msgs], { task: "build", maxTokens });
+  if (usage.finish_reason === "length") {
+    const [more, u] = await ctx.llm(provider, [...msgs, { role: "assistant", content: answer }, { role: "user", content: CONTINUE }], { task: "build", maxTokens });
+    answer += more.replace(/^\s*```(?:html)?\s*\n/i, "");
+    usage = { prompt_tokens: Number(usage.prompt_tokens ?? 0) + Number(u.prompt_tokens ?? 0), completion_tokens: Number(usage.completion_tokens ?? 0) + Number(u.completion_tokens ?? 0) };
+  }
+  return [answer, usage];
+}
+
+/**
+ * Builds (or changes) one screen of the approved screen plan. The answer is checked against
+ * the kit; failures go back to the model at most twice. The build counts once against the
+ * user's limit; repairs are recorded but not counted.
+ */
+export async function buildScreen(ctx: Ctx, user: User, chatId: string, body: { screen: string; change: string; provider_id?: string | null }) {
+  const chat = await ownKitChat(ctx, user, chatId);
+  if (!["build", "check", "approved"].includes(chat.stage)) throw new HttpError(409, "Approve the screen plan first.");
+  const current = await currentScreenPlan(ctx, chat);
+  if (!current || current.plan.status !== "approved") throw new HttpError(409, "Approve the screen plan first.");
+  const screen = current.plan.screens.find((x) => x.name === body.screen);
+  if (!screen) throw new HttpError(422, `"${body.screen}" is not a screen in the approved plan.`);
+  await limits.check(ctx, user);
+  const provider = await getProvider(ctx, body.provider_id, user);
+  const kit = await kitOf(ctx, chat);
+  const read = await fileReader(ctx, kit);
+  const [analysis] = await ctx.db.select().from(messages).where(eq(messages.id, (current.plan as ScreenPlan & { analysis_message_id?: string }).analysis_message_id ?? ""));
+  const { requirement, answers } = analysis ? await requirementText(ctx, analysis) : { requirement: "", answers: "" };
+  const [previous] = await ctx.db
+    .select()
+    .from(revisions)
+    .where(and(eq(revisions.chat_id, chat.id), eq(revisions.screen, screen.name)))
+    .orderBy(desc(revisions.created_at), desc(revisions.id))
+    .limit(1);
+  const settings = (provider.settings_json ?? {}) as Record<string, unknown>;
+  const window = (await ctx.llmContext?.(provider)) ?? (Number(settings.context_tokens) || 32000);
+  const msgs = buildScreenPrompt({
+    kit,
+    readFile: (rel) => read(rel)?.toString("utf8") ?? null,
+    screen,
+    newWidgets: current.plan.new_widgets,
+    requirement,
+    answers,
+    previousHtml: previous && body.change.trim() ? htmlFiles.read(previous) : undefined,
+    change: body.change.trim() || undefined,
+    contextTokens: window,
+  });
+  const maxTokens = Math.max(1024, Math.min(Number(settings.max_output_tokens) || 8192, window - estimateTokens(msgs.map((m) => String(m.content)).join("")) - 512));
+  const approvedNew = current.plan.new_widgets.filter((n) => n.status === "approved").map((n) => n.name);
+  const shown = body.change.trim() || `Build ${screen.name}`;
+  await insertRow(ctx.db, messages, { chat_id: chat.id, sender: "user", text: shown, created_at: ctx.now() });
+
+  const start = performance.now();
+  const base = { provider_id: provider.id, model: provider.model, chat_id: chat.id };
+  let answer: string, usage: Usage;
+  let report: Report;
+  let html: string | null;
+  let repairs = 0;
+  try {
+    [answer, usage] = await askHtml(ctx, provider, msgs, maxTokens);
+    [html] = extractHtml(answer);
+    report = fullReport(html, kit, approvedNew);
+    while (!reportOk(report) && repairs < MAX_REPAIRS) {
+      repairs++;
+      const fix = repairPrompt(report, kit);
+      msgs.push({ role: "assistant", content: answer }, fix);
+      const t = performance.now();
+      try {
+        [answer, usage] = await askHtml(ctx, provider, msgs, maxTokens);
+      } catch (e) {
+        await limits.record(ctx, user, { ...base, kind: "repair", success: false, error: errText(e), seconds: (performance.now() - t) / 1000 });
+        throw e;
+      }
+      await limits.record(ctx, user, { ...base, kind: "repair", success: true, seconds: (performance.now() - t) / 1000, prompt_tokens: Number(usage.prompt_tokens ?? 0), completion_tokens: Number(usage.completion_tokens ?? 0) });
+      const [better] = extractHtml(answer);
+      if (better) html = better;
+      report = fullReport(html, kit, approvedNew);
+    }
+  } catch (e) {
+    await insertRow(ctx.db, messages, { chat_id: chat.id, sender: "ai", text: `The model failed: ${errText(e)}`, error: errText(e).slice(0, 2000), created_at: ctx.now() });
+    await limits.record(ctx, user, { ...base, kind: "generate", success: false, error: errText(e), seconds: (performance.now() - start) / 1000 });
+    throw new HttpError(502, `The model failed: ${errText(e)}`);
+  }
+  const took = (performance.now() - start) / 1000;
+  const [, note] = extractHtml(answer);
+  const ok = reportOk(report);
+  let revision: typeof revisions.$inferSelect | undefined;
+  if (html) {
+    const final = ok ? inlineFonts(html, kit, read) : html;
+    const [{ n }] = await ctx.db.select({ n: count() }).from(revisions).where(and(eq(revisions.chat_id, chat.id), eq(revisions.screen, screen.name)));
+    const file = htmlFiles.save(ctx.settings, chat, final);
+    revision = await insertRow(ctx.db, revisions, {
+      ...file,
+      chat_id: chat.id,
+      label: label(Number(n)),
+      note: (note || shown).slice(0, 255),
+      model: provider.model,
+      seconds: Math.round(took * 10) / 10,
+      screen: screen.name,
+      report_json: report as unknown as Record<string, unknown>[],
+      rules_ok: ok,
+      created_by: user.id,
+      created_at: ctx.now(),
+    });
+  }
+  const fails = report.filter((c) => c.status === "fail");
+  const reply = !html
+    ? "The model didn't send an HTML page. Try again."
+    : ok
+      ? `${screen.name} ${revision!.label} is ready${repairs ? ` (fixed after ${repairs} repair${repairs === 1 ? "" : "s"})` : ""}. Every value is from the kit.`
+      : `${screen.name} ${revision!.label} failed the kit rules after ${repairs} repairs: ${fails.slice(0, 3).map((f) => f.detail).join("; ")}. Ask for a change to fix it.`;
+  await insertRow(ctx.db, messages, { chat_id: chat.id, sender: "ai", text: reply, revision_id: revision?.id ?? null, error: html ? "" : "no html", created_at: ctx.now() });
+  await setStage(ctx, chat, "check");
+  await limits.record(ctx, user, { ...base, kind: "generate", success: Boolean(html), error: html ? "" : "No HTML in the answer", seconds: took });
+  return { reply, revision: revision ? revisionJson(revision) : null };
+}

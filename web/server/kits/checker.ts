@@ -16,6 +16,7 @@ export type CheckName =
   | "widgets"
   | "external"
   | "scripts"
+  | "document"
   | "rules";
 export interface Check {
   check: CheckName;

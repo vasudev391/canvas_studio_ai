@@ -152,3 +152,99 @@ describe("kit chats and the screen plan", () => {
     expect(r.status).toBe(409);
   });
 });
+
+/** A kit chat whose screen plan is approved (DateRange approved), ready to build. */
+async function readyToBuild(llm: ReturnType<typeof kitModel>) {
+  const { chat, planId } = await analysed(llm);
+  const sp = await (await screenPlan(chat.id, planId)).json();
+  const ok = await app.client.post(`/api/screen-plan/${sp.message_id}/approve`, { new_widgets: [{ name: "DateRange", approved: true }] }, bearer(user));
+  expect(ok.status, await ok.clone().text()).toBe(200);
+  return chat as { id: string };
+}
+
+const build = (chatId: string, screen: string, change = "") => app.client.post(`/api/chats/${chatId}/screens/build`, { screen, change }, bearer(user));
+
+describe("building one screen at a time", () => {
+  it("builds a clean screen in one call, with its report and the kit font inlined", async () => {
+    const llm = kitModel();
+    const chat = await readyToBuild(llm);
+    const before = llm.calls.length;
+    const r = await build(chat.id, "Policy list");
+    expect(r.status, await r.clone().text()).toBe(200);
+    const { revision } = await r.json();
+    expect(llm.calls.length - before).toBe(1);
+    expect(revision).toMatchObject({ id: "A", screen: "Policy list", rules_ok: true, approved: false });
+    expect(revision.report.every((c: { status: string }) => c.status !== "fail")).toBe(true);
+    expect(revision.html).toContain("@font-face");
+    expect(revision.html).toContain("data:font/woff2;base64,");
+    const prompt = String(llm.calls[llm.calls.length - 1][1].content);
+    expect(prompt).toContain("Build only the screen: Policy list");
+    expect(prompt).toContain("Reference HTML of NjButton");
+    expect((await (await app.client.get(`/api/chats/${chat.id}`, bearer(user))).json()).stage).toBe("check");
+  });
+
+  it("repairs a failing screen; a build and its repairs count as one request", async () => {
+    const llm = kitModel({ screens: [BAD_SCREEN, BAD_SCREEN, GOOD_SCREEN()] });
+    const chat = await readyToBuild(llm);
+    const before = llm.calls.length;
+    const { revision } = await (await build(chat.id, "Policy list")).json();
+    expect(llm.calls.length - before).toBe(3);
+    expect(String(llm.calls[llm.calls.length - 1].at(-1)!.content)).toContain("#FF0000");
+    expect(revision.rules_ok).toBe(true);
+    const usage = await (await app.client.get("/api/me/usage", bearer(user))).json();
+    expect(usage.day_used).toBe(1);
+  });
+
+  it("keeps a screen that still fails after 2 repairs, marked as failing", async () => {
+    const chat = await readyToBuild(kitModel({ screens: [BAD_SCREEN, BAD_SCREEN, BAD_SCREEN] }));
+    const r = await (await build(chat.id, "Policy list")).json();
+    expect(r.revision.rules_ok).toBe(false);
+    expect(r.revision.report.some((c: { status: string; detail: string }) => c.status === "fail" && c.detail.includes("#FF0000"))).toBe(true);
+    expect(r.reply).toMatch(/failed the kit rules/);
+  });
+
+  it("labels versions per screen", async () => {
+    const chat = await readyToBuild(kitModel());
+    expect((await (await build(chat.id, "Policy list")).json()).revision.id).toBe("A");
+    expect((await (await build(chat.id, "Policy detail")).json()).revision.id).toBe("A");
+    const b = await (await build(chat.id, "Policy list", "Make the button secondary")).json();
+    expect(b.revision.id).toBe("B");
+    const c = await (await app.client.get(`/api/chats/${chat.id}`, bearer(user))).json();
+    expect(c.revisions.map((r: { screen: string; id: string }) => `${r.screen}/${r.id}`)).toEqual(["Policy list/A", "Policy detail/A", "Policy list/B"]);
+  });
+
+  it("sends the current screen and the change request when changing a screen", async () => {
+    const llm = kitModel();
+    const chat = await readyToBuild(llm);
+    await build(chat.id, "Policy list");
+    await build(chat.id, "Policy list", "Make the button secondary");
+    const prompt = String(llm.calls[llm.calls.length - 1][1].content);
+    expect(prompt).toContain("Current version of this screen");
+    expect(prompt).toContain("Make the button secondary");
+  });
+
+  it("saves nothing and counts nothing when the model fails during a repair", async () => {
+    const chat = await readyToBuild(kitModel({ screens: [GOOD_SCREEN(), BAD_SCREEN], failBuildAt: 3 }));
+    await build(chat.id, "Policy list");
+    const r = await build(chat.id, "Policy list", "change");
+    expect(r.status).toBe(502);
+    const c = await (await app.client.get(`/api/chats/${chat.id}`, bearer(user))).json();
+    expect(c.revisions).toHaveLength(1);
+    const usage = await (await app.client.get("/api/me/usage", bearer(user))).json();
+    expect(usage.day_used).toBe(1);
+  });
+
+  it("saves no version when the answer has no HTML", async () => {
+    const chat = await readyToBuild(kitModel({ screens: ["Sorry, I can't.", "Still no.", "No."] }));
+    const r = await (await build(chat.id, "Policy list")).json();
+    expect(r.revision).toBeNull();
+    const c = await (await app.client.get(`/api/chats/${chat.id}`, bearer(user))).json();
+    expect(c.revisions).toHaveLength(0);
+    expect(c.messages.at(-1).error).toBe(true);
+  });
+
+  it("refuses a screen that is not in the approved plan", async () => {
+    const chat = await readyToBuild(kitModel());
+    expect((await build(chat.id, "Settings")).status).toBe(422);
+  });
+});
