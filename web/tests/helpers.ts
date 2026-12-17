@@ -68,7 +68,9 @@ const modules = import.meta.glob<Module>("../app/api/**/route.ts", { eager: true
 const routes = Object.entries(modules).map(([file, mod]) => {
   const segments = file.replace("../app", "").replace("/route.ts", "").split("/").filter(Boolean);
   return { segments, mod };
-});
+})
+  // Like Next.js: a fixed segment (/api/kits/import) wins over a [param] one (/api/kits/[kitId]).
+  .sort((a, b) => a.segments.filter((s) => s.startsWith("[")).length - b.segments.filter((s) => s.startsWith("[")).length);
 
 function match(path: string): { mod: Module; params: Record<string, string> } | null {
   const parts = path.split("?")[0].split("/").filter(Boolean);
