@@ -110,7 +110,7 @@ export function Styles() {
                         dense
                         kind="ghost"
                         busy={busy === `o${st.id}`}
-                        onClick={() => act(`o${st.id}`, () => api(`/admin/styles/${st.id}/official`, { method: "POST", body: JSON.stringify({ official: !st.is_official }) }))}
+                        onClick={() => act(`o${st.id}`, () => api(`/admin/styles/${st.id}/official`, { method: "PUT", body: JSON.stringify({ official: !st.is_official }) }))}
                       >
                         {st.is_official ? "Unmark official" : "Mark official"}
                       </Button>
