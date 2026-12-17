@@ -16,6 +16,7 @@ import {
   timestamp,
   varchar,
   type AnyPgColumn,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { stamp } from "../clock";
 
@@ -149,11 +150,45 @@ export const styles = pgTable("styles", {
   deleted_at: ts("deleted_at"),
 }, (t) => [index("ix_styles_owner_id").on(t.owner_id)]);
 
+// Kits: the only colours, fonts, sizes and widgets a kit chat may use. One kit = one layer
+// (shared, module or app) of a Flutter monorepo; an app kit lists the layers it builds on.
+export const kits = pgTable("kits", {
+  id: id(),
+  owner_id: userRef("owner_id").notNull(),
+  name: varchar("name", { length: 120 }).notNull(),
+  description: text("description").notNull().default(""),
+  layer: varchar("layer", { length: 10 }).notNull().default("app"), // shared | module | app
+  app: varchar("app", { length: 80 }).notNull().default(""),
+  module: varchar("module", { length: 80 }).notNull().default(""),
+  parent_ids: jsonb("parent_ids").$type<string[]>().notNull().$defaultFn(() => []),
+  visibility: varchar("visibility", { length: 20 }).notNull().default("private"), // private | everyone
+  is_official: boolean("is_official").notNull().default(false),
+  latest_version: integer("latest_version").notNull().default(0),
+  created_at: createdAt(),
+  updated_at: ts("updated_at").notNull().$defaultFn(now).$onUpdate(now),
+  deleted_at: ts("deleted_at"),
+}, (t) => [index("ix_kits_owner_id").on(t.owner_id)]);
+
+// Versions are never changed after they are written; files live under STORAGE_DIR/kits/<kit>/<version>/.
+export const kitVersions = pgTable("kit_versions", {
+  id: id(),
+  kit_id: varchar("kit_id", { length: 36 }).notNull().references(() => kits.id),
+  version: integer("version").notNull(),
+  manifest_json: jsonb("manifest_json").$type<Record<string, unknown>>().notNull().default({}),
+  storage_path: varchar("storage_path", { length: 500 }).notNull().default(""),
+  created_by: userRef("created_by").notNull(),
+  created_at: createdAt(),
+}, (t) => [uniqueIndex("ux_kit_versions_kit_version").on(t.kit_id, t.version)]);
+
 export const chats = pgTable("chats", {
   id: id(),
   user_id: userRef("user_id").notNull(),
   project_id: varchar("project_id", { length: 36 }).references(() => projects.id),
   style_id: varchar("style_id", { length: 36 }).references(() => styles.id),
+  // Kit chats follow the strict workflow; kit_id null = quick mode.
+  kit_id: varchar("kit_id", { length: 36 }).references(() => kits.id),
+  kit_version: integer("kit_version"),
+  stage: varchar("stage", { length: 20 }).notNull().default(""), // "" | requirement | analysis | screen_plan | build | check | approved
   title: varchar("title", { length: 200 }).notNull(),
   input_kind: varchar("input_kind", { length: 20 }).notNull().default("text"),
   archived: boolean("archived").notNull().default(false),
@@ -171,6 +206,8 @@ export const messages = pgTable("messages", {
   error: text("error").notNull().default(""),
   // A design plan waiting for approval: summary, questions, status, answers.
   plan_json: jsonb("plan_json").$type<Record<string, unknown> | null>(),
+  // A kit chat's screen plan: screens, kit widgets per screen, new widgets to approve.
+  screen_plan_json: jsonb("screen_plan_json").$type<Record<string, unknown> | null>(),
   created_at: createdAt(),
 }, (t) => [index("ix_messages_chat_time").on(t.chat_id, t.created_at)]);
 
@@ -199,6 +236,11 @@ export const revisions = pgTable("revisions", {
   model: varchar("model", { length: 120 }).notNull().default(""),
   seconds: doublePrecision("seconds").notNull().default(0),
   is_alternative: boolean("is_alternative").notNull().default(false),
+  // Kit chats: which screen this is, its rule report, and whether the owner approved it.
+  screen: varchar("screen", { length: 120 }),
+  report_json: jsonb("report_json").$type<Record<string, unknown>[] | null>(),
+  rules_ok: boolean("rules_ok").notNull().default(true),
+  approved_at: ts("approved_at"),
   created_by: userRef("created_by").notNull(),
   created_at: createdAt(),
 }, (t) => [index("ix_revisions_chat_id").on(t.chat_id)]);
