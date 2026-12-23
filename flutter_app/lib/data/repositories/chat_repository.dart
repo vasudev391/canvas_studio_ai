@@ -17,7 +17,7 @@ class ChatRepository {
   Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) =>
       _source.generate(chat: chat, prompt: prompt, attachments: attachments, provider: provider, approval: approval);
 
-  Future<(String?, DesignPlan)> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) =>
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) =>
       _source.plan(chat: chat, prompt: prompt, attachments: attachments, provider: provider);
 
   Future<SrsAnalysis> analyseSrs({required Attachment document, required LlmProvider provider}) => _source.analyseSrs(document: document, provider: provider);

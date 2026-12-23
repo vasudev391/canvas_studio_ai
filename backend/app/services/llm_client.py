@@ -6,6 +6,7 @@ same signature on `app.state.llm`.
 
 import json
 import re
+import threading
 import time
 
 import httpx
@@ -21,6 +22,25 @@ def _headers(p: LlmProviderRow, key_secret: str) -> dict[str, str]:
     if key:
         headers[s.get("auth_header") or "Authorization"] = f"{s.get('auth_prefix', 'Bearer ')}{key}"
     return headers
+
+
+_turns: dict[str, tuple[int, threading.Semaphore]] = {}
+_turns_lock = threading.Lock()
+
+
+def _turn(url: str, provider: LlmProviderRow) -> threading.Semaphore:
+    """"Requests at once": more than that wait here, so waiting doesn't use up the model's time limit."""
+    n = max(1, int((provider.settings_json or {}).get("max_parallel") or (1 if provider.kind == "ollama" else 2)))
+    with _turns_lock:
+        if _turns.get(url, (0,))[0] != n:
+            _turns[url] = (n, threading.Semaphore(n))
+        return _turns[url][1]
+
+
+def doc_chars(provider: LlmProviderRow) -> int:
+    """How much document text fits, leaving room for the instructions and the answer."""
+    context = int((provider.settings_json or {}).get("context_window") or (16384 if provider.kind == "ollama" else 32768))
+    return max(6000, min(60000, (context - 6000) * 3))
 
 
 def complete(provider: LlmProviderRow, messages: list[dict], temperature: float, *, key_secret: str = "") -> tuple[str, dict]:
@@ -39,9 +59,12 @@ def complete(provider: LlmProviderRow, messages: list[dict], temperature: float,
         # Small models can spend the whole answer thinking and never write the screen.
         effort = s.get("reasoning_effort", "low")
         body["reasoning_effort"] = "none" if effort in ("off", "low") else effort
+    if s.get("json_mode", True) and "Answer ONLY with JSON" in str(messages[:1]):
+        body["response_format"] = {"type": "json_object"}
     url = provider.base_url.rstrip("/") + (s.get("chat_path") or "/chat/completions")
     try:
-        r = httpx.post(url, json=body, headers=_headers(provider, key_secret), timeout=float(s.get("timeout_seconds") or 180))
+        with _turn(url, provider):
+            r = httpx.post(url, json=body, headers=_headers(provider, key_secret), timeout=float(s.get("timeout_seconds") or (600 if provider.kind == "ollama" else 180)))
     except httpx.HTTPError as e:
         raise RuntimeError(f"Couldn't reach the model server at {provider.base_url}: {e}") from e
     if r.status_code >= 400:
@@ -87,6 +110,7 @@ Rules for the HTML:
 - Use realistic but clearly sample data (no real client names or personal data).
 - Buttons, tabs and dialogs should work with small inline JavaScript where helpful.
 - Before the code block, write 1–3 short sentences saying what you built or changed. Nothing after the code block.
+- If the message is not about creating or changing a screen, or you can't tell what to change, send no HTML: answer or ask in 1–2 sentences.
 """
 
 SRS_SYSTEM = """You read software requirement documents (SRS / BRD) and list the app screens they need.
@@ -98,11 +122,19 @@ Use at most 12 screens and 5 questions."""
 PLAN_SYSTEM = """You are a senior Flutter UI designer at NJ Group. Do not design yet.
 First understand the request: read the user's message, every attached document (SRS / BRD) and every screenshot.
 Answer ONLY with JSON in this shape:
-{"summary": "2-4 sentences: what the user wants and who it is for",
+{"kind": "ui, unclear or other",
+ "reply": "only for unclear and other: 1-3 friendly sentences to the user",
+ "summary": "2-4 sentences: what the user wants and who it is for",
+ "from_docs": "what the document says: purpose, users, main features, fields and rules (empty string if none)",
  "from_images": "what you see in the screenshots: layout, sections, components, colours (empty string if none)",
  "screens": [{"name": "Screen name", "purpose": "what the person does there"}],
  "approach": "2-4 sentences: how you will design it (layout, navigation, components, style)",
  "questions": [{"question": "a question whose answer changes the design", "options": ["short option", "short option"]}]}
+Choose "kind" first:
+- "ui": the message, document or screenshot tells you which app screen is wanted. A short request such as "login page" is enough: ask about the rest in "questions".
+- "unclear": it is about a screen or an app but you can't tell which one, or the screenshot is not an app screen or can't be read, or the document has nothing to build a screen from. In "reply", say what you did understand and ask for what is missing.
+- "other": a greeting, a test message or a question that is not about designing a screen. In "reply", answer briefly and ask what screen they need.
+For "unclear" and "other" fill in only "kind" and "reply". Never invent a screen the user did not ask for.
 Ask 3 to 6 questions about things the request leaves open: platform, navigation, which data to show, empty/error states, branding.
 Give each question 2 to 4 short options. Use at most 8 screens. Never invent client names or personal data."""
 
@@ -110,6 +142,8 @@ Give each question 2 to 4 short options. Use at most 8 screens. Never invent cli
 def plan_text(plan: dict) -> str:
     """The agreed plan, written into the build request."""
     lines = ["Agreed design plan (follow it):", f"Summary: {plan.get('summary', '')}"]
+    if plan.get("from_docs"):
+        lines.append(f"From the document: {plan['from_docs']}")
     if plan.get("from_images"):
         lines.append(f"From the screenshots: {plan['from_images']}")
     screens = [f"{s.get('name', '')} – {s.get('purpose', '')}" for s in plan.get("screens") or [] if isinstance(s, dict)]
@@ -138,6 +172,7 @@ def clean_plan(data: dict) -> dict:
             questions.append({"question": s(q, 300), "options": []})
     return {
         "summary": s(data.get("summary")),
+        "from_docs": s(data.get("from_docs"), 4000),
         "from_images": s(data.get("from_images")),
         "screens": [{"name": s(x.get("name"), 120), "purpose": s(x.get("purpose"), 300)} for x in (data.get("screens") or [])[:8] if isinstance(x, dict)],
         "approach": s(data.get("approach")),

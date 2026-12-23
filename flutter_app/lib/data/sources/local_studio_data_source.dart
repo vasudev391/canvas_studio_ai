@@ -4,6 +4,7 @@ import '../../core/config/dev_accounts.dart';
 import '../../core/network/api_client.dart' show ApiException;
 import '../../services/llm_client.dart';
 import '../../services/project_scanner.dart';
+import '../../services/intake.dart';
 import '../../services/prompts.dart';
 import '../models/models.dart';
 import 'key_value_store.dart';
@@ -170,12 +171,23 @@ class LocalStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<(String?, DesignPlan)> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
+    if (attachments.isEmpty && isSmallTalk(prompt)) return (id: null, plan: null, text: notAScreen);
+    final problem = cantRead(attachments, vision: provider.vision, text: prompt);
+    if (problem != null) return (id: null, plan: null, text: problem);
+    final (:asked, :waiting) = openRequest(chat.messages);
+    attachments = [for (final m in asked) ...m.attachments, ...attachments];
     final me = await _me();
     await accounts.checkLimit(me.id); // no point planning what can't be built
     final (_, projectName) = await _reference(chat);
     final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).toList();
-    final text = StringBuffer('Request: $prompt');
+    final text = StringBuffer(asked.isEmpty
+        ? 'Request: $prompt'
+        : 'What the user wrote before, oldest first:\n${asked.reversed.take(6).toList().reversed.map((m) => '- ${m.text}').join('\n')}\n\nTheir latest message: $prompt');
+    if (waiting != null) {
+      text.write('\n\nYour last plan, which they have not approved. Update it with the latest message:\n${waiting.toPrompt()}\nYou asked: ${waiting.questions.map((q) => q.question).join(' / ')}');
+    }
+    if (chat.revisions.isNotEmpty) text.write('\n\nThis chat already has a screen; the message may be a change to it.');
     if (projectName != null) text.write('\nThe screens must follow the reference "$projectName".');
     for (final d in attachments.where((a) => a.text != null)) {
       text
@@ -210,14 +222,24 @@ class LocalStudioDataSource implements StudioDataSource {
     }
     final seconds = DateTime.now().difference(started).inMilliseconds / 1000;
     final j = extractJson(stripThinking(answer));
-    final ok = j != null && ((j['summary']?.toString() ?? '').isNotEmpty || j['questions'] is List);
+    final reply = j != null && const {'unclear', 'other'}.contains(j['kind']?.toString().trim().toLowerCase());
+    final ok = reply || j != null && ((j['summary']?.toString() ?? '').isNotEmpty || j['questions'] is List);
     await accounts.recordUsage(me.id, kind: 'plan', model: provider.model, success: ok, error: ok ? '' : 'No JSON plan', seconds: seconds, chatId: chat.id);
-    if (!ok) throw const ApiException('The model didn’t send a plan. Try again, or turn off Plan first.');
-    return (null, DesignPlan.fromJson(j));
+    if (!ok) throw const ApiException('The model didn’t send a plan. Try again, or describe the screen in other words.');
+    if (reply) {
+      final said = j['reply']?.toString().trim() ?? '';
+      return (id: null, plan: null, text: said.isEmpty ? unclearRequest : said);
+    }
+    final plan = DesignPlan.fromJson(j);
+    return (id: null, plan: plan, text: plan.summary);
   }
 
   @override
   Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) async* {
+    if (approval == null && attachments.isEmpty && isSmallTalk(prompt)) {
+      yield const GenerationEvent.done(reply: notAScreen);
+      return;
+    }
     final me = await _me();
     await accounts.checkLimit(me.id); // over the limit: no model call
     final key = await _key(provider.id);

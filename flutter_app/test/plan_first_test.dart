@@ -16,6 +16,7 @@ import 'package:nj_ui_studio/features/ai_model/view_model/ai_model_view_model.da
 import 'package:nj_ui_studio/features/auth/view_model/session_view_model.dart';
 import 'package:nj_ui_studio/features/chat/view_model/chats_view_model.dart';
 import 'package:nj_ui_studio/features/workspace/view_model/workspace_view_model.dart';
+import 'package:nj_ui_studio/services/intake.dart';
 import 'package:nj_ui_studio/services/llm_client.dart';
 
 const accounts = DevAccounts(adminPassword: 'Test-Admin-Pass1!', userPassword: 'Test-User-Pass1!');
@@ -114,6 +115,68 @@ void main() {
     await ws.send('Make the button green');
     expect(c.read(chatByIdProvider(chat.id))!.revisions, hasLength(2));
     expect(jsonEncode(sent.last['messages']), isNot(contains('Do not design yet')));
+  });
+
+  test('hello world gets an answer; no model call, no screen', () async {
+    final sent = <Map<String, dynamic>>[];
+    final c = await make(sent);
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'hello world', input: InputKind.prompt);
+    await c.read(workspaceViewModelProvider(chat.id).notifier).send('hello world');
+    final now = c.read(chatByIdProvider(chat.id))!;
+    expect(sent, isEmpty);
+    expect(now.revisions, isEmpty);
+    expect((now.messages.last.text, now.messages.last.plan, now.messages.last.error), (notAScreen, null, false));
+  });
+
+  test('the model can ask instead of planning', () async {
+    final c = await make([], plan: {'kind': 'unclear', 'reply': 'Is this for partners or clients?'});
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'x', input: InputKind.prompt);
+    await c.read(workspaceViewModelProvider(chat.id).notifier).send('Make it for my company');
+    final last = c.read(chatByIdProvider(chat.id))!.messages.last;
+    expect((last.text, last.plan), ('Is this for partners or clients?', null));
+  });
+
+  test('typing yes builds with the picked answers, the first request and its files', () async {
+    final sent = <Map<String, dynamic>>[];
+    final c = await make(sent);
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'Loan', input: InputKind.prompt);
+    final ws = c.read(workspaceViewModelProvider(chat.id).notifier)..addAttachments([png]);
+    await ws.send('Build the loan screen');
+    await ws.send('Add an EMI table'); // changes the plan, builds nothing
+    var now = c.read(chatByIdProvider(chat.id))!;
+    expect(now.revisions, isEmpty);
+    expect(jsonEncode(sent.last['messages']), allOf(contains('Build the loan screen'), contains('Your last plan'), contains('image_url')));
+    ws.draftAnswers(now.messages.length - 1, ['Web', '']);
+    await ws.send('Yes, go ahead!');
+    now = c.read(chatByIdProvider(chat.id))!;
+    expect(now.revisions, hasLength(1));
+    expect(jsonEncode(sent.last['messages']), allOf(contains('Which platform first? → Web'), contains('Build the loan screen'), contains('Add an EMI table'), contains('image_url')));
+  });
+
+  test('only a plain yes counts as a yes', () {
+    for (final t in ['yes', 'Yes!', 'ok go ahead', 'I am ready, build it', 'Let’s start']) {
+      expect(isYes(t), isTrue, reason: t);
+    }
+    for (final t in ['yes but make it blue', 'not ready', 'no', 'build the login screen', '', 'hello']) {
+      expect(isYes(t), isFalse, reason: t);
+    }
+    expect(isSmallTalk('login'), isFalse);
+    expect(isSmallTalk('लॉगिन स्क्रीन'), isFalse);
+    expect(isSmallTalk('???'), isTrue);
+  });
+
+  test('two chats can work at the same time', () async {
+    final c = await make([]);
+    addTearDown(c.dispose);
+    final chats = c.read(chatsViewModelProvider.notifier);
+    final a = await chats.create(prompt: 'A', input: InputKind.prompt), b = await chats.create(prompt: 'B', input: InputKind.prompt);
+    await Future.wait([for (final x in [a, b]) c.read(workspaceViewModelProvider(x.id).notifier).send('Loan screen ${x.id}')]);
+    for (final x in [a, b]) {
+      expect(c.read(chatByIdProvider(x.id))!.messages.last.plan, isNotNull);
+    }
   });
 
   test('a plan that isn’t JSON says so and can be retried', () async {

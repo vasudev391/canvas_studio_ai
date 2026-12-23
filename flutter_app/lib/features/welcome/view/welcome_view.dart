@@ -15,6 +15,7 @@ import '../../chat/view_model/chats_view_model.dart';
 import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/welcome_view_model.dart';
+import 'start_chat.dart';
 
 /// New chat: describe a screen, attach files, or go to screenshot / SRS.
 class WelcomeView extends ConsumerStatefulWidget {
@@ -39,7 +40,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
   }
 
   Future<void> _start() async {
-    final id = await ref.read(welcomeViewModelProvider.notifier).start(_prompt.text);
+    final id = await startChat(context, () => ref.read(welcomeViewModelProvider.notifier).start(_prompt.text));
     if (id != null && mounted) {
       _prompt.clear();
       context.go(Routes.chat(id));

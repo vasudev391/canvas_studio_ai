@@ -25,8 +25,10 @@ MockClient fakeModelServer({List<Map<String, dynamic>>? captured}) => MockClient
       if (req.url.path.endsWith('/models')) {
         return http.Response(jsonEncode({'data': [{'id': 'qwen3.8-27b'}]}), 200);
       }
-      captured?.add(jsonDecode(req.body) as Map<String, dynamic>);
-      const answer = 'Here is a login screen.\n```html\n<!DOCTYPE html><html><body><h1>Login</h1></body></html>\n```';
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      captured?.add(body);
+      final planning = jsonEncode(body['messages']).contains('Do not design yet');
+      final answer = planning ? '{"kind": "ui", "summary": "A login screen.", "questions": []}' : 'Here is a login screen.\n```html\n<!DOCTYPE html><html><body><h1>Login</h1></body></html>\n```';
       final sse = StringBuffer();
       for (final part in [answer.substring(0, 20), answer.substring(20)]) {
         sse.writeln('data: ${jsonEncode({'choices': [{'delta': {'content': part}}]})}');
@@ -78,9 +80,10 @@ void main() {
     final chat = await container.read(chatsViewModelProvider.notifier).create(prompt: 'Login screen', input: InputKind.prompt);
 
     final doc = DocumentReader.read(id: 'd1', name: 'brd.txt', bytes: Uint8List.fromList(utf8.encode('Users sign in with mobile number and OTP.')));
-    container.read(planFirstProvider.notifier).set(false); // build straight away (plan first has its own tests)
     final ws = container.read(workspaceViewModelProvider(chat.id).notifier)..addAttachments([doc]);
     await ws.send('Create the login screen');
+    expect(container.read(chatByIdProvider(chat.id))!.revisions, isEmpty); // asks first
+    await ws.send('yes');
 
     final after = container.read(chatByIdProvider(chat.id))!;
     expect(after.revisions, hasLength(1));
@@ -88,8 +91,9 @@ void main() {
     expect(after.messages.last.text, 'Here is a login screen.');
     expect(after.messages.first.attachments.single.name, 'brd.txt');
     // The document text and the model name went to the server.
-    expect(captured.single['model'], 'qwen3.8-27b');
-    expect(jsonEncode(captured.single['messages']), contains('mobile number and OTP'));
+    expect(captured, hasLength(2)); // the plan, then the build
+    expect(captured.last['model'], 'qwen3.8-27b');
+    expect(jsonEncode(captured.last['messages']), contains('mobile number and OTP'));
     // And it was saved on the device.
     final reloaded = await container.read(dataSourceProvider).chats();
     expect(reloaded.single.revisions.single.id, 'A');
@@ -152,8 +156,9 @@ void main() {
     addTearDown(container.dispose);
     await container.read(aiModelsViewModelProvider.notifier).save(qwen, makeActive: true);
     final chat = await container.read(chatsViewModelProvider.notifier).create(prompt: 'Login', input: InputKind.prompt);
-    container.read(planFirstProvider.notifier).set(false);
-    await container.read(workspaceViewModelProvider(chat.id).notifier).send('Create the login screen');
+    final ws = container.read(workspaceViewModelProvider(chat.id).notifier);
+    await ws.send('Create the login screen');
+    await ws.send('yes');
     final sub = container.listen(myUsageProvider, (_, __) {}); // keeps the autoDispose provider alive
     addTearDown(sub.close);
     final usage = await container.read(myUsageProvider.future);

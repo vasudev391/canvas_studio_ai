@@ -6,6 +6,7 @@ import '../../../core/monitoring/error_reporter.dart';
 import '../../../core/network/api_client.dart';
 import '../../../data/models/models.dart';
 import '../../../services/file_service.dart';
+import '../../../services/intake.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
@@ -100,9 +101,13 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
   void addAttachments(List<Attachment> files) => state = state.copyWith(attachments: [...state.attachments, ...files]);
   void removeAttachment(String id) => state = state.copyWith(attachments: [for (final a in state.attachments) if (a.id != id) a]);
 
-  /// Whether this message should get a plan first: the first request in a
-  /// chat, or any request with files. Small follow-up edits build at once.
-  bool needsPlan(Chat chat, List<Attachment> files) => ref.read(planFirstProvider) && (chat.revisions.isEmpty || files.isNotEmpty);
+  /// A new screen, or anything with files, is checked and planned first and
+  /// built only after a yes. A change to an existing screen builds at once.
+  bool _needsPlan(Chat chat, List<Attachment> files) => chat.revisions.isEmpty || files.isNotEmpty;
+
+  /// Answers picked on a plan card so far, so a typed "yes" sends them too.
+  final _drafts = <int, List<String>>{};
+  void draftAnswers(int index, List<String> answers) => _drafts[index] = answers;
 
   Future<void> send(String prompt) async {
     var text = prompt.trim();
@@ -111,9 +116,14 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     if ((text.isEmpty && files.isEmpty) || state.generating || chat == null) return;
     if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Build the screen described in the attached file';
 
+    if (files.isEmpty && (chat.messages.lastOrNull?.plan?.waiting ?? false) && isYes(text)) {
+      final index = chat.messages.length - 1;
+      return approve(index, _drafts[index] ?? const []);
+    }
+
     final llm = await _llm();
     if (llm == null) return;
-    final planFirst = needsPlan(chat, files);
+    final planFirst = _needsPlan(chat, files);
 
     _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.user, text: text, attachments: files), _pending]));
     state = state.copyWith(generating: true, received: 0, attachments: const [], error: null);
@@ -135,11 +145,11 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     if (plan == null || !plan.waiting) return;
     final llm = await _llm();
     if (llm == null) return;
-    // The request the plan was made for, and its files.
-    final original = chat.messages.take(index).lastWhere((m) => m.sender == Sender.user, orElse: () => const ChatMessage(sender: Sender.user, text: ''));
+    // Everything I asked for since the last screen, and the files.
+    final asked = openRequest(chat.messages.take(index)).asked;
     final agreed = plan.approved(answers);
     final summary = [
-      'Approved the plan. Build it.',
+      approvedText,
       for (final (i, q) in plan.questions.indexed)
         if (i < answers.length && answers[i].trim().isNotEmpty) '• ${q.question} ${answers[i].trim()}',
     ].join('\n');
@@ -154,7 +164,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
           chat: chat,
           prompt: '',
           provider: llm,
-          approval: PlanApproval(messageId: msg.id, plan: agreed, originalPrompt: original.text, originalAttachments: original.attachments.where((a) => a.bytes != null || a.text != null).toList()),
+          approval: PlanApproval(messageId: msg.id, plan: agreed, originalPrompt: asked.map((m) => m.text).join('\n\n'), originalAttachments: [for (final m in asked) ...m.attachments.where((a) => a.bytes != null || a.text != null)]),
         ));
     if (!ok && ref.mounted) {
       // Let them approve again.
@@ -195,10 +205,10 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     try {
       if (files.isNotEmpty) _step('Read ${files.length} file${files.length == 1 ? '' : 's'}');
       if (files.any((f) => f.kind == AttachmentKind.image) && !llm.vision) _step('Images skipped: ${llm.name} is not set to read images');
-      _step('Asked ${llm.name} for a plan and questions');
-      final (id, plan) = await ref.read(chatRepositoryProvider).plan(chat: chat, prompt: text, attachments: files, provider: llm);
+      _step('${llm.name} is checking your request');
+      final (:id, :plan, text: reply) = await ref.read(chatRepositoryProvider).plan(chat: chat, prompt: text, attachments: files, provider: llm);
       if (!ref.mounted) return;
-      _setLast((m) => m.copyWith(id: id, text: plan.summary, plan: plan, pending: false, steps: m.steps.map((s) => s.finished()).toList()));
+      _setLast((m) => m.copyWith(id: id, text: reply, plan: plan, pending: false, steps: m.steps.map((s) => s.finished()).toList()));
     } catch (e, st) {
       reportError(e, st);
       if (ref.mounted) _failed(e);
@@ -258,16 +268,6 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
 
   Future<void> regenerate() => send('Make a different version of the last change');
 }
-
-/// Plan first: ask the model for a summary and questions, and build only
-/// after approval. On by default; the switch is in the chat composer.
-class PlanFirstViewModel extends Notifier<bool> {
-  @override
-  bool build() => true;
-  void set(bool on) => state = on;
-}
-
-final planFirstProvider = NotifierProvider<PlanFirstViewModel, bool>(PlanFirstViewModel.new);
 
 final workspaceViewModelProvider = NotifierProvider.family<WorkspaceViewModel, WorkspaceState, String>(WorkspaceViewModel.new);
 

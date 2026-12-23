@@ -51,8 +51,12 @@ class ApiClient {
   Future<dynamic> get(String path, {Map<String, String>? query}) =>
       _send(path, () => _client.get(_uri(path, query), headers: _headers));
 
-  Future<dynamic> post(String path, {Object? body}) =>
-      _send(path, () => _client.post(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})));
+  /// For requests that wait for the AI model. The server has its own limit
+  /// (the model's timeout), and a second screen may first wait for its turn.
+  static const modelTimeout = Duration(minutes: 30);
+
+  Future<dynamic> post(String path, {Object? body, Duration? timeout}) =>
+      _send(path, () => _client.post(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})), timeout: timeout);
 
   Future<dynamic> patch(String path, {Object? body}) =>
       _send(path, () => _client.patch(_uri(path), headers: _headers, body: jsonEncode(body ?? const {})));
@@ -73,11 +77,11 @@ class ApiClient {
     });
   }
 
-  Future<dynamic> _send(String path, Future<http.Response> Function() call, {bool retried = false}) async {
+  Future<dynamic> _send(String path, Future<http.Response> Function() call, {bool retried = false, Duration? timeout}) async {
     final sentWith = _tokens.token;
     final http.Response res;
     try {
-      res = await call().timeout(_config.timeout);
+      res = await call().timeout(timeout ?? _config.timeout);
     } on TimeoutException {
       throw const ApiException('The server took too long to answer. Try again.');
     } on http.ClientException catch (e) {
@@ -92,7 +96,7 @@ class ApiClient {
       // Another request may already have refreshed while this one was out.
       final renewed = _tokens.token != null && _tokens.token != sentWith;
       if (renewed || (_tokens.refresh != null && await _refreshOnce())) {
-        return _send(path, call, retried: true); // headers are built again with the new token
+        return _send(path, call, retried: true, timeout: timeout); // headers are built again with the new token
       }
     }
     if (res.statusCode == 401 && authCall) throw ApiException(detail, statusCode: 401);

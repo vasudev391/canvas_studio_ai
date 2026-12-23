@@ -87,7 +87,7 @@ def test_plan_that_isnt_json_is_a_clear_error(client, admin_token, user_token):
     chat = _chat(client, user_token)
     r = _plan(client, user_token, chat["id"])
     assert r.status_code == 502
-    assert r.json()["detail"] == "The model didn't send a plan. Try again, or turn off Plan first."
+    assert r.json()["detail"] == "The model didn't send a plan. Try again, or describe the screen in other words."
 
 
 def test_approving_builds_with_answers_and_the_original_files(client, admin_token, user_token):

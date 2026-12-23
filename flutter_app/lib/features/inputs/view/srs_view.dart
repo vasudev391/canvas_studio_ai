@@ -10,6 +10,7 @@ import '../../../data/models/models.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../welcome/view_model/welcome_view_model.dart';
 import '../view_model/inputs_view_model.dart';
+import '../../welcome/view/start_chat.dart';
 
 /// SRS → UI: the model reads the document, lists the screens it needs,
 /// and you pick which ones to generate.
@@ -18,7 +19,7 @@ class SrsView extends ConsumerWidget {
 
   Future<void> _generate(BuildContext context, WidgetRef ref, SrsAnalysis a, {required bool all}) async {
     final prompt = ref.read(srsViewModelProvider.notifier).promptFor(all: all);
-    final id = await ref.read(welcomeViewModelProvider.notifier).start(prompt, attachments: [a.document], input: InputKind.srs);
+    final id = await startChat(context, () => ref.read(welcomeViewModelProvider.notifier).start(prompt, attachments: [a.document], input: InputKind.srs));
     if (id != null && context.mounted) context.go(Routes.chat(id));
   }
 

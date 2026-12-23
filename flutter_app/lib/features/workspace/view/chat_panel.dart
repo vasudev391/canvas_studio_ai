@@ -285,56 +285,23 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
                   ),
                 ),
                 const ModelPickerChip(),
-                _PlanFirstChip(chatId: widget.chatId),
                 const UsageMeter(),
                 _Chip(label: ref.watch(projectNameProvider(chat.projectId)), reference: chat.projectId != null, onTap: () => chat.projectId == null ? context.go(Routes.projects) : context.go(Routes.analysis(chat.projectId!))),
               ]),
             ),
             const SizedBox(width: 8),
             StudioButton(
-              label: vm.needsPlan(chat, ws.attachments) ? 'Plan' : 'Send',
+              label: 'Send',
               kind: BtnKind.primary,
               dense: true,
               busy: ws.generating,
               onPressed: _input.text.trim().isEmpty && ws.attachments.isEmpty ? null : _send,
-              tooltip: vm.needsPlan(chat, ws.attachments)
-                  ? 'Get a plan and questions first; nothing is built until you approve · Enter to send'
-                  : 'Enter to send · Shift+Enter for a new line',
+              tooltip: chat.revisions.isEmpty ? 'I check the request and ask first; nothing is built until you say yes · Enter to send' : 'Enter to send · Shift+Enter for a new line',
             ),
           ]),
         ]),
       ),
     ]);
-  }
-}
-
-/// Plan first on/off. Rebuilds the composer's button label when switched.
-class _PlanFirstChip extends ConsumerWidget {
-  const _PlanFirstChip({required this.chatId});
-  final String chatId;
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final c = StudioColors.of(context);
-    final on = ref.watch(planFirstProvider);
-    return Tooltip(
-      message: on
-          ? 'On: the first request and any request with files gets a summary and questions; nothing is built until you approve.'
-          : 'Off: every request builds straight away.',
-      child: InkWell(
-        onTap: () => ref.read(planFirstProvider.notifier).set(!on),
-        borderRadius: BorderRadius.circular(15),
-        child: Container(
-          height: 30,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(border: Border.all(color: on ? c.accent.withAlpha(120) : c.line), borderRadius: BorderRadius.circular(15)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(on ? Icons.fact_check_outlined : Icons.bolt_outlined, size: 14, color: on ? c.accent : c.text2),
-            const SizedBox(width: 5),
-            Text(on ? 'Plan first' : 'Build at once', style: TextStyle(fontSize: 12, color: on ? c.text : c.text2)),
-          ]),
-        ),
-      ),
-    );
   }
 }
 

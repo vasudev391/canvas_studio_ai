@@ -37,7 +37,14 @@ class WelcomeViewModel extends Notifier<WelcomeState> {
     if ((prompt.trim().isEmpty && files.isEmpty) || state.starting) return null;
     state = state.copyWith(starting: true);
     final title = prompt.trim().isNotEmpty ? prompt : files.first.name;
-    final chat = await ref.read(chatsViewModelProvider.notifier).create(prompt: title, projectId: ref.read(activeProjectIdProvider), styleId: ref.read(activeStyleIdProvider), input: input ?? state.mode);
+    final Chat chat;
+    try {
+      chat = await ref.read(chatsViewModelProvider.notifier).create(prompt: title, projectId: ref.read(activeProjectIdProvider), styleId: ref.read(activeStyleIdProvider), input: input ?? state.mode);
+    } catch (_) {
+      // The page must stay usable: the caller shows the error, the text stays.
+      if (ref.mounted) state = state.copyWith(starting: false);
+      rethrow;
+    }
     final ws = ref.read(workspaceViewModelProvider(chat.id).notifier)..addAttachments(files);
     ws.send(prompt); // fire and forget: the workspace shows progress
     if (ref.mounted) state = const WelcomeState();

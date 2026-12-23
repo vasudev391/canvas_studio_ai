@@ -100,8 +100,8 @@ class HttpStudioDataSource implements StudioDataSource {
       'files': approval == null ? [for (final a in attachments) _file(a)] : const [],
       if (approval != null) 'plan_message_id': approval.messageId,
       if (approval != null) 'answers': approval.plan.answers,
-    }) as Map<String, dynamic>;
-    yield const GenerationEvent.step('Checked output with the validator');
+    }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
+    if (body['revision'] is Map) yield const GenerationEvent.step('Checked output with the validator');
     yield GenerationEvent.done(
       revision: body['revision'] is Map ? Revision.fromJson(body['revision'] as Map<String, dynamic>) : null,
       reply: body['reply'] as String? ?? 'Done.',
@@ -109,19 +109,20 @@ class HttpStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<(String?, DesignPlan)> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
     final body = await _api.post('/api/plan-ui', body: {
       'chat_id': chat.id,
       'prompt': prompt,
       'provider_id': provider.id,
       'files': [for (final a in attachments) _file(a)],
-    }) as Map<String, dynamic>;
-    return (body['message_id']?.toString(), DesignPlan.fromJson(Map<String, dynamic>.from(body['plan'] as Map)));
+    }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
+    final plan = body['plan'] is Map ? DesignPlan.fromJson(Map<String, dynamic>.from(body['plan'] as Map)) : null;
+    return (id: body['message_id']?.toString(), plan: plan, text: plan?.summary ?? body['reply']?.toString() ?? '');
   }
 
   @override
   Future<SrsAnalysis> analyseSrs({required Attachment document, required LlmProvider provider}) async {
-    final body = await _api.post('/api/analyze-brd', body: {'provider_id': provider.id, 'file': _file(document)}) as Map<String, dynamic>;
+    final body = await _api.post('/api/analyze-brd', body: {'provider_id': provider.id, 'file': _file(document)}, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
     return SrsAnalysis(
       document: document,
       summary: body['summary']?.toString() ?? '',

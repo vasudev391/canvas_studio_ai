@@ -410,6 +410,7 @@ enum PlanStatus { waiting, approved }
 class DesignPlan {
   const DesignPlan({
     required this.summary,
+    this.fromDocs = '',
     this.fromImages = '',
     this.screens = const [],
     this.approach = '',
@@ -418,6 +419,7 @@ class DesignPlan {
     this.answers = const [],
   });
   final String summary;
+  final String fromDocs; // what the attached document says
   final String fromImages; // what it saw in the screenshots
   final List<PlanScreen> screens;
   final String approach;
@@ -428,11 +430,12 @@ class DesignPlan {
   bool get waiting => status == PlanStatus.waiting;
 
   DesignPlan approved(List<String> answers) => DesignPlan(
-      summary: summary, fromImages: fromImages, screens: screens, approach: approach, questions: questions, status: PlanStatus.approved, answers: answers);
-  DesignPlan reopened() => DesignPlan(summary: summary, fromImages: fromImages, screens: screens, approach: approach, questions: questions);
+      summary: summary, fromDocs: fromDocs, fromImages: fromImages, screens: screens, approach: approach, questions: questions, status: PlanStatus.approved, answers: answers);
+  DesignPlan reopened() => DesignPlan(summary: summary, fromDocs: fromDocs, fromImages: fromImages, screens: screens, approach: approach, questions: questions);
 
   Map<String, dynamic> toJson() => {
         'summary': summary,
+        'from_docs': fromDocs,
         'from_images': fromImages,
         'screens': [for (final s in screens) s.toJson()],
         'approach': approach,
@@ -443,6 +446,7 @@ class DesignPlan {
 
   factory DesignPlan.fromJson(Map<String, dynamic> j) => DesignPlan(
         summary: j['summary']?.toString() ?? '',
+        fromDocs: j['from_docs']?.toString() ?? '',
         fromImages: j['from_images']?.toString() ?? '',
         screens: [
           for (final s in (j['screens'] as List? ?? const []))
@@ -457,6 +461,7 @@ class DesignPlan {
   /// The agreed plan, written into the build request (same as the backend).
   String toPrompt() {
     final b = StringBuffer('Agreed design plan (follow it):\nSummary: $summary');
+    if (fromDocs.isNotEmpty) b.write('\nFrom the document: $fromDocs');
     if (fromImages.isNotEmpty) b.write('\nFrom the screenshots: $fromImages');
     if (screens.isNotEmpty) b.write('\nScreens: ${screens.map((s) => '${s.name} – ${s.purpose}').join('; ')}');
     if (approach.isNotEmpty) b.write('\nApproach: $approach');
@@ -468,6 +473,10 @@ class DesignPlan {
     return b.toString();
   }
 }
+
+/// The answer to a request: a plan to approve, or (plan == null) a reply that
+/// asks for what is missing. [id] is the server's message id.
+typedef PlanReply = ({String? id, DesignPlan? plan, String text});
 
 /// A plan the person approved, sent with the build request.
 class PlanApproval {

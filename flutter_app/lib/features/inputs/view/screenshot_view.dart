@@ -11,6 +11,7 @@ import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../../welcome/view_model/welcome_view_model.dart';
 import '../view_model/inputs_view_model.dart';
+import '../../welcome/view/start_chat.dart';
 
 /// Screenshot → UI: upload a screen or design reference and the model
 /// rebuilds it (in the reference project's style when one is chosen).
@@ -36,7 +37,7 @@ class _ScreenshotViewState extends ConsumerState<ScreenshotView> {
     final prompt = 'Recreate the attached screenshot as a working screen'
         '${project == null ? '' : ', using the ${project.name} design system instead of the screenshot’s own colours'}.'
         '${_note.text.trim().isEmpty ? '' : ' Also: ${_note.text.trim()}'}';
-    final id = await ref.read(welcomeViewModelProvider.notifier).start(prompt, attachments: [img], input: InputKind.screenshot);
+    final id = await startChat(context, () => ref.read(welcomeViewModelProvider.notifier).start(prompt, attachments: [img], input: InputKind.screenshot));
     if (!mounted) return;
     setState(() => starting = false);
     if (id != null) {

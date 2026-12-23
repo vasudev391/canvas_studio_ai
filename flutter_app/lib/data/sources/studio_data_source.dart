@@ -37,10 +37,10 @@ abstract interface class StudioDataSource {
   /// With [approval], builds from an approved plan (and its answers).
   Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, PlanApproval? approval});
 
-  /// Plan first: reads the request, documents and screenshots and returns a
-  /// summary, an approach and questions. Builds nothing. Returns the plan
-  /// message's id (server mode) and the plan.
-  Future<(String?, DesignPlan)> plan({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider});
+  /// Reads the request, documents and screenshots. A proper request gets a plan
+  /// with questions; a greeting or an unclear one gets a reply asking for more.
+  /// Builds nothing. [chat] is the chat before this message.
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider});
 
   /// Reads an SRS / BRD and lists the screens it needs.
   Future<SrsAnalysis> analyseSrs({required Attachment document, required LlmProvider provider});

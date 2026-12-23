@@ -16,12 +16,13 @@ from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, 
 from app.routers.llm import get_provider
 from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, PlanIn, ProjectIn, WidgetPatch
 from app.serializers import chat_json, project_json, revision_json
-from app.services import limits
-from app.services.llm_client import PLAN_SYSTEM, SRS_SYSTEM, clean_plan, extract_html, extract_json, plan_text, system_prompt
+from app.services import intake, limits
+from app.services.llm_client import PLAN_SYSTEM, SRS_SYSTEM, clean_plan, doc_chars, extract_html, extract_json, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
 DOC_CHARS = 60000
+APPROVED = "Approved the plan. Build it."
 
 
 def _own_chat(session: Session, user: User, chat_id: str) -> Chat:
@@ -132,11 +133,15 @@ def _reference(session: Session, chat: Chat) -> tuple[dict | None, str | None]:
     return None, None
 
 
-def _content(text: str, files: list[FileIn], vision: bool) -> list | str:
+def _content(text: str, files: list[FileIn], provider) -> list | str:
     """The user turn: text plus documents, and screenshots when the model reads images."""
+    vision, room = bool((provider.settings_json or {}).get("vision")), doc_chars(provider)
     for f in files:
         if f.text:
-            text += f"\n\n--- {f.name} ---\n{f.text[:DOC_CHARS]}"
+            text += f"\n\n--- {f.name} ---\n{f.text[:room]}"
+            if len(f.text) > room:
+                text += "\n[The rest of this document was too long to include. Say so in the summary.]"
+            room = max(0, room - len(f.text))
     images = [f for f in files if f.data_url and f.mime.startswith("image/")]
     if vision and images:
         return [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": f.data_url}} for f in images]
@@ -155,28 +160,70 @@ def _stored_files(session: Session, settings: Settings, message_id: str) -> list
     return out
 
 
+def _open_request(session: Session, chat: Chat) -> tuple[list[Message], dict | None]:
+    """My messages since the last screen was built, and the plan still waiting.
+    A reply to a plan or a question only makes sense together with these."""
+    asked, waiting = [], None
+    for m in session.scalars(select(Message).where(Message.chat_id == chat.id).order_by(Message.created_at, Message.id)):
+        if m.revision_id:
+            asked, waiting = [], None
+        elif m.sender == "user" and m.text != APPROVED and (not intake.small_talk(m.text) or session.scalar(select(AttachmentRow.id).where(AttachmentRow.message_id == m.id))):
+            asked.append(m)
+        elif m.plan_json and m.plan_json.get("status") == "waiting":
+            waiting = m.plan_json
+    return asked, waiting
+
+
+def _say(session: Session, chat: Chat, text: str) -> Message:
+    m = Message(chat_id=chat.id, sender="ai", text=text)
+    session.add(m)
+    chat.updated_at = utcnow()
+    session.commit()
+    return m
+
+
 def _usage(usage: dict) -> dict:
     return {"prompt_tokens": int(usage.get("prompt_tokens", 0)), "completion_tokens": int(usage.get("completion_tokens", 0))}
 
 
 @router.post("/plan-ui")
 def plan(body: PlanIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
-    """Reads the request, documents and screenshots and answers with a plan
-    and questions. Builds nothing; the owner approves through /generate-ui."""
+    """Reads the request, documents and screenshots. A proper request gets a plan
+    and questions; anything else gets a reply (plan = null) asking for what is
+    missing. Builds nothing; the owner approves through /generate-ui."""
     chat = _own_chat(session, user, body.chat_id)
+    asked, waiting = _open_request(session, chat)
+    if not body.files and intake.small_talk(body.prompt):
+        session.add(Message(chat_id=chat.id, sender="user", text=body.prompt))
+        session.flush()
+        return {"message_id": _say(session, chat, intake.NOT_A_SCREEN).id, "plan": None, "reply": intake.NOT_A_SCREEN, "steps": []}
     limits.check(session, user)  # no point planning what can't be built
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
     vision = bool((provider.settings_json or {}).get("vision"))
     text = f"Request: {body.prompt}"
+    if asked:
+        text = "What the user wrote before, oldest first:\n" + "\n".join(f"- {m.text[:1000]}" for m in asked[-6:]) + f"\n\nTheir latest message: {body.prompt}"
+    if waiting:
+        text += "\n\nYour last plan, which they have not approved. Update it with the latest message:\n" + plan_text(waiting)
+        text += "\nYou asked: " + " / ".join(q["question"] for q in waiting.get("questions") or [])
+    if session.scalar(select(Revision.id).where(Revision.chat_id == chat.id)):
+        text += "\n\nThis chat already has a screen; the message may be a change to it."
     if project_name:
         text += f"\nThe screens must follow the reference \"{project_name}\"."
-    messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": _content(text, body.files, vision)}]
+    files = [f for m in asked for f in _stored_files(session, settings, m.id)] + body.files
+    messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": _content(text, files, provider)}]
 
     user_msg = Message(chat_id=chat.id, sender="user", text=body.prompt)
     session.add(user_msg)
     session.flush()
     _save_files(session, settings, user, user_msg.id, body.files)
+    # Before the model is called: an open change locks the whole SQLite file, and
+    # nobody could save anything until the model has answered.
+    session.commit()
+
+    if (problem := intake.cant_read(body.files, vision, body.prompt)) is not None:
+        return {"message_id": _say(session, chat, problem).id, "plan": None, "reply": problem, "steps": []}
 
     temp = float(((provider.settings_json or {}).get("temperature") or {}).get("questions", 0.2))
     start = time.perf_counter()
@@ -189,13 +236,18 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
         raise HTTPException(502, f"The model failed: {e}")
     seconds = time.perf_counter() - start
     data = extract_json(answer)
+    if data and str(data.get("kind") or "ui").strip().lower() in ("unclear", "other"):
+        reply = str(data.get("reply") or "").strip()[:1500] or intake.UNCLEAR
+        ai = _say(session, chat, reply)
+        limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=True, seconds=seconds, chat_id=chat.id, **_usage(usage))
+        return {"message_id": ai.id, "plan": None, "reply": reply, "steps": []}
     if not data or not (data.get("summary") or data.get("questions")):
-        msg = "The model didn't send a plan. Try again, or turn off Plan first."
+        msg = "The model didn't send a plan. Try again, or describe the screen in other words."
         session.add(Message(chat_id=chat.id, sender="ai", text=msg, error="no plan"))
         session.commit()
         limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=False, error="No JSON plan", seconds=seconds, chat_id=chat.id, **_usage(usage))
         raise HTTPException(502, msg)
-    planned = {**clean_plan(data), "user_message_id": user_msg.id}
+    planned = {**clean_plan(data), "user_message_id": user_msg.id, "request_ids": [m.id for m in asked] + [user_msg.id]}
     ai = Message(chat_id=chat.id, sender="ai", text=planned["summary"], plan_json=planned)
     session.add(ai)
     chat.updated_at = utcnow()
@@ -210,7 +262,12 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
     limits.check(session, user)
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
-    vision = bool((provider.settings_json or {}).get("vision"))
+
+    if not body.plan_message_id and not body.files and intake.small_talk(body.prompt):
+        session.add(Message(chat_id=chat.id, sender="user", text=body.prompt))
+        session.flush()
+        _say(session, chat, intake.NOT_A_SCREEN)
+        return {"reply": intake.NOT_A_SCREEN, "revision": None}
 
     files, text, plan_msg = body.files, body.prompt, None
     if body.plan_message_id:
@@ -220,22 +277,24 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
         if plan_msg.plan_json.get("status") == "approved":
             raise HTTPException(409, "This plan was already built.")
         agreed = {**plan_msg.plan_json, "answers": [a[:500] for a in body.answers]}
-        original = session.get(Message, agreed.get("user_message_id") or "")
-        files = _stored_files(session, settings, original.id) if original else []
-        text = "\n\n".join(x for x in [original.text if original else "", plan_text(agreed), body.prompt] if x.strip())
+        ids = agreed.get("request_ids") or [agreed.get("user_message_id") or ""]
+        originals = [m for m in (session.get(Message, i) for i in ids) if m is not None]
+        files = [f for m in originals for f in _stored_files(session, settings, m.id)]
+        text = "\n\n".join(x for x in [*(m.text for m in originals), plan_text(agreed), body.prompt] if x.strip())
         plan_msg.plan_json = {**agreed, "status": "approved"}
 
     previous = session.scalar(select(Revision).where(Revision.chat_id == chat.id).order_by(Revision.created_at.desc(), Revision.id.desc()))
     if previous:
         text = f"Current prototype (change it as asked, keep the rest):\n```html\n{previous.html}\n```\n\n{text}"
-    messages = [{"role": "system", "content": system_prompt(profile, project_name)}, {"role": "user", "content": _content(text, files, vision)}]
+    messages = [{"role": "system", "content": system_prompt(profile, project_name)}, {"role": "user", "content": _content(text, files, provider)}]
 
-    shown = body.prompt.strip() or ("Approved the plan. Build it." if plan_msg else "")
+    shown = body.prompt.strip() or (APPROVED if plan_msg else "")
     user_msg = Message(chat_id=chat.id, sender="user", text=shown)
     session.add(user_msg)
     session.flush()
     if not plan_msg:
         _save_files(session, settings, user, user_msg.id, body.files)
+    session.commit()  # see plan(): never hold the database while the model works
 
     temp = float(((provider.settings_json or {}).get("temperature") or {}).get("html", 0.15))
     start = time.perf_counter()
@@ -259,7 +318,7 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
         revision = Revision(chat_id=chat.id, label=_label(count), note=(note or shown or "Built from the plan")[:255], html=html, model=provider.model, seconds=round(seconds, 1), created_by=user.id)
         session.add(revision)
     reply = note or ("Done." if html else answer[:2000])
-    session.add(Message(chat_id=chat.id, sender="ai", text=reply, revision_id=revision.label if revision else None, error="" if html else "no html"))
+    session.add(Message(chat_id=chat.id, sender="ai", text=reply, revision_id=revision.label if revision else None, error="" if html or answer.strip() else "no html"))
     chat.updated_at = utcnow()
     session.commit()
     limits.record(
@@ -273,7 +332,8 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
 def analyze(body: AnalyzeIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     limits.check(session, user)
     provider = get_provider(session, body.provider_id, user)
-    messages = [{"role": "system", "content": SRS_SYSTEM}, {"role": "user", "content": f"--- {body.file.name} ---\n{(body.file.text or '')[:DOC_CHARS]}"}]
+    messages = [{"role": "system", "content": SRS_SYSTEM}, {"role": "user", "content": f"--- {body.file.name} ---\n{(body.file.text or '')[:doc_chars(provider)]}"}]
+    session.commit()  # see plan()
     start = time.perf_counter()
     try:
         answer, usage = _call(request, settings, provider, messages, 0.2)
