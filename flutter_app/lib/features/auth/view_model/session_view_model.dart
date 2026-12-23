@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/monitoring/error_reporter.dart';
 import '../../../data/models/models.dart';
 
 class SessionState {
@@ -51,7 +52,8 @@ class SessionViewModel extends Notifier<SessionState> {
     try {
       final user = await ref.read(authRepositoryProvider).signIn(email: email, password: password, asAdmin: asAdmin);
       if (ref.mounted) state = SessionState(user: user, openAdmin: asAdmin);
-    } catch (e) {
+    } catch (e, st) {
+      reportError(e, st);
       if (ref.mounted) state = SessionState(error: _message(e));
     }
   }
@@ -63,7 +65,8 @@ class SessionViewModel extends Notifier<SessionState> {
       final user = state.user;
       if (user != null && ref.mounted) state = SessionState(user: user.copyWith(mustChangePassword: false), openAdmin: state.openAdmin);
       return null;
-    } catch (e) {
+    } catch (e, st) {
+      reportError(e, st);
       return _message(e);
     }
   }

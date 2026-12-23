@@ -266,3 +266,22 @@ class Comment(IdMixin, Base):
     resolved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     deleted_at: Mapped[datetime | None]
+
+
+class ErrorGroup(IdMixin, Base):
+    """One bug, however often it happens: same place and same message count up here."""
+
+    __tablename__ = "error_groups"
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    source: Mapped[str] = mapped_column(String(10), index=True)  # app | server | model
+    kind: Mapped[str] = mapped_column(String(120), default="")  # exception type
+    message: Mapped[str] = mapped_column(Text, default="")
+    stack: Mapped[str] = mapped_column(Text, default="")
+    place: Mapped[str] = mapped_column(String(200), default="")  # screen or API route
+    client: Mapped[str] = mapped_column(String(255), default="")  # browser of the latest report
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    user_ids: Mapped[list] = mapped_column(JSON, default=list)  # who was hit, at most errors.MAX_USERS
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open | fixed
+    came_back: Mapped[bool] = mapped_column(Boolean, default=False)  # seen again after being marked fixed
+    first_seen: Mapped[datetime] = mapped_column(default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(default=utcnow, index=True)

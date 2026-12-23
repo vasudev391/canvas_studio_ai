@@ -21,6 +21,7 @@ class Routes {
   static const adminDesigns = '/admin/designs';
   static const adminLimits = '/admin/limits';
   static const adminAudit = '/admin/audit';
+  static const adminErrors = '/admin/errors';
   static const adminSettings = '/admin/settings';
   static String adminUser(String id) => '/admin/users/$id';
 

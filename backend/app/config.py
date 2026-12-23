@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:8080"]
     timezone: str = "Asia/Kolkata"
     storage_dir: str = "storage"
+    log_file: str = ""  # warnings and errors are also written here
     web_dir: str = ""  # a Flutter web build to serve at /, so app and API share one address
 
     @field_validator("database_url")

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/monitoring/error_reporter.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
@@ -53,7 +54,8 @@ class _ProjectsViewState extends ConsumerState<ProjectsView> {
       });
       showStudioSnack(context, 'Imported ${p.name}: ${p.widgetCount} widgets found');
       context.go(Routes.analysis(p.id));
-    } catch (e) {
+    } catch (e, st) {
+      reportError(e, st);
       if (mounted) showStudioSnack(context, '$e');
     } finally {
       if (mounted) setState(() => busy = false);

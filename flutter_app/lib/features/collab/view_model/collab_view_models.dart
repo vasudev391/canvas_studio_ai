@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/monitoring/error_reporter.dart';
 import '../../../core/network/api_client.dart';
 import '../../../data/models/models.dart';
 import '../../chat/view_model/chats_view_model.dart';
@@ -14,7 +15,8 @@ Future<String?> _run(Future<void> Function() action) async {
   try {
     await action();
     return null;
-  } catch (e) {
+  } catch (e, st) {
+    reportError(e, st);
     return _message(e);
   }
 }
@@ -74,7 +76,8 @@ Future<(Chat?, String?)> forkChat(WidgetRef ref, String chatId, {String? revisio
     final chat = await ref.read(collabRepositoryProvider).fork(chatId, revision: revision);
     ref.read(chatsViewModelProvider.notifier).add(chat);
     return (chat, null);
-  } catch (e) {
+  } catch (e, st) {
+    reportError(e, st);
     return (null, _message(e));
   }
 }

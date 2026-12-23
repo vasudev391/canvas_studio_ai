@@ -7,6 +7,7 @@ or a deleted checkout never touches it:
       studio.db     the database (chats, projects, accounts, settings)
       files/        uploaded files
       server.env    this PC's secret keys, and optional server settings
+      logs/         server.log: warnings and errors
       postgres/     exports made by to_postgres.py
 
 It sits next to the project folder. Set NJ_DATA_DIR to keep it elsewhere.

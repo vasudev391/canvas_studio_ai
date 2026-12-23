@@ -2,6 +2,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/monitoring/error_reporter.dart';
 import '../../../core/network/api_client.dart';
 import '../../../data/models/models.dart';
 import '../../../services/file_service.dart';
@@ -90,7 +91,8 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     try {
       final files = await ref.read(fileServiceProvider).pick(kind: kind);
       if (ref.mounted) state = state.copyWith(attachments: [...state.attachments, ...files], picking: false);
-    } catch (e) {
+    } catch (e, st) {
+      reportError(e, st);
       if (ref.mounted) state = state.copyWith(picking: false, error: 'Couldn’t open the file: $e');
     }
   }
@@ -197,7 +199,8 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
       final (id, plan) = await ref.read(chatRepositoryProvider).plan(chat: chat, prompt: text, attachments: files, provider: llm);
       if (!ref.mounted) return;
       _setLast((m) => m.copyWith(id: id, text: plan.summary, plan: plan, pending: false, steps: m.steps.map((s) => s.finished()).toList()));
-    } catch (e) {
+    } catch (e, st) {
+      reportError(e, st);
       if (ref.mounted) _failed(e);
     } finally {
       await _finish();
@@ -224,7 +227,8 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
         }
       }
       return true;
-    } catch (e) {
+    } catch (e, st) {
+      reportError(e, st);
       if (ref.mounted) _failed(e);
       return false;
     } finally {

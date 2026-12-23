@@ -47,6 +47,7 @@ def main() -> None:
     env.setdefault("CORS_ORIGINS", json.dumps([f"http://localhost:{a.web_port}", f"http://127.0.0.1:{a.web_port}"]))
     env.setdefault("APP_URL", f"http://localhost:{a.port}")
     env.setdefault("WEB_DIR", str(local.ROOT / "flutter_app" / "build" / "web"))
+    env.setdefault("LOG_FILE", str(local.DATA / "logs" / "server.log"))
     local.migrate(env)
     where = env["DATABASE_URL"] if env["DATABASE_URL"].startswith("sqlite") else "PostgreSQL"
     print(f"Database: {where.removeprefix('sqlite:///')}", flush=True)

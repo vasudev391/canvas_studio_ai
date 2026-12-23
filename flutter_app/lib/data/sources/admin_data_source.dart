@@ -31,6 +31,10 @@ abstract interface class AdminDataSource {
   Future<List<AdminDesign>> designs();
   Future<List<AuditEntry>> audit({String? action});
 
+  Future<List<AppError>> errors({required bool fixed});
+  Future<void> setErrorFixed(String id, bool fixed);
+  Future<String> errorReport(); // all open errors as text
+
   Future<AppSettingsData> settings();
   Future<AppSettingsData> saveSettings(AppSettingsData s);
 }

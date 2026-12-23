@@ -181,6 +181,47 @@ class AuditEntry {
   }
 }
 
+/// One bug in Admin → Errors, however often it happened.
+class AppError {
+  const AppError({
+    required this.id, required this.ref, required this.source, required this.kind, required this.message, required this.stack, required this.place,
+    required this.client, required this.count, required this.users, required this.fixed, required this.cameBack, required this.firstSeen, required this.lastSeen,
+  });
+  final String id;
+  final String ref; // the short code shown to the user
+  final String source; // app | server | model
+  final String kind;
+  final String message;
+  final String stack;
+  final String place; // screen or API route
+  final String client; // browser
+  final int count;
+  final int users;
+  final bool fixed;
+  final bool cameBack;
+  final DateTime firstSeen;
+  final DateTime lastSeen;
+
+  String get sourceLabel => switch (source) { 'app' => 'App', 'model' => 'AI model', _ => 'Server' };
+
+  factory AppError.fromJson(Map<String, dynamic> j) => AppError(
+        id: j['id'] as String,
+        ref: j['ref'] as String? ?? '',
+        source: j['source'] as String? ?? '',
+        kind: j['kind'] as String? ?? '',
+        message: j['message'] as String? ?? '',
+        stack: j['stack'] as String? ?? '',
+        place: j['place'] as String? ?? '',
+        client: j['client'] as String? ?? '',
+        count: j['count'] as int? ?? 0,
+        users: j['users'] as int? ?? 0,
+        fixed: j['status'] == 'fixed',
+        cameBack: j['came_back'] == true,
+        firstSeen: _time(j['first_seen']) ?? DateTime.now(),
+        lastSeen: _time(j['last_seen']) ?? DateTime.now(),
+      );
+}
+
 class DayCount {
   const DayCount(this.date, this.count);
   final DateTime date;

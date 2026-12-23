@@ -25,6 +25,7 @@ class AdminShell extends ConsumerWidget {
     (Icons.speed_outlined, 'Usage & limits', Routes.adminLimits),
     (Icons.memory_outlined, 'AI models', Routes.aiModels),
     (Icons.receipt_long_outlined, 'Audit log', Routes.adminAudit),
+    (Icons.bug_report_outlined, 'Errors', Routes.adminErrors),
     (Icons.tune_outlined, 'Settings', Routes.adminSettings),
   ];
 

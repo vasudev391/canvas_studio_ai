@@ -30,6 +30,7 @@ def client_ip(request: Request) -> str:
 
 
 def current_user(
+    request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -39,6 +40,7 @@ def current_user(
     user = session.get(User, decode_access(creds.credentials, settings))
     if user is None:
         raise HTTPException(401, "Please sign in.")
+    request.state.user_id = user.id  # so an error report can say who was affected
     if (err := status_error(user)) is not None:
         raise err
     now = utcnow()

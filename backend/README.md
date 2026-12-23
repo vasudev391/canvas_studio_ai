@@ -21,6 +21,15 @@ All of them use `../studio-data/`, next to the project folder: `studio.db`, `fil
 To run on PostgreSQL afterwards, set `DATABASE_URL` in `server.env`. On a new server, also carry over
 `KEY_ENCRYPTION_KEY` (saved model API keys need it) and copy `files/` to `STORAGE_DIR`.
 
+## Error monitoring
+
+- **Admin → Errors** lists every failure in the app, the server and the AI model: one row per bug, with a count, the number of
+  people hit, the page or API route and the stack. Mark a bug fixed; it reopens by itself if it happens again.
+- **Copy report** gives all open errors as text for a ticket or an AI assistant.
+- `studio-data/logs/server.log` has the server's warnings and errors (5 files of 2 MB at most).
+- In the app, call `reportError(e, st)` in any `catch` that shows a message. It does nothing in local mode and tests.
+- Emails, tokens, passwords, long numbers and files are masked, and request bodies are never stored (`services/errors.py`).
+
 ## Run it by hand (the backend VM)
 
 ```bash

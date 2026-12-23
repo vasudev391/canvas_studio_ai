@@ -486,6 +486,17 @@ class LocalAdminStore implements AdminDataSource {
     ];
   }
 
+  // Errors are only collected by the backend; the screen says so in demo mode.
+
+  @override
+  Future<List<AppError>> errors({required bool fixed}) async => const [];
+
+  @override
+  Future<void> setErrorFixed(String id, bool fixed) async {}
+
+  @override
+  Future<String> errorReport() async => '';
+
   // ----------------------------------------------------- admin: overview
 
   @override

@@ -79,6 +79,16 @@ class HttpAdminDataSource implements AdminDataSource {
   Future<List<AuditEntry>> audit({String? action}) async =>
       [for (final j in _items(await _api.get('/api/admin/audit', query: {if (action != null) 'action': action, 'size': '100'}))) AuditEntry.fromJson(j)];
 
+  @override
+  Future<List<AppError>> errors({required bool fixed}) async =>
+      [for (final j in _items(await _api.get('/api/admin/errors', query: {'status': fixed ? 'fixed' : 'open'}))) AppError.fromJson(j)];
+
+  @override
+  Future<void> setErrorFixed(String id, bool fixed) => _api.patch('/api/admin/errors/$id', body: {'status': fixed ? 'fixed' : 'open'});
+
+  @override
+  Future<String> errorReport() async => (await _api.get('/api/admin/errors/report') as Map)['text'] as String;
+
   /// Settings + the default plan, merged into one object for the screens.
   @override
   Future<AppSettingsData> settings() async {

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/ai_model/view/ai_model_editor_view.dart';
+import '../../features/admin/view/admin_errors_view.dart';
 import '../../features/admin/view/admin_lists_views.dart';
 import '../../features/admin/view/admin_overview_view.dart';
 import '../../features/admin/view/admin_settings_views.dart';
@@ -80,6 +81,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: Routes.adminDesigns, pageBuilder: (c, s) => _page(s, const AdminDesignsView())),
           GoRoute(path: Routes.adminLimits, pageBuilder: (c, s) => _page(s, const AdminLimitsView())),
           GoRoute(path: Routes.adminAudit, pageBuilder: (c, s) => _page(s, const AdminAuditView())),
+          GoRoute(path: Routes.adminErrors, pageBuilder: (c, s) => _page(s, const AdminErrorsView())),
           GoRoute(path: Routes.adminSettings, pageBuilder: (c, s) => _page(s, const AdminSettingsView())),
         ],
       ),

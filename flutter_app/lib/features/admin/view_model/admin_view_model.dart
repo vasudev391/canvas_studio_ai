@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/monitoring/error_reporter.dart';
 import '../../../data/models/models.dart';
 import '../../../data/sources/admin_data_source.dart';
 
@@ -50,6 +51,7 @@ final adminPromptsProvider = FutureProvider.autoDispose.family<List<PromptRow>, 
 final adminProjectsProvider = FutureProvider.autoDispose<List<AdminProject>>((ref) => _src(ref).projects());
 final adminDesignsProvider = FutureProvider.autoDispose<List<AdminDesign>>((ref) => _src(ref).designs());
 final adminAuditProvider = FutureProvider.autoDispose<List<AuditEntry>>((ref) => _src(ref).audit());
+final adminErrorsProvider = FutureProvider.autoDispose.family<List<AppError>, bool>((ref, fixed) => _src(ref).errors(fixed: fixed));
 final adminSettingsProvider = FutureProvider.autoDispose<AppSettingsData>((ref) => _src(ref).settings());
 
 /// Pending count for the badge on "Users".
@@ -70,10 +72,12 @@ class AdminActions {
         ..invalidate(pendingCountProvider)
         ..invalidate(adminOverviewProvider)
         ..invalidate(adminAuditProvider)
+        ..invalidate(adminErrorsProvider)
         ..invalidate(adminSettingsProvider);
       if (userId != null) _ref.invalidate(adminUserProvider(userId));
       return null;
-    } catch (e) {
+    } catch (e, st) {
+      reportError(e, st);
       return e.toString().replaceFirst(RegExp(r' \(\d{3}\)$'), '');
     }
   }
@@ -86,6 +90,15 @@ class AdminActions {
   Future<String?> topUp(String id, int extra, {String reason = ''}) => _run(() => _s.addTopUp(id, extra, reason: reason), userId: id);
   Future<String?> resetToday(String id) => _run(() => _s.resetToday(id), userId: id);
   Future<String?> saveSettings(AppSettingsData s) => _run(() => _s.saveSettings(s));
+
+  Future<String?> setErrorFixed(String id, bool fixed) => _run(() => _s.setErrorFixed(id, fixed));
+
+  /// Returns (all open errors as text, error).
+  Future<(String?, String?)> errorReport() async {
+    String? text;
+    final err = await _run(() async => text = await _s.errorReport());
+    return (text, err);
+  }
 
   /// Returns (temporary password, error).
   Future<(String?, String?)> resetPassword(String id) async {
