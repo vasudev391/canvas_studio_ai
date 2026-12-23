@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 /// App settings read at build time with --dart-define.
 ///
 /// Local mode (default): chats, projects and model settings are kept on
@@ -19,8 +21,12 @@ class AppConfig {
   /// Kept for older code paths: same as [localMode].
   bool get useMock => localMode;
 
-  factory AppConfig.fromEnvironment() => const AppConfig(
-        apiBaseUrl: String.fromEnvironment('API_BASE_URL', defaultValue: 'http://localhost:8000'),
-        localMode: bool.fromEnvironment('LOCAL_MODE', defaultValue: bool.fromEnvironment('USE_MOCK', defaultValue: true)),
+  static const _api = String.fromEnvironment('API_BASE_URL', defaultValue: 'http://localhost:8000');
+
+  /// An empty API_BASE_URL on the web means "the address this page came from":
+  /// the backend serves the web build itself (serve-web.sh).
+  factory AppConfig.fromEnvironment() => AppConfig(
+        apiBaseUrl: _api.isEmpty && kIsWeb ? Uri.base.origin : _api,
+        localMode: const bool.fromEnvironment('LOCAL_MODE', defaultValue: bool.fromEnvironment('USE_MOCK', defaultValue: true)),
       );
 }
