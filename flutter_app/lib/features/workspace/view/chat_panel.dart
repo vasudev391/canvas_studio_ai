@@ -187,7 +187,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
     final llm = ref.watch(activeLlmProvider);
     if (chat == null) return const SizedBox.shrink();
     final msgs = chat.messages;
-    final count = msgs.length + msgs.fold<int>(0, (n, m) => n + m.steps.length);
+    final count = msgs.length + msgs.fold<int>(0, (n, m) => n + m.steps.length + (m.pending ? 0 : 1)); // an answer or a plan arrived
     if (count != _lastCount) {
       _lastCount = count;
       _scrollToEnd();

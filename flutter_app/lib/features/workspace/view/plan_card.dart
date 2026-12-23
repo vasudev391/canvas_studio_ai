@@ -98,15 +98,14 @@ class _PlanCardState extends ConsumerState<PlanCard> {
           const SizedBox(height: 14),
           const Text('Are you ready for me to build the UI?', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          Row(children: [
-            Expanded(
-              child: Text(
-                '${p.questions.isEmpty ? '' : '$answered of ${p.questions.length} answered. '}Press the button or type “yes”. To change something, write it below and I’ll update the plan.',
-                style: TextStyle(fontSize: 12, color: c.text3, height: 1.4),
-              ),
-            ),
-            const SizedBox(width: 10),
-            StudioButton(
+          Text(
+            '${p.questions.isEmpty ? '' : '$answered of ${p.questions.length} answered. '}Press the button or type “yes”. To change something, write it below and I’ll update the plan.',
+            style: TextStyle(fontSize: 12, color: c.text3, height: 1.4),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: StudioButton(
               label: 'Yes, build it',
               icon: Icons.play_arrow_rounded,
               kind: BtnKind.primary,
@@ -114,7 +113,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
               busy: generating,
               onPressed: generating ? null : () => ref.read(workspaceViewModelProvider(widget.chatId).notifier).approve(widget.index, _final),
             ),
-          ]),
+          ),
         ],
       ]),
     );
