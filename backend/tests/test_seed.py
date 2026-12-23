@@ -29,9 +29,9 @@ def test_seed_without_passwords_creates_no_accounts(engine, settings):
 
     settings.default_admin_password = ""
     settings.default_user_password = ""
-    s = sessionmaker(bind=engine)()
-    run(s, settings)
-    assert s.scalars(select(User)).all() == []
+    with sessionmaker(bind=engine)() as s:
+        run(s, settings)
+        assert s.scalars(select(User)).all() == []
 
 
 def test_normalize_email():

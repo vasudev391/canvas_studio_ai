@@ -121,7 +121,7 @@ class _UsagePanel extends StatelessWidget {
     return Panel(
       title: 'Usage',
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [n('${u.monthUsed} / ${u.monthLimit}', 'this month'), const SizedBox(width: 28), n('${u.dayUsed} / ${u.dayLimit}', 'today')]),
+        Wrap(spacing: 28, runSpacing: 10, children: [n('${u.monthUsed} / ${u.monthLimit}', 'this month'), n('${u.dayUsed} / ${u.dayLimit}', 'today')]),
         const SizedBox(height: 12),
         LinearProgressIndicator(value: u.monthRatio, minHeight: 6, color: u.monthRatio >= 0.9 ? c.accent : c.reference, backgroundColor: c.line, borderRadius: BorderRadius.circular(3)),
         if (u.monthRatio >= 0.9) Padding(padding: const EdgeInsets.only(top: 10), child: Text('Close to the monthly limit. Add a top-up if they need more.', style: TextStyle(fontSize: 12, color: c.warning))),
