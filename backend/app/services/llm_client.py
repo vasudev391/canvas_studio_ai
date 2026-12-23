@@ -35,6 +35,10 @@ def complete(provider: LlmProviderRow, messages: list[dict], temperature: float,
     }
     if provider.kind == "vllm" and "qwen" in provider.model.lower():
         body["chat_template_kwargs"] = {"enable_thinking": s.get("reasoning_effort", "low") not in ("off", "low")}
+    elif provider.kind == "ollama":
+        # Small models can spend the whole answer thinking and never write the screen.
+        effort = s.get("reasoning_effort", "low")
+        body["reasoning_effort"] = "none" if effort in ("off", "low") else effort
     url = provider.base_url.rstrip("/") + (s.get("chat_path") or "/chat/completions")
     try:
         r = httpx.post(url, json=body, headers=_headers(provider, key_secret), timeout=float(s.get("timeout_seconds") or 180))

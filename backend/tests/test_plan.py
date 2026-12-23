@@ -4,6 +4,7 @@ the owner approves."""
 
 import json
 
+import pytest
 from sqlalchemy import select
 
 from app.config import Settings
@@ -155,3 +156,21 @@ def test_default_model_comes_from_env_and_reads_images(session):
 def test_no_env_model_means_none_is_created(session):
     seed(session, Settings(_env_file=None, jwt_secret="x" * 40))
     assert session.scalar(select(LlmProviderRow)) is None
+
+
+@pytest.mark.parametrize("settings_json, sent", [({}, "none"), ({"reasoning_effort": "high"}, "high")])
+def test_ollama_thinking_is_off_unless_asked_for(monkeypatch, settings_json, sent):
+    import httpx
+    from app.models import LlmProviderRow
+    from app.services import llm_client
+
+    seen = {}
+
+    def post(url, json, **_):
+        seen.update(json)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr(httpx, "post", post)
+    p = LlmProviderRow(name="q", kind="ollama", base_url="http://x/v1", model="qwen3.5:0.8b", settings_json=settings_json)
+    assert llm_client.complete(p, [], 0.1)[0] == "ok"
+    assert seen["reasoning_effort"] == sent

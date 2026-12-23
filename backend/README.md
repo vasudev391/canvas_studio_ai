@@ -11,6 +11,7 @@ From the project folder:
 |---|---|
 | `bash run.sh` | Backend (port 8100) + `flutter run` (port 8090) |
 | `bash build-web.sh`, then `bash serve-web.sh` | Release web build and backend together at http://localhost:8100 |
+| `bash setup-qwen.sh [model]` | Installs Ollama in the home folder and a small Qwen, tests it, and sets it in `dev_accounts.env` |
 | `python3 backend/to_postgres.py` | Exports the data as a `.sql` file for PostgreSQL |
 | `python3 backend/to_postgres.py --copy` | Copies the data into `POSTGRES_URL` (`--replace` overwrites what is there) |
 
