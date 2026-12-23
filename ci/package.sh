@@ -14,7 +14,7 @@ APP="$TMP/nj-canvas-ai"
 mkdir -p "$APP/$WEB"
 git ls-files backend serve-web.sh setup-qwen.sh flutter_app/dev_accounts.example.env | grep -v '^backend/tests/' | tar -cf - -T - | tar -xf - -C "$APP"
 cp -r "$WEB/." "$APP/$WEB/"
-echo "$(git rev-parse --short HEAD) $(git log -1 --format=%cs)" > "$APP/VERSION.txt"
+echo "${BUILD_VERSION:-dev} $(git rev-parse --short HEAD) $(git log -1 --format=%cs)" > "$APP/VERSION.txt"
 cat > "$APP/START-HERE.txt" <<'T'
 NJ Canvas AI
 

@@ -35,6 +35,12 @@
   .files { display: grid; gap: 16px; margin-top: 32px; }
   .file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 32px; align-items: center; border-top: 1px solid var(--line); padding-top: 20px; }
   .file p { margin: 0; }
+  .in-build { margin-top: 32px; }
+  .in-build ul, .build ul { margin: 0; padding-left: 20px; max-width: 70ch; }
+  .build { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto; gap: 12px 32px; align-items: start; border-top: 1px solid var(--line); padding: 20px 0; }
+  .build h3 { margin: 0; }
+  .build p { margin: 0; font-size: 14px; }
+  .build .row { flex-direction: column; }
   section { margin-top: 72px; }
   ol { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
   ol p, .more p { margin: 0; }
@@ -47,7 +53,7 @@
   .day ul { margin: 0 0 24px; padding-left: 20px; max-width: 70ch; }
   .day li { margin-bottom: 6px; }
   [hidden] { display: none !important; }
-  @media (max-width: 800px) { main { padding-top: 40px; } .lock, ol, .more, .day, .file { grid-template-columns: minmax(0, 1fr); } .lock { gap: 40px; } .lock .art { max-width: 220px; } section { margin-top: 48px; } }
+  @media (max-width: 800px) { main { padding-top: 40px; } .lock, ol, .more, .day, .file, .build { grid-template-columns: minmax(0, 1fr); } .lock { gap: 40px; } .lock .art { max-width: 220px; } section { margin-top: 48px; } }
 </style>
 </head>
 <body>
@@ -79,8 +85,10 @@
     <p id="version"></p>
     <div id="files" class="files"></div>
     <p id="progress" class="status" role="status"></p>
+    <div id="in-build" class="in-build"></div>
+    <section id="earlier"><h2>Earlier builds</h2><p>This page keeps the last 5 builds. Before you go back to an older one, copy your <code>studio-data</code> folder: data saved by a newer version may not open in it.</p><div id="builds"></div></section>
     <section><h2>How to start it</h2><ol id="steps"></ol><div id="more" class="more"></div></section>
-    <section><h2>What changed</h2><div id="changes"></div></section>
+    <section><h2>What changed, day by day</h2><div id="changes"></div></section>
   </main>
 </div>
 <script>
@@ -90,9 +98,8 @@
 const LOCK = /*LOCK*/null/*LOCK*/;
 const $ = id => document.getElementById(id);
 const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-let key;
 
-const open = (box, data, name) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(box.iv), additionalData: new TextEncoder().encode(name) }, key, data);
+const open = (key, box, data, name) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(box.iv), additionalData: new TextEncoder().encode(name) }, key, data);
 
 async function makeKey(password) {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
@@ -120,8 +127,8 @@ $('form').onsubmit = async e => {
   say($('status'), 'Checking the password…');
   let info;
   try {
-    key = await makeKey($('password').value.trim());
-    info = JSON.parse(new TextDecoder().decode(await open(LOCK.info, bytes(LOCK.info.data), 'info')));
+    const key = await makeKey($('password').value.trim());
+    info = JSON.parse(new TextDecoder().decode(await open(key, LOCK.info, bytes(LOCK.info.data), 'info')));
   } catch {
     $('unlock').disabled = false;
     say($('status'), 'That password isn’t right. Check capital letters and try again.', true);
@@ -132,18 +139,35 @@ $('form').onsubmit = async e => {
   show(info);
 };
 
+const when = date => new Date(date).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function heading(text) { const h = document.createElement('h3'); h.textContent = text; return h; }
+function list(items) { const ul = document.createElement('ul'); ul.append(...items.map(x => rich('li', x))); return ul; }
+function downloadButton(build, f, label, plain, title) {
+  const b = document.createElement('button'), size = `${Math.round(f.size / 1e6)} MB`;
+  b.textContent = `${label} (${size})`;
+  b.setAttribute('aria-label', `${label}: ${title}, version ${build.version}, ${size}`);
+  if (plain) b.className = 'plain';
+  b.onclick = () => download(build, f, b);
+  return b;
+}
+
 function show(info) {
-  $('version').textContent = `Version ${info.version}, built ${info.built}. For Linux and macOS.`;
-  for (const f of info.files) {
-    const row = document.createElement('div'), text = document.createElement('div'), b = document.createElement('button');
+  const [latest, ...earlier] = info.builds;
+  $('version').textContent = `Latest: version ${latest.version}, ${when(latest.date)}, code ${latest.commit}. For Linux and macOS.`;
+  for (const f of latest.files) {
+    const row = document.createElement('div'), text = document.createElement('div'), kind = info.kinds[f.kind];
     row.className = 'file';
-    const h = document.createElement('h3'); h.textContent = f.title;
-    text.append(h, rich('p', f.about));
-    b.textContent = `Download (${Math.round(f.size / 1e6)} MB)`;
-    b.setAttribute('aria-label', `Download ${f.title}, ${Math.round(f.size / 1e6)} MB`);
-    if (f !== info.files[0]) b.className = 'plain';
-    b.onclick = () => download(f, b);
-    row.append(text, b); $('files').append(row);
+    text.append(heading(kind.title), rich('p', kind.about));
+    row.append(text, downloadButton(latest, f, 'Download', f !== latest.files[0], kind.title)); $('files').append(row);
+  }
+  $('in-build').append(heading('In this build'), list(latest.changes));
+  $('earlier').hidden = !earlier.length;
+  for (const build of earlier) {
+    const row = document.createElement('div'), name = document.createElement('div'), buttons = document.createElement('div');
+    row.className = 'build'; buttons.className = 'row';
+    name.append(heading(`Version ${build.version}`), rich('p', when(build.date)), rich('p', `Code ${build.commit}`));
+    for (const f of build.files) buttons.append(downloadButton(build, f, f.kind.endsWith('-web') ? 'Web files' : 'App and backend', true, info.kinds[f.kind].title));
+    row.append(name, list(build.changes), buttons); $('builds').append(row);
   }
   for (const [i, s] of info.steps.entries()) {
     const li = document.createElement('li'), h = document.createElement('h3'); h.textContent = `${i + 1}. ${s.title}`;
@@ -166,8 +190,10 @@ function show(info) {
   $('locked').hidden = true; $('open').hidden = false; $('title').focus(); scrollTo(0, 0);
 }
 
-async function download(f, button) {
+async function download(build, f, button) {
   button.disabled = true;
+  // Next to the button that was pressed, wherever it is on the page.
+  (button.closest('.build') ?? $('files')).after($('progress'));
   try {
     say($('progress'), 'Getting the file…');
     let data;
@@ -181,10 +207,11 @@ async function download(f, button) {
       data = await new Blob(parts).arrayBuffer();
     }
     say($('progress'), 'Unlocking…');
-    const url = URL.createObjectURL(new Blob([await open(f, data, f.name)], { type: 'application/zip' }));
+    const key = await crypto.subtle.importKey('raw', bytes(build.key), 'AES-GCM', false, ['decrypt']);
+    const url = URL.createObjectURL(new Blob([await open(key, f, data, f.name)], { type: 'application/zip' }));
     const a = document.createElement('a'); a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    say($('progress'), `${f.name} is in your Downloads folder. Next: how to start it, below.`);
+    say($('progress'), `${f.name} is in your Downloads folder. Next: see “How to start it”.`);
   } catch (e) {
     say($('progress'), e.name === 'OperationError' ? 'The file didn’t match this page. Reload the page and try again.' : `The download didn’t work. ${e.message}`, true);
   }

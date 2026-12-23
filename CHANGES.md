@@ -13,6 +13,7 @@ Newest first. Shown on the download page after the password is entered.
 - Admin, Errors lists each problem once, with how often it happened and a report you can copy.
 - `setup-qwen.sh` installs a small Qwen model for testing on a Linux PC.
 - Every change is tested and built automatically.
+- The download page keeps the last 5 builds, each with its version, date and details.
 
 ### Fixed
 - "Database is locked" while a screen was being made.
