@@ -52,9 +52,6 @@ jobs:
     timeout-minutes: 30
     outputs:
       locked: ${{ steps.lock.outputs.locked }}
-    permissions:
-      contents: read
-      actions: read # ONE-TIME import
     env:
       BUILD_VERSION: 0.1.${{ github.run_number }}
     steps:
@@ -79,7 +76,6 @@ jobs:
         if: github.event_name == 'push'
         env:
           DOWNLOAD_PASSWORD: ${{ secrets.DOWNLOAD_PASSWORD }}
-          GH_TOKEN: ${{ github.token }} # ONE-TIME import
         run: |
           if [ -z "$DOWNLOAD_PASSWORD" ]; then
             echo "::warning::Not published: add the secret DOWNLOAD_PASSWORD under Settings > Secrets and variables > Actions."
@@ -89,16 +85,6 @@ jobs:
           # The page that is online now holds the earlier builds.
           mkdir -p /tmp/page
           if git fetch -q --depth 1 origin gh-pages; then git archive FETCH_HEAD | tar -x -C /tmp/page; fi
-          # ONE-TIME import of the builds made before the list existed.
-          py=/tmp/lock/bin/python
-          $py ci/import_old.py /tmp/page /tmp/old/4
-          gh run download 51426907730 -n web -D /tmp/old/2
-          gh run download 51428612353 -n web -D /tmp/old/3
-          $py ci/protect.py /tmp/old/2 /tmp/h2 --version 0.1.2
-          $py ci/protect.py /tmp/old/3 /tmp/h3 --version 0.1.3 --history /tmp/h2/page
-          $py ci/protect.py /tmp/old/4 /tmp/h4 --version 0.1.4 --history /tmp/h3/page
-          rm -rf /tmp/page && mv /tmp/h4/page /tmp/page
-          # ONE-TIME end.
           /tmp/lock/bin/python ci/protect.py dist locked --history /tmp/page
           echo "locked=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
