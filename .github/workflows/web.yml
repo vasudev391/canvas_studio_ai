@@ -1,4 +1,8 @@
 # Tests every change, builds the web app, and puts it on the download page.
+#
+# The download is locked with the repository secret DOWNLOAD_PASSWORD (Settings >
+# Secrets and variables > Actions). Only locked files ever leave the build job:
+# anyone can read this repository's releases and workflow artifacts.
 name: Web build
 
 on:
@@ -46,6 +50,8 @@ jobs:
     name: Flutter checks and web build
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      locked: ${{ steps.lock.outputs.locked }}
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -61,16 +67,30 @@ jobs:
         working-directory: flutter_app
       - run: bash build-web.sh
       - run: bash ci/package.sh dist
+      - name: Lock the download with the password
+        id: lock
+        if: github.event_name == 'push'
+        env:
+          DOWNLOAD_PASSWORD: ${{ secrets.DOWNLOAD_PASSWORD }}
+        run: |
+          if [ -z "$DOWNLOAD_PASSWORD" ]; then
+            echo "::warning::Not published: add the secret DOWNLOAD_PASSWORD under Settings > Secrets and variables > Actions."
+            exit 0
+          fi
+          python3 -m venv /tmp/lock && /tmp/lock/bin/pip install -q cryptography
+          /tmp/lock/bin/python ci/protect.py dist locked
+          echo "locked=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
+        if: steps.lock.outputs.locked == 'true'
         with:
-          name: web
-          path: dist
-          if-no-files-found: error
+          name: locked
+          path: locked
+          retention-days: 1
 
   release:
     name: Update the download
     needs: [backend, app]
-    if: github.event_name == 'push'
+    if: needs.app.outputs.locked == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency: web-release
@@ -85,26 +105,27 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
-          name: web
-          path: dist
+          name: locked
+          path: locked
       - name: Publish the files
         run: |
           git fetch -q origin "$GITHUB_REF_NAME"
           if [ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]; then echo "A newer commit is on its way; leaving the release to it."; exit 0; fi
           git tag -f "$TAG" && git push -f origin "refs/tags/$TAG"
           title="Web build $(date -u +%Y-%m-%d) (${GITHUB_SHA::7})"
-          notes="Built from \`$GITHUB_REF_NAME\` at $GITHUB_SHA after all tests passed. This release always holds the newest build."
+          notes="Built from \`$GITHUB_REF_NAME\` at $GITHUB_SHA after all tests passed. Open the HTML file in a browser and enter the password to get the app, the instructions and the list of changes."
+          file=locked/nj-canvas-ai-download.html
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+            gh release upload "$TAG" "$file" --clobber
             gh release edit "$TAG" --title "$title" --notes "$notes"
+            # Builds from before the password.
+            for old in nj-canvas-ai.zip nj-canvas-ai-web.zip SHA256SUMS.txt; do gh release delete-asset "$TAG" "$old" -y 2>/dev/null || true; done
           else
-            gh release create "$TAG" dist/* --verify-tag --latest=false --title "$title" --notes "$notes"
+            gh release create "$TAG" "$file" --verify-tag --latest=false --title "$title" --notes "$notes"
           fi
       - name: Publish the download page
         run: |
-          tree=$(git rev-parse HEAD:site)
-          if git fetch -q origin gh-pages 2>/dev/null && [ "$(git log -1 --format=%s FETCH_HEAD)" = "Download page $tree" ]; then echo "The page hasn't changed."; exit 0; fi
-          cd site && touch .nojekyll && git init -q -b gh-pages
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add -A
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Download page $tree"
+          # One commit only: old builds don't pile up in the repository.
+          cd locked/page && touch .nojekyll && git init -q -b gh-pages && git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Download page for ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" gh-pages
