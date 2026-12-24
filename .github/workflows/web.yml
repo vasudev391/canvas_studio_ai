@@ -140,3 +140,30 @@ jobs:
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Download page for ${GITHUB_SHA::7}"
           git push -qf origin gh-pages
+
+  website:
+    name: Put the page online
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency: web-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # Always the newest page, also when this run was not the last one.
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          path: page
+      - run: rm -rf page/.git
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: page
+          retention-days: 1
+      - id: deploy
+        uses: actions/deploy-pages@v5
