@@ -68,7 +68,9 @@ void main() {
       final send = find.text('Generate UI');
       await tester.ensureVisible(send); // a short window scrolls
       await settle(tester);
-      expect(tester.getRect(send).bottom, inInclusiveRange(size.height - 90, size.height));
+      final tabs = find.byType(NavigationBar); // phones only
+      final floor = tabs.evaluate().isEmpty ? size.height : tester.getRect(tabs).top;
+      expect(tester.getRect(send).bottom, inInclusiveRange(floor - 60, floor));
       if (size.height >= 900) {
         final gap = tester.getRect(find.byIcon(Icons.edit_note)).top - tester.getRect(find.text('What screen do you need?')).bottom;
         expect(gap, greaterThan(150));
