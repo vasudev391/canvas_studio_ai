@@ -15,6 +15,9 @@ Newest first. Shown on the download page after the password is entered.
 - Every change is tested and built automatically.
 - The download page keeps the last 5 builds, each with its version, date and details.
 
+### Changed
+- New chat is simpler: the chat box is at the bottom with empty space above it. The examples, recent chats and reference projects lists are gone from this page. Chats and projects stay in the sidebar.
+
 ### Fixed
 - "Database is locked" while a screen was being made.
 - The New chat page stayed stuck after an error.

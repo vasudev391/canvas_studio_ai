@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,7 +13,6 @@ import '../../../data/models/models.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
-import '../../chat/view_model/chats_view_model.dart';
 import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/welcome_view_model.dart';
@@ -62,22 +63,10 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
     final vm = ref.watch(welcomeViewModelProvider);
     final notifier = ref.read(welcomeViewModelProvider.notifier);
     final user = ref.watch(sessionViewModelProvider.select((s) => s.user));
-    final projects = ref.watch(projectsViewModelProvider);
-    final active = ref.watch(activeProjectProvider);
-    final chats = [...?ref.watch(chatsViewModelProvider).value]..sort((a, b) => b.updated.compareTo(a.updated));
     final models = ref.watch(aiModelsViewModelProvider);
     final noModel = models.hasValue && models.value?.active == null;
     final hasText = _prompt.text.trim().isNotEmpty || vm.attachments.isNotEmpty;
     final canStart = hasText && !noModel;
-    final liveChats = chats.where((c) => !c.archived).toList();
-    final projectList = projects.value ?? const <ReferenceProject>[];
-
-    void useExample(_Example e) {
-      notifier.setMode(InputKind.prompt);
-      _prompt.text = e.prompt;
-      _prompt.selection = TextSelection.collapsed(offset: _prompt.text.length);
-    }
-
     final greeting = MonoLabel('${_greeting()}${user == null ? '' : ', ${user.name.split(' ').first}'}');
     const title = Text('What screen do you need?', style: TextStyle(fontSize: 38, fontWeight: FontWeight.w600, height: 1.15));
 
@@ -183,81 +172,34 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
     final notice = noModel ? _ModelNotice(onSetUp: () => context.go(Routes.aiModels)) : null;
 
     final sub = Text('Describe it, upload a screenshot or an SRS. Approve the plan, get a working screen.', style: TextStyle(fontSize: 15, color: c.text2));
-    return PageBody(maxWidth: 1440, children: [
-      SizedBox(height: MediaQuery.sizeOf(context).height > 800 ? 24 : 8),
-      LayoutBuilder(builder: (context, box) {
-        final head = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [greeting, const SizedBox(height: 8), title, const SizedBox(height: 6), sub]);
-        if (box.maxWidth < 1000) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [head, const SizedBox(height: 16), const _StepStrip()]);
-        return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Expanded(child: head), const SizedBox(width: 24), const _StepStrip()]);
-      }),
-      const SizedBox(height: 20),
-      if (notice != null) ...[notice, const SizedBox(height: 12)],
-      input,
-      const SizedBox(height: 28),
-      Row(children: [
-        const Expanded(child: MonoLabel('Start from an example')),
-        Text('Click one to fill in the request', style: TextStyle(fontSize: 12, color: c.text3)),
-      ]),
-      const SizedBox(height: 12),
-      _ExampleGrid(onPick: useExample),
-      const SizedBox(height: 32),
-      LayoutBuilder(builder: (context, box) {
-        final left = _panel(context, recent: true, rows: liveChats, projectList: projectList, active: active);
-        final right = _panel(context, recent: false, rows: liveChats, projectList: projectList, active: active);
-        if (box.maxWidth < 760) return Column(children: [left, const SizedBox(height: 16), right]);
-        return IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: left), const SizedBox(width: 16), Expanded(child: right)]));
-      }),
-    ]);
+    final head = LayoutBuilder(builder: (context, box) {
+      final text = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [greeting, const SizedBox(height: 8), title, const SizedBox(height: 6), sub]);
+      if (box.maxWidth < 1000) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [text, const SizedBox(height: 16), const _StepStrip()]);
+      return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Expanded(child: text), const SizedBox(width: 24), const _StepStrip()]);
+    });
+
+    // The chat box sits at the bottom with empty space above it. On a short window the page scrolls instead.
+    return LayoutBuilder(builder: (context, box) {
+      final pad = box.maxWidth < Breakpoints.phone ? 16.0 : 40.0;
+      return SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(pad, pad * 0.8, pad, pad * 0.6),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 1440, minHeight: math.max(0, box.maxHeight - pad * 1.4)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Padding(padding: const EdgeInsets.only(bottom: 24), child: head),
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (notice != null) ...[notice, const SizedBox(height: 12)],
+                input,
+              ]),
+            ]),
+          ),
+        ),
+      );
+    });
   }
-
-  Widget _panel(BuildContext context, {required bool recent, required List<Chat> rows, required List<ReferenceProject> projectList, ReferenceProject? active}) => recent
-      ? _Panel(
-          title: 'Recent chats',
-          action: ('All chats', () => context.go(Routes.history)),
-          emptyIcon: Icons.chat_bubble_outline,
-          empty: 'No chats yet. Your first request starts one.',
-          rows: [
-            for (final ch in rows.take(5)) (null, ch.title, ch.current == null ? timeAgo(ch.updated) : 'REV ${ch.current!.id} · ${timeAgo(ch.updated)}', () => context.go(Routes.chat(ch.id))),
-          ],
-        )
-      : _Panel(
-          title: 'Reference projects',
-          action: ('Import', () => context.go(Routes.projects)),
-          emptyIcon: Icons.folder_open_outlined,
-          empty: 'Import your Flutter project so new screens use its colours and widgets.',
-          emptyButton: ('Import a project', () => context.go(Routes.projects)),
-          rows: [
-            for (final p in projectList) (Diamond(active: p.id == active?.id), p.name, '${p.widgetCount} widgets', () => context.go(Routes.analysis(p.id))),
-          ],
-        );
 }
-
-class _Example {
-  const _Example(this.name, this.detail, this.icon, this.prompt);
-  final String name;
-  final String detail;
-  final IconData icon;
-  final String prompt;
-}
-
-const _examples = [
-  _Example('Login with OTP', 'Phone number, 6-digit code, resend timer', Icons.lock_outline,
-      'A login screen with OTP: phone number field, Send OTP button, then a 6-digit code entry with a resend timer and an error state for a wrong code.'),
-  _Example('SIP calculator', 'Amount, years, return, growth chart', Icons.calculate_outlined,
-      'A SIP calculator: monthly amount, number of years and expected return as sliders, with the invested amount, gains and total value, and a growth chart.'),
-  _Example('Transaction history', 'Filters by date, type and amount', Icons.receipt_long_outlined,
-      'A transaction history screen: list grouped by date, filters for date range, type and amount, a search box and an empty state.'),
-  _Example('Goal planner', 'Target amount, date and monthly saving', Icons.flag_outlined,
-      'A goal planner: pick a goal, set the target amount and date, and see the monthly saving needed with a progress ring.'),
-  _Example('Portfolio dashboard', 'Total value, day change, holdings list', Icons.pie_chart_outline,
-      'A portfolio dashboard: total value and day change at the top, an allocation donut, and a holdings list with gain or loss per fund.'),
-  _Example('KYC onboarding', 'PAN, Aadhaar, selfie, 4 steps', Icons.badge_outlined,
-      'A 4-step KYC onboarding flow: PAN, Aadhaar with OTP, selfie capture and review, with a progress bar and clear error messages.'),
-  _Example('Fund details', 'NAV chart, returns, risk, Invest button', Icons.show_chart,
-      'A mutual fund details screen: NAV chart with 1M/1Y/5Y tabs, returns, risk level, fund manager, expense ratio and a sticky Invest button.'),
-  _Example('Bill payments', 'Billers, saved cards, payment status', Icons.payments_outlined,
-      'A bill payments screen: categories of billers, saved billers, amount due, pay with a saved card and a success or failure status.'),
-];
 
 class _ModelNotice extends StatelessWidget {
   const _ModelNotice({required this.onSetUp});
@@ -283,60 +225,6 @@ class _ModelNotice extends StatelessWidget {
       ]),
     );
   }
-}
-
-class _ExampleCard extends StatelessWidget {
-  const _ExampleCard({required this.e, required this.onTap});
-  final _Example e;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) {
-    final c = StudioColors.of(context);
-    return Material(
-      color: c.bg1,
-      shape: RoundedRectangleBorder(side: BorderSide(color: c.line), borderRadius: BorderRadius.circular(10)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(color: c.bg2, borderRadius: BorderRadius.circular(8)),
-              child: Icon(e.icon, size: 20, color: c.accent),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(e.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(e.detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: c.text2)),
-              ]),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-class _ExampleGrid extends StatelessWidget {
-  const _ExampleGrid({required this.onPick});
-  final void Function(_Example) onPick;
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final cols = box.maxWidth >= 900
-            ? 4
-            : box.maxWidth >= 560
-                ? 2
-                : 1;
-        final w = (box.maxWidth - 12 * (cols - 1)) / cols;
-        return Wrap(spacing: 12, runSpacing: 12, children: [
-          for (final e in _examples) SizedBox(width: w, child: _ExampleCard(e: e, onTap: () => onPick(e))),
-        ]);
-      });
 }
 
 class _ModeTab extends StatelessWidget {
@@ -488,57 +376,5 @@ class _StepStrip extends StatelessWidget {
         ),
       ],
     ]);
-  }
-}
-
-/// A bordered list with a title, or a friendly empty state when there is nothing in it.
-class _Panel extends StatelessWidget {
-  const _Panel({required this.title, required this.action, required this.rows, required this.empty, required this.emptyIcon, this.emptyButton});
-  final String title;
-  final (String, VoidCallback) action;
-  final List<(Widget?, String, String, VoidCallback)> rows;
-  final String empty;
-  final IconData emptyIcon;
-  final (String, VoidCallback)? emptyButton;
-  @override
-  Widget build(BuildContext context) {
-    final c = StudioColors.of(context);
-    return Container(
-      decoration: BoxDecoration(color: c.bg1, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(12)),
-      clipBehavior: Clip.antiAlias,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-          child: Row(children: [
-            Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
-            StudioButton(label: action.$1, dense: true, kind: BtnKind.ghost, onPressed: action.$2),
-          ]),
-        ),
-        if (rows.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
-            child: Row(children: [
-              Icon(emptyIcon, size: 28, color: c.text3),
-              const SizedBox(width: 14),
-              Expanded(child: Text(empty, style: TextStyle(fontSize: 14, height: 1.5, color: c.text2))),
-              if (emptyButton != null) ...[const SizedBox(width: 12), StudioButton(label: emptyButton!.$1, dense: true, onPressed: emptyButton!.$2)],
-            ]),
-          ),
-        for (final r in rows)
-          InkWell(
-            onTap: r.$4,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line.withAlpha(140)))),
-              child: Row(children: [
-                if (r.$1 != null) ...[r.$1!, const SizedBox(width: 12)],
-                Expanded(child: Text(r.$2, overflow: TextOverflow.ellipsis)),
-                Text(r.$3, style: mono(context, size: 11, color: c.text3)),
-              ]),
-            ),
-          ),
-      ]),
-    );
   }
 }

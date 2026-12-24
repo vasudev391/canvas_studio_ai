@@ -54,6 +54,28 @@ void main() {
     expect(find.textContaining('Change your password'), findsOneWidget); // first sign-in banner
   });
 
+  for (final size in const [Size(1440, 900), Size(1920, 1080), Size(1000, 480), Size(390, 800)]) {
+    testWidgets('new chat keeps the chat box at the bottom, ${size.width.toInt()} x ${size.height.toInt()}', (tester) async {
+      await pumpApp(tester);
+      await signIn(tester, email: 'catdeo@gmail.com', password: 'Test-User-Pass1!');
+      tester.view.physicalSize = size;
+      await settle(tester);
+
+      expect(find.text('START FROM AN EXAMPLE'), findsNothing);
+      expect(find.text('Login with OTP'), findsNothing);
+      expect(find.text('Reference projects'), findsNothing);
+
+      final send = find.text('Generate UI');
+      await tester.ensureVisible(send); // a short window scrolls
+      await settle(tester);
+      expect(tester.getRect(send).bottom, inInclusiveRange(size.height - 90, size.height));
+      if (size.height >= 900) {
+        final gap = tester.getRect(find.byIcon(Icons.edit_note)).top - tester.getRect(find.text('What screen do you need?')).bottom;
+        expect(gap, greaterThan(150));
+      }
+    });
+  }
+
   testWidgets('admin tab refuses a user account', (tester) async {
     await pumpApp(tester);
     await signIn(tester, email: 'catdeo@gmail.com', password: 'Test-User-Pass1!', admin: true);
