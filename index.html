@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>NJ Canvas AI download</title>
+<style>
+  :root { color-scheme: dark; --bg: #17191c; --panel: #1e2125; --line: #3a4047; --text: #eceef0; --quiet: #a9b1b9; --accent: #ff6b3d; --trace: #7cbbe0; --bad: #ff9c8a; }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 32px 24px 64px; }
+  header { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  main { padding-top: 72px; }
+  .lock { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+  h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.1; letter-spacing: -.02em; margin: 0 0 16px; font-weight: 600; text-wrap: balance; }
+  h1:focus { outline: none; }
+  h2 { font-size: 24px; margin: 0 0 20px; font-weight: 600; }
+  h3 { font-size: 16px; margin: 0 0 8px; font-weight: 600; }
+  p { margin: 0 0 16px; color: var(--quiet); max-width: 62ch; }
+  label { display: block; font-weight: 600; margin: 28px 0 8px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  input { flex: 1 1 220px; max-width: 340px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid #6b747d; border-radius: 6px; padding: 12px 14px; }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 12px 22px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #17191c; cursor: pointer; }
+  button:hover { background: #ff8259; }
+  button:disabled { opacity: .6; cursor: progress; }
+  button.plain { background: none; border-color: #6b747d; color: var(--text); }
+  button.plain:hover { background: var(--panel); }
+  :is(button, input, a, summary):focus-visible { outline: 2px solid var(--trace); outline-offset: 3px; }
+  .show { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-weight: 400; color: var(--quiet); }
+  .show input { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
+  .status { min-height: 1.6em; margin: 12px 0 0; color: var(--quiet); }
+  .status.bad { color: var(--bad); }
+  svg.art { width: 100%; height: auto; display: block; }
+  .files { display: grid; gap: 16px; margin-top: 32px; }
+  .file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 32px; align-items: center; border-top: 1px solid var(--line); padding-top: 20px; }
+  .file p { margin: 0; }
+  .in-build { margin-top: 32px; }
+  .in-build ul, .build ul { margin: 0; padding-left: 20px; max-width: 70ch; }
+  .build { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto; gap: 12px 32px; align-items: start; border-top: 1px solid var(--line); padding: 20px 0; }
+  .build h3 { margin: 0; }
+  .build p { margin: 0; font-size: 14px; }
+  .build .row { flex-direction: column; }
+  section { margin-top: 72px; }
+  ol { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
+  ol p, .more p { margin: 0; }
+  .more { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 40px; }
+  code { font: 14px/1.5 "IBM Plex Mono", ui-monospace, Consolas, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; overflow-wrap: anywhere; color: var(--text); }
+  pre { margin: 12px 0 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; overflow-x: auto; }
+  pre code { background: none; border: 0; padding: 0; white-space: pre; }
+  .day { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px 32px; border-top: 1px solid var(--line); padding-top: 20px; margin-top: 20px; }
+  .day > h3 { color: var(--quiet); }
+  .day ul { margin: 0 0 24px; padding-left: 20px; max-width: 70ch; }
+  .day li { margin-bottom: 6px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 800px) { main { padding-top: 40px; } .lock, ol, .more, .day, .file, .build { grid-template-columns: minmax(0, 1fr); } .lock { gap: 40px; } .lock .art { max-width: 220px; } section { margin-top: 48px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#ff6b3d" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="M10 0v20M0 10h20"/></svg>
+    NJ Canvas AI
+  </header>
+
+  <main id="locked" class="lock">
+    <form id="form">
+      <h1>Enter the password to download</h1>
+      <p>The builds, the instructions and the list of changes are locked. Ask the NJ Canvas AI team for the password.</p>
+      <label for="password">Password</label>
+      <div class="row"><input id="password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="status" required><button id="unlock">Unlock</button></div>
+      <label class="show"><input id="show" type="checkbox">Show password</label>
+      <p id="status" class="status" role="status"></p>
+      <noscript><p class="status bad">This page needs JavaScript to unlock the files.</p></noscript>
+    </form>
+    <svg class="art" viewBox="0 0 380 400" fill="none" aria-hidden="true">
+      <g stroke="#7cbbe0" stroke-width="1.5"><rect x="20" y="20" width="190" height="340" rx="18"/><rect x="38" y="48" width="154" height="78" rx="6"/><rect x="38" y="142" width="154" height="110" rx="6"/><rect x="38" y="300" width="154" height="36" rx="6"/></g>
+      <rect x="160" y="44" width="190" height="340" rx="18" fill="#17191c" stroke="#ff6b3d" stroke-width="1.5" stroke-dasharray="6 5"/>
+      <path d="M229 200v-24a26 26 0 0 1 52 0v24" stroke="#ff6b3d" stroke-width="10"/><rect x="211" y="198" width="88" height="70" rx="8" fill="#ff6b3d"/><path d="M255 222v20" stroke="#17191c" stroke-width="8" stroke-linecap="round"/>
+    </svg>
+  </main>
+
+  <main id="open" hidden>
+    <h1 id="title" tabindex="-1">Download NJ Canvas AI</h1>
+    <p id="version"></p>
+    <div id="files" class="files"></div>
+    <p id="progress" class="status" role="status"></p>
+    <div id="in-build" class="in-build"></div>
+    <section id="earlier"><h2>Earlier builds</h2><p>This page keeps the last 5 builds. Before you go back to an older one, copy your <code>studio-data</code> folder: data saved by a newer version may not open in it.</p><div id="builds"></div></section>
+    <section><h2>How to start it</h2><ol id="steps"></ol><div id="more" class="more"></div></section>
+    <section><h2>What changed, day by day</h2><div id="changes"></div></section>
+  </main>
+</div>
+<script>
+'use strict';
+// Everything readable here is encrypted (AES-256-GCM) with a key made from the
+// password. Without it there is nothing to find in this file. Made by ci/protect.py.
+const LOCK = {"salt": "2Wx9UU0u+Sr1O5laa+h63w==", "iterations": 600000, "info": {"iv": "ac+etbNgoqCxS9+L", "data": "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"}};
+const $ = id => document.getElementById(id);
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+
+const open = (key, box, data, name) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(box.iv), additionalData: new TextEncoder().encode(name) }, key, data);
+
+async function makeKey(password) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(LOCK.salt), iterations: LOCK.iterations }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+}
+
+function say(el, text, bad = false) { el.textContent = text; el.classList.toggle('bad', bad); }
+
+// Text with `code` marks, always added as text.
+function rich(tag, text) {
+  const el = document.createElement(tag);
+  text.split('`').forEach((part, i) => {
+    if (i % 2) { const c = document.createElement('code'); c.textContent = part; el.append(c); } else el.append(part);
+  });
+  return el;
+}
+
+$('show').onchange = e => { $('password').type = e.target.checked ? 'text' : 'password'; };
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  if (!LOCK) return say($('status'), 'This is the empty template. Run ci/protect.py to make the page.', true);
+  if (!window.crypto?.subtle) return say($('status'), 'This browser blocks the unlocking here. Open the page over https, or open the file in Chrome, Edge or Firefox.', true);
+  $('unlock').disabled = true;
+  say($('status'), 'Checking the password…');
+  let info;
+  try {
+    const key = await makeKey($('password').value.trim());
+    info = JSON.parse(new TextDecoder().decode(await open(key, LOCK.info, bytes(LOCK.info.data), 'info')));
+  } catch {
+    $('unlock').disabled = false;
+    say($('status'), 'That password isn’t right. Check capital letters and try again.', true);
+    $('password').select();
+    return;
+  }
+  $('password').value = '';
+  show(info);
+};
+
+const when = date => new Date(date).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function heading(text) { const h = document.createElement('h3'); h.textContent = text; return h; }
+function list(items) { const ul = document.createElement('ul'); ul.append(...items.map(x => rich('li', x))); return ul; }
+function downloadButton(build, f, label, plain, title) {
+  const b = document.createElement('button'), size = `${Math.round(f.size / 1e6)} MB`;
+  b.textContent = `${label} (${size})`;
+  b.setAttribute('aria-label', `${label}: ${title}, version ${build.version}, ${size}`);
+  if (plain) b.className = 'plain';
+  b.onclick = () => download(build, f, b);
+  return b;
+}
+
+function show(info) {
+  const [latest, ...earlier] = info.builds;
+  $('version').textContent = `Latest: version ${latest.version}, ${when(latest.date)}, code ${latest.commit}. For Linux and macOS.`;
+  for (const f of latest.files) {
+    const row = document.createElement('div'), text = document.createElement('div'), kind = info.kinds[f.kind];
+    row.className = 'file';
+    text.append(heading(kind.title), rich('p', kind.about));
+    row.append(text, downloadButton(latest, f, 'Download', f !== latest.files[0], kind.title)); $('files').append(row);
+  }
+  $('in-build').append(heading('In this build'), list(latest.changes));
+  $('earlier').hidden = !earlier.length;
+  for (const build of earlier) {
+    const row = document.createElement('div'), name = document.createElement('div'), buttons = document.createElement('div');
+    row.className = 'build'; buttons.className = 'row';
+    name.append(heading(`Version ${build.version}`), rich('p', when(build.date)), rich('p', `Code ${build.commit}`));
+    for (const f of build.files) buttons.append(downloadButton(build, f, f.kind.endsWith('-web') ? 'Web files' : 'App and backend', true, info.kinds[f.kind].title));
+    row.append(name, list(build.changes), buttons); $('builds').append(row);
+  }
+  for (const [i, s] of info.steps.entries()) {
+    const li = document.createElement('li'), h = document.createElement('h3'); h.textContent = `${i + 1}. ${s.title}`;
+    li.append(h, rich('p', s.text));
+    if (s.command) { const p = document.createElement('pre'), c = document.createElement('code'); c.textContent = s.command; p.append(c); li.append(p); }
+    $('steps').append(li);
+  }
+  for (const m of info.more) {
+    const d = document.createElement('div'), h = document.createElement('h3'); h.textContent = m.title;
+    d.append(h, rich('p', m.text)); $('more').append(d);
+  }
+  for (const day of info.changes) {
+    const d = document.createElement('div'), h = document.createElement('h3'), body = document.createElement('div'); d.className = 'day'; h.textContent = day.date;
+    for (const g of day.groups) {
+      const t = document.createElement('h3'), ul = document.createElement('ul'); t.textContent = g.title;
+      ul.append(...g.items.map(x => rich('li', x))); body.append(t, ul);
+    }
+    d.append(h, body); $('changes').append(d);
+  }
+  $('locked').hidden = true; $('open').hidden = false; $('title').focus(); scrollTo(0, 0);
+}
+
+async function download(build, f, button) {
+  button.disabled = true;
+  // Next to the button that was pressed, wherever it is on the page.
+  (button.closest('.build') ?? $('files')).after($('progress'));
+  try {
+    say($('progress'), 'Getting the file…');
+    let data;
+    const inside = document.getElementById(`data-${f.name}`);
+    if (inside) data = bytes(inside.textContent.trim());
+    else {
+      const r = await fetch(`${f.name}.enc?${encodeURIComponent(f.iv)}`);
+      if (!r.ok) throw new Error(`The server answered ${r.status}.`);
+      const parts = [], reader = r.body.getReader(); let got = 0;
+      for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; say($('progress'), `Downloading… ${Math.min(99, Math.round(got / f.size * 100))}%`); }
+      data = await new Blob(parts).arrayBuffer();
+    }
+    say($('progress'), 'Unlocking…');
+    const key = await crypto.subtle.importKey('raw', bytes(build.key), 'AES-GCM', false, ['decrypt']);
+    const url = URL.createObjectURL(new Blob([await open(key, f, data, f.name)], { type: 'application/zip' }));
+    const a = document.createElement('a'); a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    say($('progress'), `${f.name} is in your Downloads folder. Next: see “How to start it”.`);
+  } catch (e) {
+    say($('progress'), e.name === 'OperationError' ? 'The file didn’t match this page. Reload the page and try again.' : `The download didn’t work. ${e.message}`, true);
+  }
+  button.disabled = false;
+}
+</script>
+
+</body>
+</html>
