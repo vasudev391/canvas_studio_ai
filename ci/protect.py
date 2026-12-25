@@ -97,7 +97,7 @@ def earlier_builds(folder: Path | None, password: str) -> list[dict]:
 def details(commit: str, before: str | None) -> list[str]:
     """What went into this build: the commit titles since the build before it."""
     lines = git("log", "--no-merges", "--format=%s", f"{before}..{commit}") if before else ""
-    return (lines or git("log", "-1", "--format=%s", commit)).splitlines()[:15]
+    return (lines or git("log", "-1", "--format=%s", commit)).replace(" [no deploy]", "").splitlines()[:15]
 
 
 def main() -> None:
