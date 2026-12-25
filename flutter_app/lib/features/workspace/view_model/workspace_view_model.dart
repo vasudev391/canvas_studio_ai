@@ -116,10 +116,8 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     if ((text.isEmpty && files.isEmpty) || state.generating || chat == null) return;
     if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Build the screen described in the attached file';
 
-    if (files.isEmpty && (chat.messages.lastOrNull?.plan?.waiting ?? false) && isYes(text)) {
-      final index = chat.messages.length - 1;
-      return approve(index, _drafts[index] ?? const []);
-    }
+    final plan = planToConfirm(chat.messages);
+    if (files.isEmpty && plan >= 0 && isYes(text)) return approve(plan, _drafts[plan] ?? const []);
 
     final llm = await _llm();
     if (llm == null) return;

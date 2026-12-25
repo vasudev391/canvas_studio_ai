@@ -1,18 +1,17 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
-import '../../../core/widgets/attachment_chip.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
+import '../../chat/view/chat_composer.dart';
 import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/welcome_view_model.dart';
@@ -68,110 +67,27 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
     final hasText = _prompt.text.trim().isNotEmpty || vm.attachments.isNotEmpty;
     final canStart = hasText && !noModel;
     final greeting = MonoLabel('${_greeting()}${user == null ? '' : ', ${user.name.split(' ').first}'}');
-    const title = Text('What screen do you need?', style: TextStyle(fontSize: 38, fontWeight: FontWeight.w600, height: 1.15));
+    const title = Text('What screen do you need?', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, height: 1.15));
 
-    final input = Container(
-      decoration: BoxDecoration(color: c.bg1, border: Border.all(color: c.lineStrong), borderRadius: BorderRadius.circular(12)),
-      clipBehavior: Clip.antiAlias,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              for (final m in InputKind.values)
-                _ModeTab(
-                  label: switch (m) { InputKind.prompt => 'Describe', InputKind.screenshot => 'Screenshot', InputKind.srs => 'SRS document' },
-                  icon: switch (m) { InputKind.prompt => Icons.edit_note, InputKind.screenshot => Icons.image_outlined, InputKind.srs => Icons.description_outlined },
-                  on: vm.mode == m,
-                  onTap: () => notifier.setMode(m),
-                ),
-            ]),
-          ),
-        ),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: switch (vm.mode) {
-            InputKind.prompt => Padding(
-                key: const ValueKey('p'),
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  CallbackShortcuts(
-                    bindings: {
-                      const SingleActivator(LogicalKeyboardKey.enter, control: true): () => canStart ? _start() : null,
-                      const SingleActivator(LogicalKeyboardKey.enter, meta: true): () => canStart ? _start() : null,
-                    },
-                    child: TextField(
-                      controller: _prompt,
-                      autofocus: true,
-                      minLines: 3,
-                      maxLines: 10,
-                      style: const TextStyle(fontSize: 16, height: 1.6),
-                      decoration: InputDecoration(
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        hintText: 'Describe the screen, e.g. "A mutual fund details screen with NAV, invested amount, current value, returns and an Invest button. Phone first, bank blue."',
-                        hintMaxLines: 3,
-                        hintStyle: TextStyle(color: c.text3, fontSize: 16, height: 1.6),
-                      ),
-                    ),
-                  ),
-                  if (vm.attachments.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Wrap(spacing: 8, runSpacing: 8, children: [
-                        for (final a in vm.attachments) AttachmentChip(file: a, onRemove: () => notifier.removeAttachment(a.id)),
-                      ]),
-                    ),
-                ]),
-              ),
-            InputKind.screenshot => _DropZone(
-                key: const ValueKey('s'),
-                icon: Icons.add_photo_alternate_outlined,
-                title: 'Upload a screenshot or design reference',
-                sub: 'PNG, JPG, WEBP · the AI rebuilds it',
-                onTap: () => context.go(Routes.screenshot)),
-            InputKind.srs => _DropZone(
-                key: const ValueKey('r'),
-                icon: Icons.description_outlined,
-                title: 'Upload an SRS / BRD document',
-                sub: 'PDF, Word, Excel, PowerPoint, TXT · screens are found for you',
-                onTap: () => context.go(Routes.srs)),
-          },
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
-          child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
-            Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (vm.mode == InputKind.prompt)
-                StudioButton(label: 'Attach', icon: Icons.attach_file, dense: true, kind: BtnKind.ghost, onPressed: notifier.pickFiles, tooltip: 'Images, PDF, Word, Excel, PowerPoint, text…'),
-              const _ProjectPicker(),
-              const ModelPickerChip(),
-            ]),
-            if (vm.mode == InputKind.prompt)
-              StudioButton(
-                label: 'Generate UI',
-                icon: Icons.auto_awesome,
-                kind: BtnKind.primary,
-                busy: vm.starting,
-                onPressed: canStart ? _start : null,
-                tooltip: noModel
-                    ? 'Set up an AI model first'
-                    : hasText
-                        ? 'Ctrl/⌘ + Enter'
-                        : 'Describe the screen first',
-              ),
-          ]),
-        ),
-      ]),
+    final input = ChatComposer(
+      controller: _prompt,
+      hint: 'Describe the screen, e.g. "A mutual fund details screen with NAV, invested amount, current value, returns and an Invest button. Phone first, bank blue."',
+      attachments: vm.attachments,
+      onPick: notifier.pickFiles,
+      onRemove: notifier.removeAttachment,
+      onSend: canStart ? _start : null,
+      busy: vm.starting,
+      sendTooltip: noModel
+          ? 'Set up an AI model first'
+          : hasText
+              ? 'Send · Enter'
+              : 'Describe the screen first',
+      chips: const [_ProjectPicker(), ModelPickerChip()],
     );
 
     final notice = noModel ? _ModelNotice(onSetUp: () => context.go(Routes.aiModels)) : null;
 
-    final sub = Text('Describe it, upload a screenshot or an SRS. Approve the plan, get a working screen.', style: TextStyle(fontSize: 15, color: c.text2));
+    final sub = Text('Describe it, upload a screenshot or an SRS. Approve the plan, get a working screen.', style: TextStyle(fontSize: 13, color: c.text2));
     final head = LayoutBuilder(builder: (context, box) {
       final text = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [greeting, const SizedBox(height: 8), title, const SizedBox(height: 6), sub]);
       if (box.maxWidth < 1000) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [text, const SizedBox(height: 16), const _StepStrip()]);
@@ -223,67 +139,6 @@ class _ModelNotice extends StatelessWidget {
         const SizedBox(width: 12),
         StudioButton(label: 'Set up model', kind: BtnKind.primary, dense: true, onPressed: onSetUp),
       ]),
-    );
-  }
-}
-
-class _ModeTab extends StatelessWidget {
-  const _ModeTab({required this.label, required this.icon, required this.on, required this.onTap});
-  final String label;
-  final IconData icon;
-  final bool on;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) {
-    final c = StudioColors.of(context);
-    return Semantics(
-      selected: on,
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: on ? c.accent : Colors.transparent, width: 2))),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 16, color: on ? c.accent : c.text3),
-            const SizedBox(width: 8),
-            Text(label, style: TextStyle(color: on ? c.text : c.text2, fontWeight: on ? FontWeight.w600 : FontWeight.w400)),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-class _DropZone extends StatelessWidget {
-  const _DropZone({super.key, required this.icon, required this.title, required this.sub, required this.onTap});
-  final IconData icon;
-  final String title;
-  final String sub;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) {
-    final c = StudioColors.of(context);
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          height: 132,
-          decoration: BoxDecoration(border: Border.all(color: c.lineStrong), borderRadius: BorderRadius.circular(8)),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon, color: c.text2),
-            const SizedBox(height: 8),
-            Text(title, style: TextStyle(color: c.text2)),
-            const SizedBox(height: 4),
-            Text(sub, style: TextStyle(fontSize: 12, color: c.text3)),
-          ]),
-        ),
-      ),
     );
   }
 }

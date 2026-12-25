@@ -17,7 +17,7 @@ from app.routers.llm import get_provider
 from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, PlanIn, ProjectIn, WidgetPatch
 from app.serializers import chat_json, project_json, revision_json
 from app.services import intake, limits
-from app.services.llm_client import PLAN_SYSTEM, SRS_SYSTEM, clean_plan, doc_chars, extract_html, extract_json, plan_text, system_prompt
+from app.services.llm_client import CUT_OFF, PLAN_SYSTEM, SRS_SYSTEM, CutOff, clean_plan, cut_off, doc_chars, extract_html, extract_json, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
@@ -160,18 +160,27 @@ def _stored_files(session: Session, settings: Settings, message_id: str) -> list
     return out
 
 
-def _open_request(session: Session, chat: Chat) -> tuple[list[Message], dict | None]:
-    """My messages since the last screen was built, and the plan still waiting.
-    A reply to a plan or a question only makes sense together with these."""
-    asked, waiting = [], None
+def _open_request(session: Session, chat: Chat) -> tuple[list[Message], dict | None, list[str]]:
+    """My messages since the last screen was built, the plan still waiting, and
+    the conversation of both sides. A reply to a plan or a question only makes
+    sense together with these."""
+    asked, waiting, talk, chatting = [], None, [], False
     for m in session.scalars(select(Message).where(Message.chat_id == chat.id).order_by(Message.created_at, Message.id)):
         if m.revision_id:
-            asked, waiting = [], None
-        elif m.sender == "user" and m.text != APPROVED and (not intake.small_talk(m.text) or session.scalar(select(AttachmentRow.id).where(AttachmentRow.message_id == m.id))):
-            asked.append(m)
-        elif m.plan_json and m.plan_json.get("status") == "waiting":
-            waiting = m.plan_json
-    return asked, waiting
+            asked, waiting, talk = [], None, []
+        elif m.sender == "user":
+            if m.text == APPROVED:
+                continue
+            chatting = intake.small_talk(m.text) and not session.scalar(select(AttachmentRow.id).where(AttachmentRow.message_id == m.id))
+            if not chatting:
+                asked.append(m)
+                talk.append(f"User: {m.text[:1000]}")
+        elif m.plan_json:
+            if m.plan_json.get("status") == "waiting":
+                waiting = m.plan_json
+        elif not chatting and not m.error:
+            talk.append(f"You: {m.text[:500]}")
+    return asked, waiting, talk
 
 
 def _say(session: Session, chat: Chat, text: str) -> Message:
@@ -192,18 +201,19 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
     and questions; anything else gets a reply (plan = null) asking for what is
     missing. Builds nothing; the owner approves through /generate-ui."""
     chat = _own_chat(session, user, body.chat_id)
-    asked, waiting = _open_request(session, chat)
+    asked, waiting, talk = _open_request(session, chat)
     if not body.files and intake.small_talk(body.prompt):
+        reply = intake.small_talk_reply(body.prompt, waiting is not None)
         session.add(Message(chat_id=chat.id, sender="user", text=body.prompt))
         session.flush()
-        return {"message_id": _say(session, chat, intake.NOT_A_SCREEN).id, "plan": None, "reply": intake.NOT_A_SCREEN, "steps": []}
+        return {"message_id": _say(session, chat, reply).id, "plan": None, "reply": reply, "steps": []}
     limits.check(session, user)  # no point planning what can't be built
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
     vision = bool((provider.settings_json or {}).get("vision"))
     text = f"Request: {body.prompt}"
     if asked:
-        text = "What the user wrote before, oldest first:\n" + "\n".join(f"- {m.text[:1000]}" for m in asked[-6:]) + f"\n\nTheir latest message: {body.prompt}"
+        text = "The conversation so far, oldest first:\n" + "\n".join(talk[-12:]) + f"\n\nTheir latest message: {body.prompt}"
     if waiting:
         text += "\n\nYour last plan, which they have not approved. Update it with the latest message:\n" + plan_text(waiting)
         text += "\nYou asked: " + " / ".join(q["question"] for q in waiting.get("questions") or [])
@@ -266,8 +276,9 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
     if not body.plan_message_id and not body.files and intake.small_talk(body.prompt):
         session.add(Message(chat_id=chat.id, sender="user", text=body.prompt))
         session.flush()
-        _say(session, chat, intake.NOT_A_SCREEN)
-        return {"reply": intake.NOT_A_SCREEN, "revision": None}
+        reply = intake.small_talk_reply(body.prompt)
+        _say(session, chat, reply)
+        return {"reply": reply, "revision": None}
 
     files, text, plan_msg = body.files, body.prompt, None
     if body.plan_message_id:
@@ -298,17 +309,21 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
 
     temp = float(((provider.settings_json or {}).get("temperature") or {}).get("html", 0.15))
     start = time.perf_counter()
+    usage: dict = {}
     try:
         answer, usage = _call(request, settings, provider, messages, temp)
+        if cut_off(answer):
+            raise CutOff(CUT_OFF)
     except Exception as e:  # noqa: BLE001 — shown to the user, recorded for admins
         seconds = time.perf_counter() - start
+        shown_error = str(e) if isinstance(e, CutOff) else f"The model failed: {e}"
         if plan_msg:  # let them approve again
             plan_msg.plan_json = {**plan_msg.plan_json, "status": "waiting"}
-        session.add(Message(chat_id=chat.id, sender="ai", text=f"The model failed: {e}", error=str(e)[:2000]))
+        session.add(Message(chat_id=chat.id, sender="ai", text=shown_error, error=str(e)[:2000]))
         chat.updated_at = utcnow()
         session.commit()
-        limits.record(session, user, kind="generate", provider_id=provider.id, model=provider.model, success=False, error=str(e), seconds=seconds, chat_id=chat.id)
-        raise HTTPException(502, f"The model failed: {e}")
+        limits.record(session, user, kind="generate", provider_id=provider.id, model=provider.model, success=False, error=str(e), seconds=seconds, chat_id=chat.id, **_usage(usage))
+        raise HTTPException(502, shown_error)
     seconds = time.perf_counter() - start
 
     html, note = extract_html(answer)

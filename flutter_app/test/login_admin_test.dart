@@ -10,9 +10,13 @@ import 'package:nj_ui_studio/data/sources/key_value_store.dart';
 import 'package:nj_ui_studio/data/sources/llm_probe.dart';
 import 'package:nj_ui_studio/data/sources/local_admin_store.dart';
 import 'package:nj_ui_studio/data/sources/local_studio_data_source.dart';
+import 'package:nj_ui_studio/features/ai_model/view_model/ai_model_view_model.dart';
+import 'package:nj_ui_studio/features/chat/view/chat_composer.dart';
+import 'package:nj_ui_studio/features/workspace/view/chat_panel.dart';
+import 'package:nj_ui_studio/features/workspace/view/conversation_view.dart';
 import 'package:nj_ui_studio/services/llm_client.dart';
 
-import 'widget_test.dart' show fakeModelServer, settle;
+import 'widget_test.dart' show fakeModelServer, qwen, settle;
 
 const accounts = DevAccounts(adminPassword: 'Test-Admin-Pass1!', userPassword: 'Test-User-Pass1!');
 
@@ -65,18 +69,47 @@ void main() {
       expect(find.text('Login with OTP'), findsNothing);
       expect(find.text('Reference projects'), findsNothing);
 
-      final send = find.text('Generate UI');
+      final send = find.byIcon(Icons.arrow_upward);
       await tester.ensureVisible(send); // a short window scrolls
       await settle(tester);
       final tabs = find.byType(NavigationBar); // phones only
       final floor = tabs.evaluate().isEmpty ? size.height : tester.getRect(tabs).top;
       expect(tester.getRect(send).bottom, inInclusiveRange(floor - 60, floor));
       if (size.height >= 900) {
-        final gap = tester.getRect(find.byIcon(Icons.edit_note)).top - tester.getRect(find.text('What screen do you need?')).bottom;
+        final gap = tester.getRect(find.byIcon(Icons.attach_file)).top - tester.getRect(find.text('What screen do you need?')).bottom;
         expect(gap, greaterThan(150));
       }
     });
   }
+
+  testWidgets('talks on the same page until yes, then opens the design screen', (tester) async {
+    final container = await pumpApp(tester);
+    await signIn(tester, email: 'catdeo@gmail.com', password: 'Test-User-Pass1!');
+    await container.read(aiModelsViewModelProvider.notifier).save(qwen, makeActive: true);
+    await settle(tester);
+    Future<void> say(String text) async {
+      await tester.enterText(find.descendant(of: find.byType(ChatComposer), matching: find.byType(TextField)), text);
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.arrow_upward));
+      await settle(tester);
+      // Closing the model's answer stream needs real time, not the test clock.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await settle(tester);
+    }
+
+    await say('hello');
+    expect(find.textContaining('Hello! I’m NJ Canvas AI'), findsOneWidget);
+    expect(find.byType(ConversationView), findsOneWidget);
+    expect(find.byType(ChatPanel), findsNothing);
+
+    await say('A login screen');
+    expect(find.text('Yes, build it'), findsOneWidget);
+    expect(find.byType(ConversationView), findsOneWidget);
+
+    await say('yes');
+    expect(find.byType(ConversationView), findsNothing);
+    expect(find.byType(ChatPanel), findsOneWidget);
+  });
 
   testWidgets('admin tab refuses a user account', (tester) async {
     await pumpApp(tester);

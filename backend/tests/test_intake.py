@@ -41,7 +41,7 @@ def test_hello_world_gets_an_answer_and_no_model_call(client, session, admin_tok
     _provider(client, admin_token)
     chat = _chat(client, user_token)
     r = ask(client, user_token, chat, "hello world")
-    assert r["plan"] is None and "haven't built anything" in r["reply"]
+    assert r["plan"] is None and "What screen would you like" in r["reply"]
     g = client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "hello world"}, headers=bearer(user_token)).json()
     assert g["revision"] is None
     assert fake.calls == [] and session.scalar(select(Revision)) is None
@@ -60,6 +60,29 @@ def test_the_model_can_ask_instead_of_planning(client, admin_token, user_token, 
     assert r["plan"] is None and r["reply"] == shown
 
 
+def test_the_model_sees_its_own_questions(client, admin_token, user_token):
+    fake = client.app.state.llm = SeqLlm([json.dumps({"kind": "unclear", "reply": "Which screen of the app?"}), json.dumps(PLAN)])
+    _provider(client, admin_token)
+    chat = _chat(client, user_token)
+    ask(client, user_token, chat, "hello")
+    ask(client, user_token, chat, "I have a mutual fund app")
+    assert ask(client, user_token, chat, "the first one people see")["plan"]
+    sent = fake.calls[1][1]["content"]
+    assert sent.index("User: I have a mutual fund app") < sent.index("You: Which screen of the app?") < sent.index("latest message: the first one people see")
+    assert "NJ Canvas AI, and I design" not in sent  # small talk is left out
+
+
+@pytest.mark.parametrize("text, waiting, start, end", [
+    ("hello", False, "Hello!", "requirements document."),
+    ("how are you", False, "I'm doing well", "requirements document."),
+    ("thanks", True, "You're welcome!", "what to change."),
+    ("test 123", False, "I'm here", "requirements document."),
+])
+def test_small_talk_gets_a_fitting_answer(text, waiting, start, end):
+    reply = intake.small_talk_reply(text, waiting)
+    assert reply.startswith(start) and reply.endswith(end)
+
+
 def test_replies_keep_the_first_request_and_its_files(client, admin_token, user_token):
     fake = client.app.state.llm = SeqLlm([json.dumps({"kind": "unclear", "reply": "For whom?"}), json.dumps(PLAN), json.dumps({**PLAN, "summary": "With EMI."}), HTML_ANSWER])
     _vision(client, admin_token)
@@ -70,7 +93,7 @@ def test_replies_keep_the_first_request_and_its_files(client, admin_token, user_
     last = ask(client, user_token, chat, "Add an EMI table")
     sent = fake.calls[2][1]["content"]
     assert "Build from this" in sent[0]["text"] and "For partners" in sent[0]["text"] and "Amount, tenure." in sent[0]["text"]
-    assert "Your last plan" in sent[0]["text"] and "Which platform first?" in sent[0]["text"] and "- hello" not in sent[0]["text"]
+    assert "Your last plan" in sent[0]["text"] and "Which platform first?" in sent[0]["text"] and "hello" not in sent[0]["text"].lower()
     assert sum(p["type"] == "image_url" for p in sent) == 1
 
     r = client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "", "plan_message_id": last["message_id"]}, headers=bearer(user_token))
@@ -148,3 +171,32 @@ def test_requests_wait_their_turn(monkeypatch):
     ts = [threading.Thread(target=llm_client.complete, args=(p, [], 0.1)) for _ in range(4)]
     [t.start() for t in ts], [t.join() for t in ts]
     assert most == 1
+
+
+CUT = 'I made the button green.\n```html\n<!DOCTYPE html>\n<html><head><style>body { color: #1'
+
+
+def test_a_cut_off_answer_says_so_and_keeps_the_plan_open(client, session, admin_token, user_token):
+    client.app.state.llm = SeqLlm([json.dumps(PLAN), CUT, HTML_ANSWER, CUT])
+    _provider(client, admin_token)
+    chat = _chat(client, user_token)
+    plan = ask(client, user_token, chat, "Build the loan screen")
+
+    def build(**body):
+        return client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "", **body}, headers=bearer(user_token))
+
+    r = build(plan_message_id=plan["message_id"])
+    assert r.status_code == 502 and r.json()["detail"] == llm_client.CUT_OFF
+    msgs = client.get(f"/api/chats/{chat['id']}", headers=bearer(user_token)).json()["messages"]
+    assert msgs[-1]["text"] == llm_client.CUT_OFF and msgs[-1]["error"]
+    assert build(plan_message_id=plan["message_id"]).json()["revision"]  # a second yes works
+    assert build(prompt="make the button green").status_code == 502
+    assert len(session.scalars(select(Revision)).all()) == 1
+
+
+@pytest.mark.parametrize("answer, cut", [
+    (CUT, True), ("<html><body>", True), (HTML_ANSWER, False), ("Which button do you mean?", False),
+    ("```html\n<!DOCTYPE html><html><body></body></html>", False),
+])
+def test_cut_off(answer, cut):
+    assert llm_client.cut_off(answer) is cut

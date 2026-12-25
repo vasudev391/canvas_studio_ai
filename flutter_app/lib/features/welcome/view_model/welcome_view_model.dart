@@ -8,12 +8,11 @@ import '../../projects/view_model/projects_view_model.dart';
 import '../../workspace/view_model/workspace_view_model.dart';
 
 class WelcomeState {
-  const WelcomeState({this.mode = InputKind.prompt, this.starting = false, this.attachments = const []});
-  final InputKind mode;
+  const WelcomeState({this.starting = false, this.attachments = const []});
   final bool starting;
   final List<Attachment> attachments;
-  WelcomeState copyWith({InputKind? mode, bool? starting, List<Attachment>? attachments}) =>
-      WelcomeState(mode: mode ?? this.mode, starting: starting ?? this.starting, attachments: attachments ?? this.attachments);
+  WelcomeState copyWith({bool? starting, List<Attachment>? attachments}) =>
+      WelcomeState(starting: starting ?? this.starting, attachments: attachments ?? this.attachments);
 }
 
 /// New chat: describe a screen (optionally with files) and start generating.
@@ -21,10 +20,8 @@ class WelcomeViewModel extends Notifier<WelcomeState> {
   @override
   WelcomeState build() => const WelcomeState();
 
-  void setMode(InputKind m) => state = state.copyWith(mode: m);
-
-  Future<void> pickFiles() async {
-    final files = await ref.read(fileServiceProvider).pick(kind: PickKind.any);
+  Future<void> pickFiles(PickKind kind) async {
+    final files = await ref.read(fileServiceProvider).pick(kind: kind);
     if (ref.mounted) state = state.copyWith(attachments: [...state.attachments, ...files]);
   }
 
@@ -39,7 +36,7 @@ class WelcomeViewModel extends Notifier<WelcomeState> {
     final title = prompt.trim().isNotEmpty ? prompt : files.first.name;
     final Chat chat;
     try {
-      chat = await ref.read(chatsViewModelProvider.notifier).create(prompt: title, projectId: ref.read(activeProjectIdProvider), styleId: ref.read(activeStyleIdProvider), input: input ?? state.mode);
+      chat = await ref.read(chatsViewModelProvider.notifier).create(prompt: title, projectId: ref.read(activeProjectIdProvider), styleId: ref.read(activeStyleIdProvider), input: input ?? InputKind.prompt);
     } catch (_) {
       // The page must stay usable: the caller shows the error, the text stays.
       if (ref.mounted) state = state.copyWith(starting: false);

@@ -172,10 +172,10 @@ class LocalStudioDataSource implements StudioDataSource {
 
   @override
   Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
-    if (attachments.isEmpty && isSmallTalk(prompt)) return (id: null, plan: null, text: notAScreen);
+    final (:asked, :waiting, :talk) = openRequest(chat.messages);
+    if (attachments.isEmpty && isSmallTalk(prompt)) return (id: null, plan: null, text: smallTalkReply(prompt, waiting: waiting != null));
     final problem = cantRead(attachments, vision: provider.vision, text: prompt);
     if (problem != null) return (id: null, plan: null, text: problem);
-    final (:asked, :waiting) = openRequest(chat.messages);
     attachments = [for (final m in asked) ...m.attachments, ...attachments];
     final me = await _me();
     await accounts.checkLimit(me.id); // no point planning what can't be built
@@ -183,7 +183,7 @@ class LocalStudioDataSource implements StudioDataSource {
     final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).toList();
     final text = StringBuffer(asked.isEmpty
         ? 'Request: $prompt'
-        : 'What the user wrote before, oldest first:\n${asked.reversed.take(6).toList().reversed.map((m) => '- ${m.text}').join('\n')}\n\nTheir latest message: $prompt');
+        : 'The conversation so far, oldest first:\n${talk.reversed.take(12).toList().reversed.join('\n')}\n\nTheir latest message: $prompt');
     if (waiting != null) {
       text.write('\n\nYour last plan, which they have not approved. Update it with the latest message:\n${waiting.toPrompt()}\nYou asked: ${waiting.questions.map((q) => q.question).join(' / ')}');
     }
@@ -237,7 +237,7 @@ class LocalStudioDataSource implements StudioDataSource {
   @override
   Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) async* {
     if (approval == null && attachments.isEmpty && isSmallTalk(prompt)) {
-      yield const GenerationEvent.done(reply: notAScreen);
+      yield GenerationEvent.done(reply: smallTalkReply(prompt));
       return;
     }
     final me = await _me();
@@ -300,6 +300,7 @@ class LocalStudioDataSource implements StudioDataSource {
           yield GenerationEvent.progress(answer.length);
         }
       }
+      if (isCutOff(stripThinking(answer.toString()))) throw const ApiException(cutOffMessage);
     } catch (e) {
       final secs = DateTime.now().difference(started).inMilliseconds / 1000;
       await accounts.recordUsage(me.id, kind: 'generate', model: provider.model, success: false, error: e.toString(), seconds: secs, chatId: chat.id);

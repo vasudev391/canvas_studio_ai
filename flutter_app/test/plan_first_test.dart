@@ -18,6 +18,7 @@ import 'package:nj_ui_studio/features/chat/view_model/chats_view_model.dart';
 import 'package:nj_ui_studio/features/workspace/view_model/workspace_view_model.dart';
 import 'package:nj_ui_studio/services/intake.dart';
 import 'package:nj_ui_studio/services/llm_client.dart';
+import 'package:nj_ui_studio/services/prompts.dart';
 
 const accounts = DevAccounts(adminPassword: 'Test-Admin-Pass1!', userPassword: 'Test-User-Pass1!');
 
@@ -36,18 +37,20 @@ const planJson = {
 
 /// A model server that answers a plan request with [plan] and a build
 /// request with an HTML screen. Every request body goes into [sent].
-MockClient modelServer(List<Map<String, dynamic>> sent, {Object plan = planJson}) => MockClient((req) async {
+const builtAnswer = 'Built it.\n```html\n<!DOCTYPE html><html><body><h1>Loan</h1></body></html>\n```';
+
+MockClient modelServer(List<Map<String, dynamic>> sent, {Object plan = planJson, List<String>? builds}) => MockClient((req) async {
       if (req.url.path.endsWith('/models')) return http.Response(jsonEncode({'data': [{'id': 'qwen-vl'}]}), 200);
       final body = jsonDecode(req.body) as Map<String, dynamic>;
       sent.add(body);
       final planning = jsonEncode(body['messages']).contains('Do not design yet');
-      final answer = planning ? (plan is String ? plan : jsonEncode(plan)) : 'Built it.\n```html\n<!DOCTYPE html><html><body><h1>Loan</h1></body></html>\n```';
+      final answer = planning ? (plan is String ? plan : jsonEncode(plan)) : (builds == null || builds.isEmpty ? builtAnswer : builds.removeAt(0));
       final sse = 'data: ${jsonEncode({'choices': [{'delta': {'content': answer}}]})}\n\ndata: [DONE]\n';
       return http.Response(sse, 200, headers: {'content-type': 'text/event-stream'});
     });
 
-Future<ProviderContainer> make(List<Map<String, dynamic>> sent, {Object plan = planJson, DevModel model = const DevModel(apiUrl: 'http://10.0.0.5:8000/v1/', model: 'qwen-vl', apiKey: 'sk-env')}) async {
-  final client = modelServer(sent, plan: plan);
+Future<ProviderContainer> make(List<Map<String, dynamic>> sent, {Object plan = planJson, List<String>? builds, DevModel model = const DevModel(apiUrl: 'http://10.0.0.5:8000/v1/', model: 'qwen-vl', apiKey: 'sk-env')}) async {
+  final client = modelServer(sent, plan: plan, builds: builds);
   final kv = MemoryStore();
   final c = ProviderContainer(overrides: [
     dataSourceProvider.overrideWithValue(
@@ -126,7 +129,7 @@ void main() {
     final now = c.read(chatByIdProvider(chat.id))!;
     expect(sent, isEmpty);
     expect(now.revisions, isEmpty);
-    expect((now.messages.last.text, now.messages.last.plan, now.messages.last.error), (notAScreen, null, false));
+    expect((now.messages.last.text, now.messages.last.plan, now.messages.last.error), (smallTalkReply('hello world'), null, false));
   });
 
   test('the model can ask instead of planning', () async {
@@ -154,6 +157,50 @@ void main() {
     now = c.read(chatByIdProvider(chat.id))!;
     expect(now.revisions, hasLength(1));
     expect(jsonEncode(sent.last['messages']), allOf(contains('Which platform first? → Web'), contains('Build the loan screen'), contains('Add an EMI table'), contains('image_url')));
+  });
+
+  test('small talk after a plan keeps it open for a yes, and the model sees both sides', () async {
+    final sent = <Map<String, dynamic>>[];
+    final c = await make(sent);
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'Loan', input: InputKind.prompt);
+    final ws = c.read(workspaceViewModelProvider(chat.id).notifier);
+    await ws.send('Build the loan screen');
+    await ws.send('thanks');
+    expect(c.read(chatByIdProvider(chat.id))!.messages.last.text, contains('Say “yes” to build it'));
+    expect(sent, hasLength(1));
+    await ws.send('yes');
+    expect(c.read(chatByIdProvider(chat.id))!.revisions, hasLength(1));
+
+    const said = [
+      ChatMessage(sender: Sender.user, text: 'hello'),
+      ChatMessage(sender: Sender.ai, text: 'Hello!'),
+      ChatMessage(sender: Sender.user, text: 'I have a fund app'),
+      ChatMessage(sender: Sender.ai, text: 'Which screen?'),
+    ];
+    expect(openRequest(said).talk, ['User: I have a fund app', 'You: Which screen?']);
+    expect(planToConfirm(said), -1);
+  });
+
+  test('a cut-off answer says so, and the plan can be approved again', () async {
+    const cut = 'Built it.\n```html\n<!DOCTYPE html>\n<html><head><style>body { color: #1';
+    final c = await make([], builds: [cut, builtAnswer, cut]);
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'Loan', input: InputKind.prompt);
+    final ws = c.read(workspaceViewModelProvider(chat.id).notifier);
+    Chat now() => c.read(chatByIdProvider(chat.id))!;
+    await ws.send('Build the loan screen');
+    await ws.send('yes');
+    expect((now().messages.last.error, now().revisions.length), (true, 0));
+    expect(now().messages.last.text, allOf(contains(cutOffMessage), isNot(contains('<html'))));
+    await ws.send('yes');
+    expect(now().revisions, hasLength(1));
+    await ws.send('Make the button green');
+    expect((now().messages.last.error, now().revisions.length), (true, 1));
+
+    expect(isCutOff('Which button do you mean?'), isFalse);
+    expect(isCutOff(builtAnswer), isFalse);
+    expect(isCutOff('```html\n<!DOCTYPE html><html><body></body></html>'), isFalse); // only the fence is missing
   });
 
   test('only a plain yes counts as a yes', () {

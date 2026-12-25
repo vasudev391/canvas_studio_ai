@@ -217,7 +217,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
                 padding: const EdgeInsets.all(16),
                 itemCount: msgs.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 16),
-                itemBuilder: (context, i) => _MessageView(chatId: widget.chatId, index: i, msg: msgs[i], received: i == msgs.length - 1 ? ws.received : 0),
+                itemBuilder: (context, i) => MessageView(chatId: widget.chatId, index: i, msg: msgs[i], received: i == msgs.length - 1 ? ws.received : 0),
               ),
       ),
       Container(
@@ -286,7 +286,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
                 ),
                 const ModelPickerChip(),
                 const UsageMeter(),
-                _Chip(label: ref.watch(projectNameProvider(chat.projectId)), reference: chat.projectId != null, onTap: () => chat.projectId == null ? context.go(Routes.projects) : context.go(Routes.analysis(chat.projectId!))),
+                PanelChip(label: ref.watch(projectNameProvider(chat.projectId)), reference: chat.projectId != null, onTap: () => chat.projectId == null ? context.go(Routes.projects) : context.go(Routes.analysis(chat.projectId!))),
               ]),
             ),
             const SizedBox(width: 8),
@@ -305,8 +305,8 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
   }
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.label, this.icon, this.onTap, this.reference = false});
+class PanelChip extends StatelessWidget {
+  const PanelChip({super.key, required this.label, this.icon, this.onTap, this.reference = false});
   final String label;
   final IconData? icon;
   final VoidCallback? onTap;
@@ -332,12 +332,15 @@ class _Chip extends StatelessWidget {
   }
 }
 
-class _MessageView extends ConsumerWidget {
-  const _MessageView({required this.chatId, required this.index, required this.msg, required this.received});
+/// One message. [talking]: on the conversation page, where there is more room
+/// and the checks behind an answer aren't worth keeping.
+class MessageView extends ConsumerWidget {
+  const MessageView({super.key, required this.chatId, required this.index, required this.msg, required this.received, this.talking = false});
   final String chatId;
   final int index;
   final ChatMessage msg;
   final int received;
+  final bool talking;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -347,7 +350,7 @@ class _MessageView extends ConsumerWidget {
       return Align(
         alignment: Alignment.centerRight,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 300),
+          constraints: BoxConstraints(maxWidth: talking ? 640 : 300),
           child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             if (msg.attachments.isNotEmpty) ...[
               Wrap(alignment: WrapAlignment.end, spacing: 6, runSpacing: 6, children: [
@@ -370,14 +373,14 @@ class _MessageView extends ConsumerWidget {
       builder: (context, t, child) => Opacity(opacity: t, child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (msg.revision != null) MonoLabel('REV ${msg.revision}', color: c.reference),
-        if (msg.pending) MonoLabel(received == 0 ? 'Working' : 'Receiving · ${(received / 1024).toStringAsFixed(1)} KB', color: c.accent),
+        if (msg.pending) MonoLabel(received == 0 ? (talking ? 'Thinking' : 'Working') : 'Receiving · ${(received / 1024).toStringAsFixed(1)} KB', color: c.accent),
         if (msg.error) MonoLabel('Error', color: c.accent),
         const SizedBox(height: 6),
         if (!msg.pending && msg.plan != null)
           PlanCard(key: ValueKey('plan-$index-${msg.plan!.status.name}'), chatId: chatId, index: index, plan: msg.plan!)
         else if (!msg.pending && msg.text.isNotEmpty)
           SelectableText(msg.text, style: TextStyle(height: 1.5, color: msg.error ? c.accent : null)),
-        if (msg.steps.isNotEmpty) ...[
+        if (msg.steps.isNotEmpty && (!talking || msg.pending)) ...[
           const SizedBox(height: 8),
           for (final st in msg.steps)
             Padding(
@@ -395,15 +398,15 @@ class _MessageView extends ConsumerWidget {
         if (!msg.pending && msg.revision != null) ...[
           const SizedBox(height: 10),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            _Chip(label: 'View REV ${msg.revision}', onTap: () => vm.viewRevision(msg.revision)),
-            _Chip(label: 'Compare', onTap: () => context.go(Routes.versions(chatId))),
-            _Chip(label: 'Full screen', onTap: () => context.go(Routes.preview(chatId))),
+            PanelChip(label: 'View REV ${msg.revision}', onTap: () => vm.viewRevision(msg.revision)),
+            PanelChip(label: 'Compare', onTap: () => context.go(Routes.versions(chatId))),
+            PanelChip(label: 'Full screen', onTap: () => context.go(Routes.preview(chatId))),
           ]),
         ],
         if (msg.error) ...[
           const SizedBox(height: 10),
           Wrap(spacing: 6, children: [
-            _Chip(label: 'Check model settings', icon: Icons.tune, onTap: () => context.go(Routes.aiModels)),
+            PanelChip(label: 'Check model settings', icon: Icons.tune, onTap: () => context.go(Routes.aiModels)),
           ]),
         ],
       ]),

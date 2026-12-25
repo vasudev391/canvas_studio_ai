@@ -2,6 +2,19 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 25 December 2026
+
+### New
+- New chat works like a conversation. Your messages and the answers appear above the chat box, and the design screen opens only after you say yes.
+- Small talk gets a fitting answer, and the AI remembers the questions it asked you.
+- The paperclip opens a menu: files, photos, documents, a screenshot to rebuild, or an SRS / BRD to read.
+
+### Changed
+- Smaller text on New chat, and an arrow button to send. Enter sends, Shift+Enter adds a line.
+
+### Fixed
+- If the AI runs out of room before it finishes a screen, the app says so and you can say yes again.
+
 ## 24 December 2026
 
 ### New

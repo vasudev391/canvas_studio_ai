@@ -10,10 +10,7 @@ _SMALL_TALK = set(
     "hello hi hii hey hola namaste world there test testing tests tested check checking good morning afternoon evening night "
     "how are you r u thanks thank thx welcome bye lol hmm hmmm ping abc asdf asdfgh qwerty foo bar lorem ipsum".split()
 )
-NOT_A_SCREEN = (
-    "Hi! That isn't a screen I can design yet, so I haven't built anything. Tell me what the screen is for and what should be on it, "
-    'for example: "Login screen with mobile number and OTP". You can also attach a screenshot or a requirements document.'
-)
+EXAMPLE = 'What screen would you like to design? For example: "Login screen with mobile number and OTP". You can also attach a screenshot or a requirements document.'
 UNCLEAR = "I'm not sure which screen you want, so I haven't built anything. What is it for, who uses it, and what should be on it?"
 
 
@@ -21,6 +18,23 @@ def small_talk(text: str) -> bool:
     """A greeting, a test word, or no words at all. Anything else gets a proper look."""
     words = re.findall(r"[^\W\d_]+", text.lower())
     return not words or all(w in _SMALL_TALK for w in words)
+
+
+def small_talk_reply(text: str, waiting: bool = False) -> str:
+    """Answers small talk like a person would, then steers back to the screen.
+    [waiting]: there is a plan they haven't said yes to."""
+    words = set(re.findall(r"[^\W\d_]+", text.lower()))
+    if words & {"thanks", "thank", "thx"}:
+        start = "You're welcome!"
+    elif words & {"bye", "night"}:
+        start = "Bye! Your chat is saved, so you can continue any time."
+    elif "how" in words:
+        start = "I'm doing well, thank you!"
+    elif words & {"hello", "hi", "hii", "hey", "hola", "namaste", "morning", "afternoon", "evening", "welcome"}:
+        start = "Hello! I'm NJ Canvas AI, and I design app screens with you."
+    else:
+        start = "I'm here and ready to help."
+    return f"{start} " + ('The plan above is ready. Say "yes" to build it, or tell me what to change.' if waiting else EXAMPLE)
 
 
 def cant_read(files: list[FileIn], vision: bool, text: str) -> str | None:

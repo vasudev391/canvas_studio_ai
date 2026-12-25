@@ -132,9 +132,10 @@ Answer ONLY with JSON in this shape:
  "questions": [{"question": "a question whose answer changes the design", "options": ["short option", "short option"]}]}
 Choose "kind" first:
 - "ui": the message, document or screenshot tells you which app screen is wanted. A short request such as "login page" is enough: ask about the rest in "questions".
-- "unclear": it is about a screen or an app but you can't tell which one, or the screenshot is not an app screen or can't be read, or the document has nothing to build a screen from. In "reply", say what you did understand and ask for what is missing.
-- "other": a greeting, a test message or a question that is not about designing a screen. In "reply", answer briefly and ask what screen they need.
-For "unclear" and "other" fill in only "kind" and "reply". Never invent a screen the user did not ask for.
+- "unclear": it is about a screen or an app but you can't tell which one, or the screenshot is not an app screen or can't be read, or the document has nothing to build a screen from. In "reply", say what you did understand and ask the ONE question that helps most.
+- "other": a greeting, small talk or a question that is not about designing a screen. In "reply", answer it like a helpful colleague, then ask what screen they need.
+This is a conversation. Read all of it together: once the messages so far say which screen is wanted, choose "ui". Never ask again what they already told you.
+For "unclear" and "other" fill in only "kind" and "reply", in the language the user writes in. Never invent a screen the user did not ask for.
 Ask 3 to 6 questions about things the request leaves open: platform, navigation, which data to show, empty/error states, branding.
 Give each question 2 to 4 short options. Use at most 8 screens. Never invent client names or personal data."""
 
@@ -210,6 +211,21 @@ def extract_html(answer: str) -> tuple[str | None, str]:
     note = answer.replace(fence.group(0), "") if fence else answer
     note = re.sub(r"<!DOCTYPE html[\s\S]*</html>", "", note, flags=re.IGNORECASE).strip()
     return html, (note[:600] + "…") if len(note) > 600 else note
+
+
+CUT_OFF = (
+    "The AI ran out of room before it finished the screen, so nothing was changed. Try again with a smaller request. "
+    "If it keeps happening, ask an admin to raise the model's context length (for Ollama: OLLAMA_CONTEXT_LENGTH=16384)."
+)
+
+
+class CutOff(RuntimeError):
+    """The model stopped in the middle of the HTML."""
+
+
+def cut_off(answer: str) -> bool:
+    """The answer starts an HTML document but never finishes it."""
+    return extract_html(answer)[0] is None and re.search(r"```html|<!DOCTYPE html|<html", answer, re.IGNORECASE) is not None
 
 
 def extract_json(answer: str) -> dict | None:

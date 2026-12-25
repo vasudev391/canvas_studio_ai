@@ -8,6 +8,7 @@ import '../../../core/widgets/common.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../view_model/workspace_view_model.dart';
 import 'chat_panel.dart';
+import 'conversation_view.dart';
 import 'preview_canvas.dart';
 
 /// The main IDE workspace for one chat: preview in the centre, AI chat on
@@ -48,6 +49,11 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
         ]),
       );
     }
+
+    // Until a plan is approved there is nothing to preview: just talk. If a build
+    // fails, the conversation is back with the plan and what went wrong.
+    final approved = !(chat.messages.where((m) => m.plan != null).lastOrNull?.plan?.waiting ?? true);
+    if (chat.revisions.isEmpty && !(generating && approved)) return ConversationView(chatId: widget.chatId);
 
     return LayoutBuilder(builder: (context, box) {
       if (box.maxWidth >= 900) {

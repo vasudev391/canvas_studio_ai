@@ -97,7 +97,8 @@ jobs:
   release:
     name: Update the download
     needs: [backend, app]
-    if: needs.app.outputs.locked == 'true'
+    # Put [no deploy] in the commit message to test and build without publishing.
+    if: needs.app.outputs.locked == 'true' && !contains(github.event.head_commit.message, '[no deploy]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency: web-release
