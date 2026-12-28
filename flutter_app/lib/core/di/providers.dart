@@ -16,9 +16,11 @@ import '../../data/sources/local_studio_data_source.dart';
 import '../../data/sources/studio_data_source.dart';
 import '../../services/file_service.dart';
 import '../../services/llm_client.dart';
+import '../../services/project_folder.dart';
 import '../config/app_config.dart';
 import '../network/api_client.dart';
 import '../network/token_store.dart';
+import '../storage/tab_storage.dart';
 
 /// Dependency injection.
 ///
@@ -30,7 +32,7 @@ import '../network/token_store.dart';
 
 final appConfigProvider = Provider<AppConfig>((ref) => AppConfig.fromEnvironment());
 
-final tokenStoreProvider = Provider<TokenStore>((ref) => TokenStore());
+final tokenStoreProvider = Provider<TokenStore>((ref) => TokenStore(openTabStorage()));
 
 final httpClientProvider = Provider<http.Client>((ref) {
   final client = http.Client();
@@ -44,6 +46,9 @@ final apiClientProvider = Provider<ApiClient>((ref) {
 
 /// Calls the model server (OpenAI-compatible) directly, in local mode.
 final llmClientProvider = Provider<LlmClient>((ref) => LlmClient(ref.watch(httpClientProvider)));
+
+/// Project folders on this person's computer (tests put a fake one here).
+final projectFoldersProvider = Provider<ProjectFolders>((ref) => openProjectFolders());
 
 final fileServiceProvider = Provider<FileService>((ref) => FileService());
 

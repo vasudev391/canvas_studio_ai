@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 import '../data/models/models.dart';
+import 'excel_reader.dart';
+import 'pictures.dart';
 
 /// Turns an uploaded file into an [Attachment], reading the text out of
 /// documents so the model can use it. Works on every platform (pure Dart).
@@ -15,6 +17,9 @@ class DocumentReader {
   /// Most text a single file may add to a request (about 15k tokens).
   static const maxChars = 60000;
 
+  /// About what a small model reads well in one go.
+  static const partChars = 8000;
+
   static const _textExt = {
     'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'html', 'htm', 'yaml', 'yml', 'log', 'ini', 'toml', 'sql',
     'dart', 'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'kt', 'swift', 'css', 'scss', 'sh', 'rtf',
@@ -25,6 +30,8 @@ class DocumentReader {
     final mime = mimeFor(ext);
     String? text;
     String? note;
+    var parts = <FilePart>[];
+    var pictures = <Uint8List>[];
     try {
       if (mime.startsWith('image/')) {
         // Images go to the model as pictures (vision), not text.
@@ -32,15 +39,28 @@ class DocumentReader {
         text = utf8.decode(bytes, allowMalformed: true);
       } else if (ext == 'docx') {
         text = _zipXml(bytes, (n) => n == 'word/document.xml', paragraphTag: 'w:p');
+        pictures = _media(bytes, 'word/media/');
       } else if (ext == 'pptx') {
-        text = _zipXml(bytes, (n) => n.startsWith('ppt/slides/slide') && n.endsWith('.xml'), paragraphTag: 'a:p');
+        text = _zipXml(bytes, (n) => n.startsWith('ppt/slides/slide') && n.endsWith('.xml'), paragraphTag: 'a:p', heading: 'Slide');
+        pictures = _media(bytes, 'ppt/media/');
       } else if (ext == 'xlsx') {
-        text = _zipXml(bytes, (n) => n == 'xl/sharedStrings.xml' || n.startsWith('xl/worksheets/sheet'), paragraphTag: 'row');
+        final sheets = ExcelReader.read(bytes).where((s) => !s.isEmpty).toList();
+        text = sheets.map((s) => '=== Tab: ${s.name} ===\n${s.text}').join('\n\n');
+        parts = [
+          for (final (i, s) in sheets.indexed)
+            for (final (j, t) in _split(hidePersonalData(s.text)).indexed)
+              FilePart(
+                'Tab ${i + 1} of ${sheets.length}: ${s.name}${s.hidden ? ' (hidden)' : ''}${j == 0 ? '' : ', continued'}',
+                text: t,
+                pictures: j > 0 ? const [] : [for (final d in s.drawings) if (d.image != null) d.image!],
+                draw: j > 0 || !s.looksDrawn ? null : () => pictureOfSheet(s),
+              ),
+        ];
       } else if (ext == 'odt' || ext == 'ods' || ext == 'odp') {
         text = _zipXml(bytes, (n) => n == 'content.xml', paragraphTag: 'text:p');
       } else if (ext == 'pdf') {
-        text = _pdfText(bytes);
-        if (text.trim().length < 20) {
+        text = _pdfText(bytes, pictures);
+        if (text.trim().length < 20 && pictures.isEmpty) {
           note = 'Little or no text could be read from this PDF (it may be scanned). Paste the text or upload the Word file.';
         }
       } else {
@@ -50,7 +70,17 @@ class DocumentReader {
       note = 'Could not read text from this file.';
       text = null;
     }
+    final a = Attachment(id: id, name: name, mime: mime, size: bytes.length, bytes: bytes, note: note, parts: parts);
+    return mime.startsWith('image/') ? a : _finish(a, text, pictures);
+  }
+
+  /// The same file with better text (the server reads PDFs better than we can).
+  static Attachment withDocumentText(Attachment a, String text) => _finish(a, text, [for (final p in a.parts) ...p.pictures]);
+
+  static Attachment _finish(Attachment a, String? text, List<Uint8List> pictures) {
+    var note = a.note;
     if (text != null) {
+      text = hidePersonalData(text);
       text = text.replaceAll(RegExp(r'[ \t]+'), ' ').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
       if (text.length > maxChars) {
         text = '${text.substring(0, maxChars)}\n…[cut: the file is longer than the model can take at once]';
@@ -58,15 +88,44 @@ class DocumentReader {
       }
       if (text.isEmpty) text = null;
     }
-    return Attachment(id: id, name: name, mime: mime, size: bytes.length, bytes: bytes, text: text, note: note);
+    var parts = a.parts;
+    if (parts.isEmpty || a.extension != 'xlsx') {
+      final pages = _split(text ?? '');
+      parts = [
+        if (text != null)
+          for (final (i, t) in pages.indexed) FilePart(pages.length == 1 ? 'Text' : 'Text, part ${i + 1} of ${pages.length}', text: t),
+        if (pictures.isNotEmpty) FilePart('Pictures', pictures: pictures),
+      ];
+    }
+    return Attachment(id: a.id, name: a.name, mime: a.mime, size: a.size, bytes: a.bytes, text: text, note: text != null && a.text == null && a.extension == 'pdf' ? null : note, parts: parts);
   }
 
+  /// Cuts between lines, so no row or sentence is lost.
+  static List<String> _split(String text) {
+    final out = <String>[];
+    var b = StringBuffer();
+    for (final line in text.split('\n')) {
+      if (b.isNotEmpty && b.length + line.length > partChars) {
+        out.add(b.toString());
+        b = StringBuffer();
+      }
+      b.writeln(line.length > partChars ? line.substring(0, partChars) : line);
+    }
+    if (b.isNotEmpty || out.isEmpty) out.add(b.toString());
+    return out;
+  }
+
+  static List<Uint8List> _media(Uint8List bytes, String folder) => [
+        for (final f in ZipDecoder().decodeBytes(bytes).files.where((f) => f.isFile && f.name.startsWith(folder)).toList()..sort((a, b) => _natural(a.name, b.name))) f.readBytes()!,
+      ];
+
   /// Text from XML parts inside a ZIP-based Office file.
-  static String _zipXml(Uint8List bytes, bool Function(String) want, {required String paragraphTag}) {
+  static String _zipXml(Uint8List bytes, bool Function(String) want, {required String paragraphTag, String? heading}) {
     final archive = ZipDecoder().decodeBytes(bytes);
     final files = archive.files.where((f) => f.isFile && want(f.name)).toList()..sort((a, b) => _natural(a.name, b.name));
     final out = StringBuffer();
-    for (final f in files) {
+    for (final (i, f) in files.indexed) {
+      if (heading != null) out.writeln('$heading ${i + 1}:');
       final xml = utf8.decode(f.content as List<int>, allowMalformed: true);
       out.writeln(_xmlToText(xml, paragraphTag));
     }
@@ -88,7 +147,7 @@ class DocumentReader {
 
   /// Basic PDF text: inflates content streams and reads Tj / TJ strings.
   /// Good for PDFs exported from Word; not for scanned pages.
-  static String _pdfText(Uint8List bytes) {
+  static String _pdfText(Uint8List bytes, List<Uint8List> pictures) {
     final raw = latin1.decode(bytes, allowInvalid: true);
     final out = StringBuffer();
     final streamRe = RegExp(r'stream\r?\n');
@@ -101,6 +160,11 @@ class DocumentReader {
       if (end < 0) break;
       final dict = raw.substring(pos + m.start > 400 ? pos + m.start - 400 : 0, pos + m.start);
       final chunk = Uint8List.fromList(bytes.sublist(start, end));
+      if (dict.contains('/DCTDecode')) {
+        if (chunk.length > 8000) pictures.add(chunk); // a JPEG: a scanned page or a figure
+        pos = end + 9;
+        continue;
+      }
       String content;
       if (dict.contains('/FlateDecode')) {
         try {
@@ -143,8 +207,8 @@ class DocumentReader {
   }
 
   static int _natural(String a, String b) {
-    int n(String s) => int.tryParse(RegExp(r'(\d+)\.xml$').firstMatch(s)?.group(1) ?? '') ?? 0;
-    final c = a.replaceAll(RegExp(r'\d+\.xml$'), '').compareTo(b.replaceAll(RegExp(r'\d+\.xml$'), ''));
+    int n(String s) => int.tryParse(RegExp(r'(\d+)\.\w+$').firstMatch(s)?.group(1) ?? '') ?? 0;
+    final c = a.replaceAll(RegExp(r'\d+\.\w+$'), '').compareTo(b.replaceAll(RegExp(r'\d+\.\w+$'), ''));
     return c != 0 ? c : n(a).compareTo(n(b));
   }
 
@@ -168,3 +232,12 @@ class DocumentReader {
         _ => 'application/octet-stream',
       };
 }
+
+/// No client personal data goes into a prompt: e-mail addresses, Indian mobile
+/// numbers, PAN and Aadhaar numbers in a file are replaced. Names can't be told
+/// apart from other words, so they stay.
+String hidePersonalData(String s) => s
+    .replaceAll(RegExp(r'[\w.+-]+@[\w-]+\.[\w.]+'), '[e-mail]')
+    .replaceAll(RegExp(r'\b[A-Z]{5}\d{4}[A-Z]\b'), '[PAN]')
+    .replaceAll(RegExp(r'(?<![\d.])(?:\+?91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?![\d.])'), '[mobile]')
+    .replaceAll(RegExp(r'(?<![\d.])\d{4}[ -]\d{4}[ -]\d{4}(?![\d.])'), '[Aadhaar]');

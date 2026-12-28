@@ -57,9 +57,10 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final session = ref.read(sessionViewModelProvider);
       final atLogin = state.matchedLocation == Routes.login;
+      if (!session.signedIn && session.someoneLeft) return state.uri.toString() == Routes.login ? null : Routes.login;
       if (!session.signedIn) return atLogin ? null : '${Routes.login}?from=${Uri.encodeComponent(state.uri.toString())}';
       final from = state.uri.queryParameters['from'];
-      if (atLogin) return session.openAdmin ? Routes.admin : (from ?? Routes.newChat);
+      if (atLogin) return session.openAdmin ? Routes.admin : (session.someoneLeft ? Routes.newChat : from ?? Routes.newChat);
       final adminPage = state.matchedLocation == Routes.admin || state.matchedLocation.startsWith('${Routes.admin}/');
       if (adminPage && !session.isAdmin) return Routes.newChat;
       return null;
@@ -97,8 +98,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/chat/:id', pageBuilder: (c, s) => _page(s, WorkspaceView(chatId: s.pathParameters['id']!)), routes: [
             GoRoute(path: 'versions', pageBuilder: (c, s) => _page(s, VersionsView(chatId: s.pathParameters['id']!))),
           ]),
-          GoRoute(path: Routes.projects, pageBuilder: (c, s) => _page(s, const ProjectsView()), routes: [
-            GoRoute(path: ':projectId', pageBuilder: (c, s) => _page(s, AnalysisView(projectId: s.pathParameters['projectId']!))),
+          GoRoute(path: Routes.projects, pageBuilder: (c, s) => _page(s, ProjectsView(chatId: s.uri.queryParameters['chat'])), routes: [
+            GoRoute(path: ':projectId', pageBuilder: (c, s) => _page(s, AnalysisView(projectId: s.pathParameters['projectId']!, chatId: s.uri.queryParameters['chat']))),
           ]),
           GoRoute(path: Routes.prototypes, pageBuilder: (c, s) => _page(s, const PrototypesView())),
           GoRoute(path: Routes.history, pageBuilder: (c, s) => _page(s, const HistoryView())),

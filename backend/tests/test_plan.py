@@ -10,10 +10,12 @@ from sqlalchemy import select
 from app.config import Settings
 from app.models import LlmProviderRow, UsageEvent
 from app.seed import run as seed
+from app.services import intake
+from app.services.llm_client import PLAN_SYSTEM, clean_plan, design_text, plan_text
 from app.services.secrets import decrypt
 
 from .conftest import bearer
-from .test_studio import HTML_ANSWER, FakeLlm, _chat, _provider
+from .test_studio import HTML_ANSWER, FakeLlm, _chat, _project, _provider
 
 PNG = "data:image/png;base64,iVBORw0KGgo="
 PLAN = {
@@ -158,7 +160,7 @@ def test_no_env_model_means_none_is_created(session):
     assert session.scalar(select(LlmProviderRow)) is None
 
 
-@pytest.mark.parametrize("settings_json, sent", [({}, "none"), ({"reasoning_effort": "high"}, "high")])
+@pytest.mark.parametrize("settings_json, sent", [({}, False), ({"reasoning_effort": "high", "context_window": 8192}, True)])
 def test_ollama_thinking_is_off_unless_asked_for(monkeypatch, settings_json, sent):
     import httpx
     from app.models import LlmProviderRow
@@ -167,10 +169,107 @@ def test_ollama_thinking_is_off_unless_asked_for(monkeypatch, settings_json, sen
     seen = {}
 
     def post(url, json, **_):
-        seen.update(json)
-        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        seen.update(json, url=url)
+        return httpx.Response(200, json={"message": {"content": "ok"}, "prompt_eval_count": 7, "eval_count": 3})
 
     monkeypatch.setattr(httpx, "post", post)
     p = LlmProviderRow(name="q", kind="ollama", base_url="http://x/v1", model="qwen3.5:0.8b", settings_json=settings_json)
-    assert llm_client.complete(p, [], 0.1)[0] == "ok"
-    assert seen["reasoning_effort"] == sent
+    messages = [{"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": PNG}}]}]
+    assert llm_client.complete(p, messages, 0.1) == ("ok", {"prompt_tokens": 7, "completion_tokens": 3})
+    assert seen["think"] is sent and seen["url"] == "http://x/api/chat"
+    # The context length goes with the request; through /v1 Ollama would keep 4096.
+    assert seen["options"]["num_ctx"] == settings_json.get("context_window", 16384)
+    assert seen["messages"] == [{"role": "user", "content": "hi", "images": [PNG.split(",")[1]]}]
+
+
+def test_a_file_is_explained_part_by_part(client, session, admin_token, user_token):
+    fake = client.app.state.llm = SeqLlm(["Login fields. - mobile", json.dumps(PLAN), json.dumps({"kind": "other", "reply": "It has two tabs."})])
+    _vision(client, admin_token)
+    chat, h = _chat(client, user_token)["id"], bearer(user_token)
+    r = client.post("/api/read-part", json={"chat_id": chat, "title": "app.xlsx, tab Login", "text": "Field | Type", "images": [PNG]}, headers=h)
+    assert r.json() == {"text": "Login fields. - mobile"}
+    sent = fake.calls[0][1]["content"]
+    assert "tab Login" in sent[0]["text"] and "Field | Type" in sent[0]["text"] and sent[1]["type"] == "image_url"
+    assert client.get("/api/me/usage", headers=h).json()["day_used"] == 0
+
+    found = [{"title": "Tab 1: Login", "text": "Login fields."}]
+    files = [{"name": "app.xlsx", "mime": "x", "text": "Login fields.\n\nField | Type"}]
+    r = client.post("/api/plan-ui", json={"chat_id": chat, "prompt": "Here is the file", "files": files, "findings": found}, headers=h).json()
+    assert r["plan"]["findings"] == found
+    r = client.post("/api/plan-ui", json={"chat_id": chat, "prompt": "How many tabs does it have?", "findings": found}, headers=h).json()
+    assert r["plan"] is None and r["reply"] == f"**Tab 1: Login**\nLogin fields.\n\nIt has two tabs.\n\n{intake.NEXT_SCREEN}"
+    assert "Field | Type" in str(fake.calls[2])  # it still knows the file
+
+
+def test_only_a_few_pictures_go_in_one_request(client, admin_token, user_token):
+    fake = client.app.state.llm = SeqLlm([json.dumps(PLAN)])
+    _vision(client, admin_token)
+    files = [{"name": f"{i}.png", "mime": "image/png", "data_url": PNG} for i in range(5)]
+    client.post("/api/plan-ui", json={"chat_id": _chat(client, user_token)["id"], "prompt": "Loan screen", "files": files}, headers=bearer(user_token))
+    sent = fake.calls[0][1]["content"]
+    assert sum(p["type"] == "image_url" for p in sent) == 3 and "5 pictures were attached" in sent[0]["text"]
+
+
+def test_reads_pdf_pages(client, user_token):
+    import base64
+    import io
+
+    from pypdf import PdfWriter
+
+    out, w = io.BytesIO(), PdfWriter()
+    w.add_blank_page(72, 72)
+    w.write(out)
+    url = "data:application/pdf;base64," + base64.b64encode(out.getvalue()).decode()
+    assert client.post("/api/read-pdf", json={"data_url": url}, headers=bearer(user_token)).json() == {"pages": [""]}
+    r = client.post("/api/read-pdf", json={"data_url": "data:application/pdf;base64,aGVsbG8="}, headers=bearer(user_token))
+    assert r.status_code == 422 and "couldn't be read" in r.json()["detail"]
+
+
+PROFILE = {
+    "colors": [{"name": "primary", "hex": "#0A4D8C"}], "font_family": "Roboto",
+    "type": [{"name": "title", "size": 16.0, "weight": 400}], "spacing": [8, 16], "radii": [12],
+    "widgets": [{"name": "AppTextValue", "kind": "Widget", "uses": 9, "reuse": True}, {"name": "OldCard", "kind": "Card", "uses": 1, "reuse": False}],
+}
+
+
+def test_design_text_has_everything():
+    assert design_text(PROFILE) == (
+        "Colours (use only these): primary #0A4D8C\nFont: Roboto\nText sizes: title 16px\n"
+        "Spacing scale: 8, 16 px\nCorner radius: 12 px\n"
+        "Existing widgets to imitate: AppTextValue (Widget)\nDo not use: OldCard"
+    )
+    assert design_text({}) == design_text(None) == design_text({"font_family": "Roboto", "spacing": [8]}) == ""
+
+
+def test_design_text_stays_short_enough_for_a_small_model():
+    many = {"colors": [{"name": f"c{i}", "hex": "#000000"} for i in range(60)], "widgets": [{"name": f"W{i}", "kind": "Widget", "uses": i} for i in range(60)]}
+    text = design_text(many)
+    assert "c39 " in text and "c40 " not in text
+    assert "W59 (" in text and "W20 (" in text and "W19 (" not in text  # the 40 most used
+
+
+def test_plan_and_build_both_get_the_design(client, admin_token, user_token):
+    fake = client.app.state.llm = SeqLlm([json.dumps(PLAN), HTML_ANSWER])
+    _provider(client, admin_token)
+    h, chat = bearer(user_token), _chat(client, user_token)["id"]
+    client.put(f"/api/chats/{chat}/reference", json={"project_id": _project(client, user_token, PROFILE)}, headers=h)
+    plan_id = _plan(client, user_token, chat).json()["message_id"]
+    client.post("/api/generate-ui", json={"chat_id": chat, "prompt": "", "plan_message_id": plan_id}, headers=h)
+    assert 'The screens must follow the reference "Demo App":\nColours' in str(fake.calls[0][1]["content"]).replace("\\n", "\n")
+    assert all("Spacing scale: 8, 16 px" in str(call) for call in fake.calls) and len(fake.calls) == 2
+
+
+def test_a_new_plan_has_few_questions_and_says_what_it_assumed():
+    data = {"summary": "x", "questions": [{"question": f"q{i}"} for i in range(6)], "assumptions": ["Mobile first", "", None, "Sample data", "y" * 300, *"abcdef"]}
+    plan = clean_plan(data)
+    assert [q["question"] for q in plan["questions"]] == ["q0", "q1", "q2"]
+    assert plan["assumptions"] == ["Mobile first", "Sample data", "y" * 200, "a", "b", "c"]
+    assert clean_plan({"assumptions": "Mobile first"})["assumptions"] == ["Mobile first"]
+    assert clean_plan({})["assumptions"] == []
+    assert "Assumptions: Mobile first; Sample data" in plan_text({"assumptions": ["Mobile first", "Sample data"]})
+    assert "Ask 0 to 3 questions." in PLAN_SYSTEM and "3 to 6" not in PLAN_SYSTEM
+
+
+def test_an_old_plan_keeps_all_its_answers():
+    old = {"summary": "x", "questions": [{"question": f"q{i}"} for i in range(6)], "answers": [f"a{i}" for i in range(6)]}
+    assert "q5 → a5" in plan_text(old)

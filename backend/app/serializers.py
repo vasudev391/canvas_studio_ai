@@ -76,8 +76,9 @@ def project_json(p: Project, chat_count: int = 0) -> dict:
 PROVIDER_FIELDS = ("name", "kind", "base_url", "model")
 
 
-def provider_json(p: LlmProviderRow) -> dict:
-    return {**(p.settings_json or {}), "id": p.id, "name": p.name, "kind": p.kind, "base_url": p.base_url, "model": p.model, "has_api_key": bool(p.api_key_encrypted)}
+def provider_json(p: LlmProviderRow, editable: bool = True) -> dict:
+    extra = {k: v for k, v in (p.settings_json or {}).items() if editable or k != "extra_headers"}  # headers can hold a secret
+    return {**extra, "editable": editable, "personal": p.owner_id is not None, "id": p.id, "name": p.name, "kind": p.kind, "base_url": p.base_url, "model": p.model, "has_api_key": bool(p.api_key_encrypted)}
 
 
 def style_json(s: Style, owner_name: str, use_count: int) -> dict:

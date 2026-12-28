@@ -22,7 +22,7 @@ class AiModelsView extends ConsumerWidget {
       PageHeading(
         kicker: 'Settings · AI model',
         title: 'AI model providers',
-        description: 'Point the Studio at your own self-hosted model: the NJ Qwen server, Ollama, LM Studio, llama.cpp, or any on-prem server with an OpenAI-compatible API. The active one is used for every generation.',
+        description: 'Point the Studio at your own self-hosted model: the NJ Qwen server, Ollama, LM Studio, llama.cpp, or any on-prem server with an OpenAI-compatible API. A model you add is only for you, unless you’re an admin. The one in use makes your screens.',
         actions: [
           StudioButton(label: 'Back to settings', icon: Icons.arrow_back, kind: BtnKind.ghost, onPressed: () => context.go(Routes.settings)),
           StudioButton(label: 'Add provider', icon: Icons.add, kind: BtnKind.primary, onPressed: () => context.go(Routes.aiModelEdit('new'))),
@@ -134,6 +134,8 @@ class _ProviderCardState extends ConsumerState<_ProviderCard> {
           Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             StatusText(statusText, statusColor),
             if (p.hasApiKey) Text('key saved', style: mono(context, size: 11, color: c.text3)),
+            if (p.personal) Text('only you', style: mono(context, size: 11, color: c.text3)),
+            if (!p.editable) Text('shared by your admin', style: mono(context, size: 11, color: c.text3)),
             if (p.vision) Text('vision', style: mono(context, size: 11, color: c.reference)),
             if (offNetwork) StatusText('outside company network?', c.warning),
           ]),
@@ -141,8 +143,8 @@ class _ProviderCardState extends ConsumerState<_ProviderCard> {
           Wrap(spacing: 8, runSpacing: 8, children: [
             if (!widget.active) StudioButton(label: 'Use this model', dense: true, kind: BtnKind.primary, onPressed: () => ref.read(aiModelsViewModelProvider.notifier).setActive(p.id)),
             StudioButton(label: 'Test', icon: Icons.network_check, dense: true, busy: testing, onPressed: _test),
-            StudioButton(label: 'Edit', icon: Icons.edit_outlined, dense: true, onPressed: () => context.go(Routes.aiModelEdit(p.id))),
-            StudioButton(label: 'Remove', dense: true, kind: BtnKind.ghost, onPressed: _delete),
+            if (p.editable) StudioButton(label: 'Edit', icon: Icons.edit_outlined, dense: true, onPressed: () => context.go(Routes.aiModelEdit(p.id))),
+            if (p.editable) StudioButton(label: 'Remove', dense: true, kind: BtnKind.ghost, onPressed: _delete),
           ]),
         ]),
       ),

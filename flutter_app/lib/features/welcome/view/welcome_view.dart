@@ -7,13 +7,11 @@ import 'package:go_router/go_router.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
-import '../../../data/models/models.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view/chat_composer.dart';
-import '../../collab/view_model/collab_view_models.dart';
-import '../../projects/view_model/projects_view_model.dart';
+import '../../projects/view/reference_picker.dart';
 import '../view_model/welcome_view_model.dart';
 import 'start_chat.dart';
 
@@ -82,7 +80,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
           : hasText
               ? 'Send · Enter'
               : 'Describe the screen first',
-      chips: const [_ProjectPicker(), ModelPickerChip()],
+      chips: const [ReferencePicker(), ModelPickerChip()],
     );
 
     final notice = noModel ? _ModelNotice(onSetUp: () => context.go(Routes.aiModels)) : null;
@@ -139,67 +137,6 @@ class _ModelNotice extends StatelessWidget {
         const SizedBox(width: 12),
         StudioButton(label: 'Set up model', kind: BtnKind.primary, dense: true, onPressed: onSetUp),
       ]),
-    );
-  }
-}
-
-class _ProjectPicker extends ConsumerWidget {
-  const _ProjectPicker();
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final c = StudioColors.of(context);
-    final list = ref.watch(projectsViewModelProvider).value ?? const <ReferenceProject>[];
-    final styles = ref.watch(stylesViewModelProvider).value ?? const <DesignStyle>[];
-    final project = ref.watch(activeProjectProvider);
-    final style = ref.watch(activeStyleProvider);
-    final label = style != null ? 'Style · ${style.name}' : project?.name;
-    return PopupMenuButton<String>(
-      tooltip: 'Reference: a project of yours or a shared style',
-      onSelected: (id) {
-        if (id == '+') {
-          context.go(Routes.projects);
-        } else if (id == '*') {
-          context.go(Routes.styles);
-        } else if (id.startsWith('style:')) {
-          ref.read(activeStyleIdProvider.notifier).set(id.substring(6));
-        } else {
-          ref.read(activeProjectIdProvider.notifier).set(id.isEmpty ? null : id);
-          if (id.isEmpty) ref.read(activeStyleIdProvider.notifier).set(null);
-        }
-      },
-      itemBuilder: (_) => [
-        PopupMenuItem(value: '', child: Row(children: [Diamond(active: label == null, reference: false), const SizedBox(width: 10), const Text('No reference')])),
-        if (list.isNotEmpty) const PopupMenuItem(enabled: false, height: 28, child: MonoLabel('My projects')),
-        for (final p in list) PopupMenuItem(value: p.id, child: Row(children: [Diamond(active: p.id == project?.id), const SizedBox(width: 10), Text(p.name)])),
-        if (styles.isNotEmpty) const PopupMenuItem(enabled: false, height: 28, child: MonoLabel('Shared styles')),
-        for (final s in styles.take(8))
-          PopupMenuItem(
-            value: 'style:${s.id}',
-            child: Row(children: [
-              Diamond(active: s.id == style?.id),
-              const SizedBox(width: 10),
-              Flexible(child: Text(s.name, overflow: TextOverflow.ellipsis)),
-              if (s.isOfficial) ...[const SizedBox(width: 8), Text('OFFICIAL', style: mono(context, size: 9, color: c.reference))],
-            ]),
-          ),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: '+', child: Text('Import a project…')),
-        const PopupMenuItem(value: '*', child: Text('Browse shared styles…')),
-      ],
-      child: Container(
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(border: Border.all(color: label == null ? c.line : c.reference.withAlpha(110)), borderRadius: BorderRadius.circular(15)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Diamond(size: 7, active: label != null),
-          const SizedBox(width: 8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 200),
-            child: Text(label ?? 'No reference', overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: label == null ? c.text2 : c.reference)),
-          ),
-          Icon(Icons.expand_more, size: 16, color: c.text3),
-        ]),
-      ),
     );
   }
 }

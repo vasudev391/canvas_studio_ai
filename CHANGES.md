@@ -2,6 +2,38 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 29 December 2026
+
+### New
+- Connect a whole Flutter project as a reference: Projects → Choose folder. All its modules are read together. The code stays in your browser; only colours, sizes and widget names are saved.
+- A project button beside the paperclip, in new and existing chats. The chat stays open, and the choice is kept after a page refresh.
+- Refresh reads the project's folder again after your code changes.
+- Plans list what the AI assumed, so you can correct it.
+
+### Changed
+- The AI asks 0 to 3 questions, and not about things you, your files or the project already answered.
+- The sidebar always shows all your chats. Clicking a project there opens its design.
+- Refreshing the page keeps you signed in while the tab is open. Closing the tab signs you out.
+
+### Fixed
+- A project's colours, text sizes, spacing and widgets now reach the AI. Before, the project was saved empty.
+- After signing out, the next person on the same tab no longer sees the previous person's chats.
+- A short server outage no longer signs you out.
+
+## 27 December 2026
+
+### New
+- Attach an SRS, BRD, Excel, Word, PDF or PowerPoint file and the AI explains it part by part in the chat, asks questions, and builds only after you say start.
+- Excel files are read tab by tab. Wireframes drawn with shapes and pictures inside a tab are looked at as images.
+- You can add your own AI model in Settings → AI model. Only you see it, and it must run on your own network.
+
+### Changed
+- E-mail addresses, mobile, PAN and Aadhaar numbers in files are hidden before the AI reads them.
+- With Ollama, the context length set for the model is now used, so long answers are cut off less.
+
+### Fixed
+- A chat started while the chat list was still loading no longer disappears.
+
 ## 25 December 2026
 
 ### New

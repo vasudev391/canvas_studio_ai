@@ -4,59 +4,49 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/di/providers.dart';
 import '../../../core/monitoring/error_reporter.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
-import '../../../services/file_service.dart';
+import '../../../services/project_folder.dart';
+import '../../chat/view_model/chats_view_model.dart';
 import '../view_model/projects_view_model.dart';
+import 'reference_picker.dart';
 
-/// Reference projects: import your Flutter project's Dart files so new
-/// screens follow its colours, text styles and widgets.
+/// Reads a project's folder again and says what happened.
+Future<void> refreshProject(BuildContext context, WidgetRef ref, String id) async {
+  try {
+    final p = await ref.read(projectsViewModelProvider.notifier).refresh(id);
+    if (p != null && context.mounted) showStudioSnack(context, '${p.name} is up to date: ${p.widgetCount} widgets found');
+  } catch (e, st) {
+    if (e is! FolderException) reportError(e, st);
+    if (context.mounted) showStudioSnack(context, e is ApiException ? e.message : '$e');
+  }
+}
+
+/// Reference projects: connect a Flutter project's folder so new screens
+/// follow its colours, text sizes and widgets. [chatId]: the chat that asked.
 class ProjectsView extends ConsumerStatefulWidget {
-  const ProjectsView({super.key});
+  const ProjectsView({super.key, this.chatId});
+  final String? chatId;
   @override
   ConsumerState<ProjectsView> createState() => _ProjectsViewState();
 }
 
 class _ProjectsViewState extends ConsumerState<ProjectsView> {
-  final _name = TextEditingController();
-  List<Attachment> files = [];
   bool busy = false;
 
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  Future<void> _choose() async {
-    final picked = await ref.read(fileServiceProvider).pick(kind: PickKind.any);
-    if (!mounted || picked.isEmpty) return;
-    final dart = picked.where((f) => f.extension == 'dart' || f.name == 'pubspec.yaml').toList();
-    setState(() => files = [...files, ...dart]);
-    if (dart.length < picked.length) showStudioSnack(context, '${picked.length - dart.length} file(s) skipped: only .dart and pubspec.yaml are read');
-    if (_name.text.isEmpty) {
-      final pub = dart.where((f) => f.name == 'pubspec.yaml').firstOrNull;
-      final n = pub?.text == null ? null : RegExp(r'^name:\s*(\S+)', multiLine: true).firstMatch(pub!.text!)?.group(1);
-      if (n != null) _name.text = n;
-    }
-  }
-
-  Future<void> _import() async {
+  Future<void> _connect() async {
     setState(() => busy = true);
     try {
-      final p = await ref.read(projectsViewModelProvider.notifier).import(name: _name.text, files: files);
-      if (!mounted) return;
-      setState(() {
-        files = [];
-        _name.clear();
-      });
-      showStudioSnack(context, 'Imported ${p.name}: ${p.widgetCount} widgets found');
-      context.go(Routes.analysis(p.id));
+      final p = await ref.read(projectsViewModelProvider.notifier).connect();
+      if (p == null || !mounted) return;
+      showStudioSnack(context, 'Added ${p.name}: ${p.widgetCount} widgets found');
+      context.go(Routes.analysis(p.id, chatId: widget.chatId));
     } catch (e, st) {
-      reportError(e, st);
-      if (mounted) showStudioSnack(context, '$e');
+      if (e is! FolderException) reportError(e, st);
+      if (mounted) showStudioSnack(context, e is ApiException ? e.message : '$e');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -66,30 +56,30 @@ class _ProjectsViewState extends ConsumerState<ProjectsView> {
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
     final projects = ref.watch(projectsViewModelProvider);
-    final active = ref.watch(activeProjectProvider);
-    final dartCount = files.where((f) => f.extension == 'dart').length;
+    final chat = widget.chatId == null ? null : ref.watch(chatByIdProvider(widget.chatId!));
+    final used = chat != null ? chat.projectId : ref.watch(activeProjectProvider)?.id;
 
     return PageBody(children: [
-      const PageHeading(
-        kicker: 'Projects',
+      PageHeading(
+        kicker: chat == null ? 'Projects' : 'Projects · for your chat “${chat.title}”',
         title: 'Reference projects',
-        description: 'New screens can follow one of your Flutter projects: its colours, text styles and widgets. Import the files that define them.',
+        description: 'Screens can follow one of your Flutter projects: its colours, text sizes, spacing and widgets.',
       ),
       const SizedBox(height: 28),
       Panel(
-        title: 'Import a Flutter project',
+        title: 'Add a Flutter project',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Choose the project’s theme, colour and shared-widget files (for example lib/theme/*.dart, lib/widgets/*.dart) and pubspec.yaml. You can choose many files at once.',
-              style: TextStyle(fontSize: 12, height: 1.5, color: c.text2)),
+          Text(
+            'Choose the project’s main folder. All its modules are read together.\n'
+            'Your code is read in this browser and never uploaded. Only colours, sizes and widget names are saved.',
+            style: TextStyle(fontSize: 12, height: 1.6, color: c.text2),
+          ),
           const SizedBox(height: 14),
-          Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SizedBox(width: 280, child: TextField(controller: _name, decoration: const InputDecoration(labelText: 'Project name', hintText: 'e.g. partner_desk_mobile'))),
-            StudioButton(label: files.isEmpty ? 'Choose Dart files' : 'Add more files', icon: Icons.upload_file_outlined, onPressed: _choose),
-            if (files.isNotEmpty) Text('$dartCount .dart file${dartCount == 1 ? '' : 's'}${files.any((f) => f.name == 'pubspec.yaml') ? ' + pubspec.yaml' : ''}', style: mono(context, color: c.text)),
-            if (files.isNotEmpty) StudioButton(label: 'Clear', dense: true, kind: BtnKind.ghost, onPressed: () => setState(() => files = [])),
-          ]),
-          const SizedBox(height: 14),
-          Align(alignment: Alignment.centerLeft, child: StudioButton(label: 'Import & analyse', kind: BtnKind.primary, busy: busy, onPressed: files.isEmpty ? null : _import)),
+          Align(alignment: Alignment.centerLeft, child: StudioButton(label: 'Choose folder', icon: Icons.folder_open_outlined, kind: BtnKind.primary, busy: busy, onPressed: busy ? null : _connect)),
+          if (!ref.watch(projectFoldersProvider).remembers) ...[
+            const SizedBox(height: 10),
+            Text('This browser can’t keep the folder open, so you choose it again after your code changes. Your browser may call this “upload”; the code still stays on this computer.', style: TextStyle(fontSize: 12, height: 1.5, color: c.text3)),
+          ],
         ]),
       ),
       const SizedBox(height: 28),
@@ -97,64 +87,78 @@ class _ProjectsViewState extends ConsumerState<ProjectsView> {
         loading: () => const SkeletonLines(count: 3, height: 22),
         error: (e, _) => ErrorPanel(error: e, onRetry: () => ref.invalidate(projectsViewModelProvider)),
         data: (list) => list.isEmpty
-            ? Padding(padding: const EdgeInsets.all(12), child: Text('No projects yet. Screens are generated in a clean, neutral style until you import one.', style: TextStyle(color: c.text3, height: 1.5)))
-            : Column(children: [for (final p in list) _ProjectCard(project: p, active: p.id == active?.id)]),
+            ? Padding(padding: const EdgeInsets.all(12), child: Text('No projects yet. Screens are made in a clean, neutral style until you add one.', style: TextStyle(color: c.text3, height: 1.5)))
+            : Column(children: [for (final p in list) _ProjectCard(project: p, used: p.id == used, chatId: chat?.id)]),
       ),
     ]);
   }
 }
 
-class _ProjectCard extends ConsumerWidget {
-  const _ProjectCard({required this.project, required this.active});
+class _ProjectCard extends ConsumerStatefulWidget {
+  const _ProjectCard({required this.project, required this.used, required this.chatId});
   final ReferenceProject project;
-  final bool active;
+  final bool used;
+  final String? chatId;
+  @override
+  ConsumerState<_ProjectCard> createState() => _ProjectCardState();
+}
+
+class _ProjectCardState extends ConsumerState<_ProjectCard> {
+  bool busy = false;
+
+  Future<void> _refresh() async {
+    setState(() => busy = true);
+    await refreshProject(context, ref, widget.project.id);
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> _use() async {
+    final chat = widget.chatId;
+    if (await useReference(context, ref, chatId: chat, project: widget.project) && chat != null && mounted) context.go(Routes.chat(chat));
+  }
+
+  Future<void> _remove() async {
+    final p = widget.project;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove ${p.name}?'),
+        content: const Text('Its saved design is deleted. Your folder and the chats made with it stay.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (ok == true) await ref.read(projectsViewModelProvider.notifier).delete(p.id);
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final c = StudioColors.of(context);
-    final p = project;
+    final p = widget.project;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: InkWell(
-        onTap: () => context.go(Routes.analysis(p.id)),
+        onTap: () => context.go(Routes.analysis(p.id, chatId: widget.chatId)),
         borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: active ? c.accentTint : c.bg1, border: Border.all(color: active ? c.reference.withAlpha(140) : c.line), borderRadius: BorderRadius.circular(8)),
+          decoration: BoxDecoration(color: widget.used ? c.accentTint : c.bg1, border: Border.all(color: widget.used ? c.reference.withAlpha(140) : c.line), borderRadius: BorderRadius.circular(8)),
           child: Row(children: [
-            Diamond(active: active),
+            Diamond(active: widget.used),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(p.name, style: const TextStyle(fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 4),
-                Text('${p.widgetCount} widgets · ${p.stateManagement} · ${p.path} · ${p.chatCount} chats', style: mono(context, size: 11), overflow: TextOverflow.ellipsis),
+                Text('${p.widgetCount} widgets · ${p.stateManagement} · ${p.chatCount} chats', style: mono(context, size: 11), overflow: TextOverflow.ellipsis),
               ]),
             ),
-            if (active)
-              Text('ACTIVE', style: mono(context, size: 11, color: c.reference))
-            else
-              StudioButton(label: 'Use', dense: true, onPressed: () => ref.read(activeProjectIdProvider.notifier).set(p.id)),
+            if (widget.used) Text('IN USE', style: mono(context, size: 11, color: c.reference)) else StudioButton(label: 'Use', dense: true, onPressed: _use),
             const SizedBox(width: 4),
-            StudioIconButton(
-              icon: Icons.delete_outline,
-              tooltip: 'Remove project',
-              size: 32,
-              onPressed: () async {
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (context) => AlertDialog(
-                    title: Text('Remove ${p.name}?'),
-                    content: const Text('Its design-system profile is deleted. Chats made with it stay.'),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-                      FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
-                    ],
-                  ),
-                );
-                if (ok == true) await ref.read(projectsViewModelProvider.notifier).delete(p.id);
-              },
-            ),
+            StudioIconButton(icon: busy ? Icons.hourglass_empty : Icons.refresh, tooltip: 'Refresh: read the folder again', size: 32, onPressed: busy ? null : _refresh),
+            StudioIconButton(icon: Icons.delete_outline, tooltip: 'Remove project', size: 32, onPressed: _remove),
           ]),
         ),
       ),

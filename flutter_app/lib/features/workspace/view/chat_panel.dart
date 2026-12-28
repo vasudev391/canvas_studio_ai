@@ -15,8 +15,9 @@ import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../collab/view/comments_panel.dart';
 import '../../collab/view_model/collab_view_models.dart';
-import '../../projects/view_model/projects_view_model.dart';
+import '../../projects/view/reference_picker.dart';
 import '../view_model/workspace_view_model.dart';
+import 'chat_text.dart';
 import 'plan_card.dart';
 import 'usage_meter.dart';
 
@@ -201,13 +202,6 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           color: c.warning.withAlpha(30),
           child: Text('The shared style this chat used was deleted. New requests use no reference.', style: TextStyle(fontSize: 12, color: c.warning)),
-        )
-      else if (chat.styleId != null)
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-          child: Text('◆ Style · ${chat.styleName}', overflow: TextOverflow.ellipsis, style: mono(context, size: 11, color: c.reference)),
         ),
       Expanded(
         child: msgs.isEmpty
@@ -284,9 +278,9 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
                     ]),
                   ),
                 ),
+                ReferencePicker(chatId: widget.chatId),
                 const ModelPickerChip(),
                 const UsageMeter(),
-                PanelChip(label: ref.watch(projectNameProvider(chat.projectId)), reference: chat.projectId != null, onTap: () => chat.projectId == null ? context.go(Routes.projects) : context.go(Routes.analysis(chat.projectId!))),
               ]),
             ),
             const SizedBox(width: 8),
@@ -379,7 +373,7 @@ class MessageView extends ConsumerWidget {
         if (!msg.pending && msg.plan != null)
           PlanCard(key: ValueKey('plan-$index-${msg.plan!.status.name}'), chatId: chatId, index: index, plan: msg.plan!)
         else if (!msg.pending && msg.text.isNotEmpty)
-          SelectableText(msg.text, style: TextStyle(height: 1.5, color: msg.error ? c.accent : null)),
+          msg.error ? SelectableText(msg.text, style: TextStyle(height: 1.5, color: c.accent)) : ChatText(msg.text),
         if (msg.steps.isNotEmpty && (!talking || msg.pending)) ...[
           const SizedBox(height: 8),
           for (final st in msg.steps)

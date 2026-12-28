@@ -6,10 +6,11 @@ import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../view_model/workspace_view_model.dart';
+import 'chat_text.dart';
 
-/// The model's plan for a request: what it understood, what it saw in the
-/// screenshots, the screens and approach, and questions to answer. Nothing is
-/// built until "Yes, build it" (or a typed yes).
+/// The model's answer to a request, written as a chat message: what each part
+/// of the files says, what it understood, the screens it would make, and
+/// questions. Nothing is built until "Start building" (or a typed start / yes).
 class PlanCard extends ConsumerStatefulWidget {
   const PlanCard({super.key, required this.chatId, required this.index, required this.plan});
   final String chatId;
@@ -54,27 +55,26 @@ class _PlanCardState extends ConsumerState<PlanCard> {
           padding: const EdgeInsets.only(top: 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [MonoLabel(label), const SizedBox(height: 4), child]),
         );
-    Widget body(String text) => SelectableText(text, style: TextStyle(fontSize: 13, height: 1.5, color: c.text));
+    Widget body(String text) => ChatText(text);
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: c.bg2,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: open ? c.accent.withAlpha(110) : c.line),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Icon(p.waiting ? Icons.fact_check_outlined : Icons.check_circle_outline, size: 16, color: open ? c.accent : p.waiting ? c.text3 : c.success),
-          const SizedBox(width: 8),
-          Expanded(child: Text(open ? 'Plan · waiting for your yes' : p.waiting ? 'Earlier plan · replaced by the one below' : 'Plan approved', style: const TextStyle(fontWeight: FontWeight.w600))),
-        ]),
-        section('What you want', body(p.summary)),
-        if (p.fromDocs.isNotEmpty) section('From your document', body(p.fromDocs)),
-        if (p.fromImages.isNotEmpty) section('From your screenshot', body(p.fromImages)),
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!open)
+          Row(children: [
+            Icon(p.waiting ? Icons.history : Icons.check_circle_outline, size: 14, color: p.waiting ? c.text3 : c.success),
+            const SizedBox(width: 6),
+            Expanded(child: Text(p.waiting ? 'Updated below' : 'Approved', style: TextStyle(fontSize: 12, color: c.text3))),
+          ]),
+        if (p.findings.isNotEmpty) ...[
+          body('I read ${p.findings.length == 1 ? 'your file' : 'your files part by part'}. Here is what I found:'),
+          for (final f in p.findings) Padding(padding: const EdgeInsets.only(top: 12), child: body('**${f.title}**\n${f.text}')),
+          const SizedBox(height: 14),
+        ],
+        body(p.summary),
+        if (p.findings.isEmpty && p.fromDocs.isNotEmpty) section('From your document', body(p.fromDocs)),
+        if (p.fromImages.isNotEmpty) section('From your picture', body(p.fromImages)),
         if (p.screens.isNotEmpty)
           section(
-            p.screens.length == 1 ? 'Screen' : '${p.screens.length} screens',
+            p.screens.length == 1 ? 'The screen I would make' : 'The ${p.screens.length} screens I would make',
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               for (final (i, s) in p.screens.indexed)
                 Padding(
@@ -87,26 +87,27 @@ class _PlanCardState extends ConsumerState<PlanCard> {
             ]),
           ),
         if (p.approach.isNotEmpty) section('How I’ll design it', body(p.approach)),
+        if (p.assumptions.isNotEmpty) section('What I assumed', body([for (final a in p.assumptions) '- $a'].join('\n'))),
         if (p.questions.isNotEmpty)
           section(
-            open ? 'Questions (answer what you can)' : p.waiting ? 'Questions' : 'Your answers',
+            open ? 'My questions (pick, or answer in the chat)' : p.waiting ? 'Questions' : 'Your answers',
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final (i, q) in p.questions.indexed) open ? _question(context, i, q) : _answer(context, q, i < p.answers.length ? p.answers[i] : ''),
             ]),
           ),
         if (open) ...[
           const SizedBox(height: 14),
-          const Text('Are you ready for me to build the UI?', style: TextStyle(fontWeight: FontWeight.w600)),
+          const Text('Is this right? Shall I start building?', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           Text(
-            '${p.questions.isEmpty ? '' : '$answered of ${p.questions.length} answered. '}Press the button or type “yes”. To change something, write it below and I’ll update the plan.',
+            '${p.questions.isEmpty ? '' : '$answered of ${p.questions.length} answered. '}Type “start” when you’re happy. Until then, ask me anything or tell me what to change.',
             style: TextStyle(fontSize: 12, color: c.text3, height: 1.4),
           ),
           const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerLeft,
             child: StudioButton(
-              label: 'Yes, build it',
+              label: 'Start building',
               icon: Icons.play_arrow_rounded,
               kind: BtnKind.primary,
               dense: true,
@@ -115,8 +116,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
             ),
           ),
         ],
-      ]),
-    );
+      ]);
   }
 
   Widget _question(BuildContext context, int i, PlanQuestion q) {

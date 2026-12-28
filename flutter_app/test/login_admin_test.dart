@@ -103,7 +103,7 @@ void main() {
     expect(find.byType(ChatPanel), findsNothing);
 
     await say('A login screen');
-    expect(find.text('Yes, build it'), findsOneWidget);
+    expect(find.text('Start building'), findsOneWidget);
     expect(find.byType(ConversationView), findsOneWidget);
 
     await say('yes');

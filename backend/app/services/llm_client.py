@@ -43,6 +43,34 @@ def doc_chars(provider: LlmProviderRow) -> int:
     return max(6000, min(60000, (context - 6000) * 3))
 
 
+def _ollama_native(provider: LlmProviderRow) -> bool:
+    """Ollama's own API is the only one that takes the context length with the
+    request; through /v1 it keeps the server's default (4096), which is too
+    small for a document or a screen. Not for a gateway with its own paths."""
+    s = provider.settings_json or {}
+    return provider.kind == "ollama" and provider.base_url.rstrip("/").endswith("/v1") and (s.get("chat_path") or "/chat/completions") == "/chat/completions"
+
+
+def _ollama_body(provider: LlmProviderRow, messages: list[dict], temperature: float, as_json: bool) -> dict:
+    s = provider.settings_json or {}
+    out = []
+    for m in messages:
+        parts = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
+        msg = {"role": m["role"], "content": "\n".join(p["text"] for p in parts if p["type"] == "text")}
+        if images := [p["image_url"]["url"].split(",", 1)[-1] for p in parts if p["type"] == "image_url"]:
+            msg["images"] = images
+        out.append(msg)
+    return {
+        "model": provider.model,
+        "messages": out,
+        "stream": False,
+        # Small models can spend the whole answer thinking and never write the screen.
+        "think": s.get("reasoning_effort", "low") not in ("off", "low"),
+        "options": {"temperature": temperature, "num_ctx": int(s.get("context_window") or 16384), "num_predict": int(s.get("max_output_tokens") or 8192)},
+        **({"format": "json"} if as_json else {}),
+    }
+
+
 def complete(provider: LlmProviderRow, messages: list[dict], temperature: float, *, key_secret: str = "") -> tuple[str, dict]:
     """Returns (answer text, usage dict). Raises on any failure with a readable message."""
     s = provider.settings_json or {}
@@ -59,9 +87,14 @@ def complete(provider: LlmProviderRow, messages: list[dict], temperature: float,
         # Small models can spend the whole answer thinking and never write the screen.
         effort = s.get("reasoning_effort", "low")
         body["reasoning_effort"] = "none" if effort in ("off", "low") else effort
-    if s.get("json_mode", True) and "Answer ONLY with JSON" in str(messages[:1]):
+    as_json = s.get("json_mode", True) and "Answer ONLY with JSON" in str(messages[:1])
+    if as_json:
         body["response_format"] = {"type": "json_object"}
     url = provider.base_url.rstrip("/") + (s.get("chat_path") or "/chat/completions")
+    native = _ollama_native(provider)
+    if native:
+        url = provider.base_url.rstrip("/").removesuffix("/v1") + "/api/chat"
+        body = _ollama_body(provider, messages, temperature, as_json)
     try:
         with _turn(url, provider):
             r = httpx.post(url, json=body, headers=_headers(provider, key_secret), timeout=float(s.get("timeout_seconds") or (600 if provider.kind == "ollama" else 180)))
@@ -70,6 +103,8 @@ def complete(provider: LlmProviderRow, messages: list[dict], temperature: float,
     if r.status_code >= 400:
         raise RuntimeError(f"The model server answered {r.status_code}: {r.text[:300]}")
     data = r.json()
+    if native:
+        return strip_thinking(data["message"].get("content") or ""), {"prompt_tokens": data.get("prompt_eval_count", 0), "completion_tokens": data.get("eval_count", 0)}
     text = data["choices"][0]["message"].get("content") or ""
     return strip_thinking(text), data.get("usage") or {}
 
@@ -119,25 +154,37 @@ Answer ONLY with JSON in this shape:
 Use at most 12 screens and 5 questions."""
 
 
+READ_SYSTEM = """You read one part of a file for a UI designer: a tab of an Excel workbook, some pages of a document, or a picture. Do not design anything yet.
+Answer in plain text, at most 180 words, in this shape:
+One sentence saying what this part is about.
+- one short bullet for each screen, field (with its type or choices), button, rule or next step it describes. For a table of data: its columns and what one row is.
+If a picture shows a screen or a wireframe, write "Wireframe:" and describe it from top to bottom, with every label exactly as written, and where each thing sits.
+A picture of the tab and its text show the same thing: describe it once.
+Say only what is there. If something can't be read, say so. Never repeat names, phone numbers or other personal data of real people."""
+
+
 PLAN_SYSTEM = """You are a senior Flutter UI designer at NJ Group. Do not design yet.
 First understand the request: read the user's message, every attached document (SRS / BRD) and every screenshot.
 Answer ONLY with JSON in this shape:
 {"kind": "ui, unclear or other",
  "reply": "only for unclear and other: 1-3 friendly sentences to the user",
- "summary": "2-4 sentences: what the user wants and who it is for",
+ "summary": "2-4 sentences, spoken to the user: what you understood they want and who it is for",
  "from_docs": "what the document says: purpose, users, main features, fields and rules (empty string if none)",
  "from_images": "what you see in the screenshots: layout, sections, components, colours (empty string if none)",
  "screens": [{"name": "Screen name", "purpose": "what the person does there"}],
  "approach": "2-4 sentences: how you will design it (layout, navigation, components, style)",
+ "assumptions": ["short statement of something you decided yourself"],
  "questions": [{"question": "a question whose answer changes the design", "options": ["short option", "short option"]}]}
-Choose "kind" first:
-- "ui": the message, document or screenshot tells you which app screen is wanted. A short request such as "login page" is enough: ask about the rest in "questions".
+The user's latest message comes last and decides what you do. Choose "kind" first:
+- "ui": the message, document or screenshot tells you which app screen is wanted. A short request such as "login page" is enough: the rest goes in "assumptions" or "questions".
 - "unclear": it is about a screen or an app but you can't tell which one, or the screenshot is not an app screen or can't be read, or the document has nothing to build a screen from. In "reply", say what you did understand and ask the ONE question that helps most.
-- "other": a greeting, small talk or a question that is not about designing a screen. In "reply", answer it like a helpful colleague, then ask what screen they need.
+- "other": a greeting, small talk, or a question they want answered, also about their files or the plan. In "reply", answer it like a helpful colleague from the conversation and the files. A message that asks for information ("which tab…?", "what does…?") is always "other". If no plan is waiting, also ask what screen they need.
 This is a conversation. Read all of it together: once the messages so far say which screen is wanted, choose "ui". Never ask again what they already told you.
 For "unclear" and "other" fill in only "kind" and "reply", in the language the user writes in. Never invent a screen the user did not ask for.
-Ask 3 to 6 questions about things the request leaves open: platform, navigation, which data to show, empty/error states, branding.
-Give each question 2 to 4 short options. Use at most 8 screens. Never invent client names or personal data."""
+Ask 0 to 3 questions. Ask only when the answer would change the screen and nobody can guess it. No questions is a good answer when the request is clear.
+Before each question, check the messages, files, picked answers and reference: if they answer it, don't ask. When a reference is given, never ask about branding, colours, fonts or style.
+For everything else choose what a sensible designer would and list it in "assumptions", so the user can correct it.
+When the files describe several screens and the user hasn't picked one, list all of them in "screens". When the user names one screen or tab, plan only that one, from its own notes. Give each question 2 to 4 short options. Use at most 8 screens. Never invent client names or personal data."""
 
 
 def plan_text(plan: dict) -> str:
@@ -152,6 +199,8 @@ def plan_text(plan: dict) -> str:
         lines.append("Screens: " + "; ".join(screens))
     if plan.get("approach"):
         lines.append(f"Approach: {plan['approach']}")
+    if plan.get("assumptions"):
+        lines.append("Assumptions: " + "; ".join(plan["assumptions"]))
     answers = plan.get("answers") or []
     qa = [f"- {q.get('question', '')} → {answers[i]}" for i, q in enumerate(plan.get("questions") or []) if i < len(answers) and answers[i].strip()]
     if qa:
@@ -166,38 +215,60 @@ def clean_plan(data: dict) -> dict:
         return str(v or "")[:n]
 
     questions = []
-    for q in (data.get("questions") or [])[:6]:
+    for q in (data.get("questions") or [])[:3]:
         if isinstance(q, dict) and q.get("question"):
             questions.append({"question": s(q["question"], 300), "options": [s(o, 80) for o in (q.get("options") or [])[:4] if str(o).strip()]})
         elif isinstance(q, str) and q.strip():
             questions.append({"question": s(q, 300), "options": []})
+    assumed = data.get("assumptions") or []
+    assumed = [assumed] if isinstance(assumed, str) else assumed
     return {
         "summary": s(data.get("summary")),
         "from_docs": s(data.get("from_docs"), 4000),
         "from_images": s(data.get("from_images")),
         "screens": [{"name": s(x.get("name"), 120), "purpose": s(x.get("purpose"), 300)} for x in (data.get("screens") or [])[:8] if isinstance(x, dict)],
         "approach": s(data.get("approach")),
+        "assumptions": [s(a, 200) for a in assumed if a and str(a).strip()][:6] if isinstance(assumed, list) else [],
         "questions": questions,
         "status": "waiting",
         "answers": [],
     }
 
 
-def system_prompt(profile: dict | None, project_name: str | None) -> str:
-    if not profile or not (profile.get("colors") or profile.get("widgets")):
-        return SYSTEM + "- No reference project is selected: use a clean, neutral, professional style."
+def design_text(profile: dict | None) -> str:
+    """The design to follow, for the plan and the build ('' = nothing to follow).
+    DesignProfile.toPrompt in the app writes the same text."""
+    p = profile or {}
+    if not (p.get("colors") or p.get("type") or p.get("widgets")):
+        return ""
+
+    def px(values) -> str:
+        return ", ".join(f"{float(v):g}" for v in values)
+
     lines = []
-    if profile.get("colors"):
-        lines.append("Colours (use only these): " + ", ".join(f"{c.get('name')} {c.get('hex')}" for c in profile["colors"]))
-    if profile.get("font_family"):
-        lines.append(f"Font: {profile['font_family']}")
-    reuse = [f"{w['name']} ({w.get('kind', '')})" for w in profile.get("widgets", []) if w.get("reuse", True)]
-    if reuse:
+    if p.get("colors"):
+        lines.append("Colours (use only these): " + ", ".join(f"{c.get('name')} {c.get('hex')}" for c in p["colors"][:40]))
+    if p.get("font_family"):
+        lines.append(f"Font: {p['font_family']}")
+    if p.get("type"):
+        lines.append("Text sizes: " + ", ".join(f"{t.get('name')} {px([t.get('size') or 0])}px" for t in p["type"][:40]))
+    if p.get("spacing"):
+        lines.append(f"Spacing scale: {px(p['spacing'][:40])} px")
+    if p.get("radii"):
+        lines.append(f"Corner radius: {px(p['radii'][:40])} px")
+    widgets = sorted(p.get("widgets") or [], key=lambda w: -(w.get("uses") or 0))
+    if reuse := [f"{w.get('name')} ({w.get('kind', '')})" for w in widgets if w.get("reuse", True)][:40]:
         lines.append("Existing widgets to imitate: " + ", ".join(reuse))
-    avoid = [w["name"] for w in profile.get("widgets", []) if not w.get("reuse", True)]
-    if avoid:
+    if avoid := [str(w.get("name")) for w in widgets if not w.get("reuse", True)][:40]:
         lines.append("Do not use: " + ", ".join(avoid))
-    return SYSTEM + f'Reference project "{project_name}" — follow its design system exactly:\n' + "\n".join(lines)
+    return "\n".join(lines)
+
+
+def system_prompt(profile: dict | None, project_name: str | None) -> str:
+    design = design_text(profile)
+    if not design:
+        return SYSTEM + "- No reference project is selected: use a clean, neutral, professional style."
+    return SYSTEM + f'Reference project "{project_name}" — follow its design system exactly:\n{design}'
 
 
 def extract_html(answer: str) -> tuple[str | None, str]:
@@ -215,7 +286,7 @@ def extract_html(answer: str) -> tuple[str | None, str]:
 
 CUT_OFF = (
     "The AI ran out of room before it finished the screen, so nothing was changed. Try again with a smaller request. "
-    "If it keeps happening, ask an admin to raise the model's context length (for Ollama: OLLAMA_CONTEXT_LENGTH=16384)."
+    "If it keeps happening, raise the model's context window in Settings → AI model."
 )
 
 

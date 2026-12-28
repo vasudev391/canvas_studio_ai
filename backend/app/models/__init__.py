@@ -26,6 +26,8 @@ class User(IdMixin, Base):
     last_active_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     deleted_at: Mapped[datetime | None]
+    # The AI model this person picked; empty = the one the admin made active.
+    llm_provider_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class RefreshToken(IdMixin, Base):
@@ -177,6 +179,8 @@ class LlmProviderRow(IdMixin, Base):
     api_key_encrypted: Mapped[str] = mapped_column(Text, default="")
     settings_json: Mapped[dict] = mapped_column(JSON, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Set = added by that person, and only they can see and use it. Empty = shared.
+    owner_id: Mapped[str | None] = mapped_column(String(36), index=True)
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 

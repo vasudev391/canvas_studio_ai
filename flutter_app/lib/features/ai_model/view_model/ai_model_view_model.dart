@@ -1,12 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/network/api_client.dart' show ApiException;
 import '../../../data/models/models.dart';
 
 /// The list of configured AI model providers and which one is active.
 class AiModelsViewModel extends AsyncNotifier<LlmSettings> {
   @override
   Future<LlmSettings> build() => ref.read(llmRepositoryProvider).settings();
+
+  /// Empties the list when the person signs out (see forgetAccountData).
+  void forget() => state = const AsyncData(LlmSettings(providers: []));
 
   Future<LlmProvider> save(LlmProvider p, {bool makeActive = false}) async {
     final repo = ref.read(llmRepositoryProvider);
@@ -29,7 +33,7 @@ class AiModelsViewModel extends AsyncNotifier<LlmSettings> {
 
   /// Tests a saved provider from the list and remembers the result.
   Future<LlmTestResult> test(LlmProvider p) async {
-    final r = await ref.read(llmRepositoryProvider).test(p);
+    final r = await _tested(ref, p);
     final s = state.value;
     if (ref.mounted && s != null) {
       state = AsyncData(LlmSettings(activeId: s.activeId, providers: [for (final x in s.providers) x.id == p.id ? x.copyWith(lastTest: r) : x]));
@@ -42,6 +46,15 @@ final aiModelsViewModelProvider = AsyncNotifierProvider<AiModelsViewModel, LlmSe
 
 /// The provider every generation uses (null = none configured).
 final activeLlmProvider = Provider<LlmProvider?>((ref) => ref.watch(aiModelsViewModelProvider).value?.active);
+
+/// A refusal (an address outside the company network, say) is a result to show.
+Future<LlmTestResult> _tested(Ref ref, LlmProvider p) async {
+  try {
+    return await ref.read(llmRepositoryProvider).test(p);
+  } on ApiException catch (e) {
+    return LlmTestResult(ok: false, message: e.message, at: DateTime.now());
+  }
+}
 
 // ------------------------------------------------------------------ Editor
 
@@ -97,6 +110,7 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
     state = state.copyWith(
       draft: d.copyWith(
         kind: k,
+        contextWindow: d.contextWindow == LlmProvider.blank(d.kind).contextWindow ? LlmProvider.blank(k).contextWindow : null,
         baseUrl: typed ? d.baseUrl : k.defaultBaseUrl,
         name: LlmKind.values.any((x) => LlmProvider.blank(x).name == d.name) ? LlmProvider.blank(k).name : d.name,
       ),
@@ -106,7 +120,7 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
 
   Future<void> test() async {
     state = state.copyWith(testing: true, test: null);
-    final r = await ref.read(llmRepositoryProvider).test(state.draft);
+    final r = await _tested(ref, state.draft);
     if (ref.mounted) state = state.copyWith(testing: false, test: r);
   }
 

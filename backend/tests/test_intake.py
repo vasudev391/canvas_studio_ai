@@ -164,7 +164,7 @@ def test_requests_wait_their_turn(monkeypatch):
         threading.Event().wait(0.05)
         with lock:
             now -= 1
-        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        return httpx.Response(200, json={"message": {"content": "ok"}})
 
     monkeypatch.setattr(httpx, "post", post)
     p = LlmProviderRow(name="q", kind="ollama", base_url="http://turns/v1", model="q", settings_json={})

@@ -167,7 +167,7 @@ void main() {
     final ws = c.read(workspaceViewModelProvider(chat.id).notifier);
     await ws.send('Build the loan screen');
     await ws.send('thanks');
-    expect(c.read(chatByIdProvider(chat.id))!.messages.last.text, contains('Say “yes” to build it'));
+    expect(c.read(chatByIdProvider(chat.id))!.messages.last.text, contains('Say “start” to build it'));
     expect(sent, hasLength(1));
     await ws.send('yes');
     expect(c.read(chatByIdProvider(chat.id))!.revisions, hasLength(1));
@@ -234,6 +234,39 @@ void main() {
     final last = c.read(chatByIdProvider(chat.id))!.messages.last;
     expect(last.error, isTrue);
     expect(last.text, contains('The model didn’t send a plan'));
+  });
+
+  test('picked answers go with the next message, once', () async {
+    final sent = <Map<String, dynamic>>[];
+    final c = await make(sent, plan: {...planJson, 'assumptions': ['Mobile first', 'Sample data']});
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'Loan', input: InputKind.prompt);
+    final ws = c.read(workspaceViewModelProvider(chat.id).notifier);
+    List<ChatMessage> messages() => c.read(chatByIdProvider(chat.id))!.messages;
+    await ws.send('Build the loan screen');
+    ws.draftAnswers(messages().length - 1, ['Mobile', '']);
+    await ws.send('thanks');
+    expect(messages().where((m) => m.text.contains('My answers so far')), isEmpty);
+    await ws.send('add a search box');
+    expect(messages()[messages().length - 2].text, 'add a search box\n\nMy answers so far:\n• Which platform first? Mobile');
+    expect(jsonEncode(sent.last['messages']), contains('Which platform first? Mobile'));
+    await ws.send('and a filter');
+    expect(messages()[messages().length - 2].text, 'and a filter');
+  });
+
+  test('assumptions stay with the plan; old plans keep all their questions', () async {
+    final p = DesignPlan.fromJson({...planJson, 'assumptions': ['Mobile first', ' ', 'Sample data']});
+    for (final x in [p, p.approved(['Web', '']), p.approved(const []).reopened(), DesignPlan.fromJson(p.toJson())]) {
+      expect(x.assumptions, ['Mobile first', 'Sample data']);
+    }
+    expect(p.toPrompt(), contains('Assumptions: Mobile first; Sample data'));
+    final six = {...planJson, 'questions': [for (var i = 0; i < 6; i++) {'question': 'q$i'}]};
+    expect(DesignPlan.fromJson(six).questions, hasLength(6)); // a saved one
+    final c = await make([], plan: six);
+    addTearDown(c.dispose);
+    final chat = await c.read(chatsViewModelProvider.notifier).create(prompt: 'Loan', input: InputKind.prompt);
+    await c.read(workspaceViewModelProvider(chat.id).notifier).send('Build the loan screen');
+    expect(c.read(chatByIdProvider(chat.id))!.messages.last.plan!.questions, hasLength(3)); // a new one
   });
 
   test('the agreed plan reads as one request', () {

@@ -1,5 +1,9 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import '../../core/network/api_client.dart';
 import '../../core/network/token_store.dart';
+import '../../services/project_scanner.dart';
 import '../models/models.dart';
 import 'studio_data_source.dart';
 
@@ -26,7 +30,7 @@ class HttpStudioDataSource implements StudioDataSource {
   // -------------------------------------------------------------- Auth
   @override
   Future<UserProfile?> restoreSession() async {
-    if (_tokens.token == null && _tokens.refresh == null) return null; // tokens live in memory only
+    if (_tokens.token == null && _tokens.refresh == null) return null;
     return UserProfile.fromJson(await _api.get('/api/me') as Map<String, dynamic>);
   }
 
@@ -62,8 +66,11 @@ class HttpStudioDataSource implements StudioDataSource {
       [for (final j in _list(await _api.get('/api/projects'), 'projects')) ReferenceProject.fromJson(j)];
 
   @override
-  Future<ReferenceProject> importProject({required String name, required List<Attachment> files}) async => ReferenceProject.fromJson(
-      await _api.post('/api/projects', body: {'name': name, 'files': [for (final f in files) _file(f)]}) as Map<String, dynamic>);
+  Future<ReferenceProject> saveProject({String? id, required String name, required ProjectScan scan}) async {
+    final body = {'profile': scan.profile.toJson(), 'state_management': scan.stateManagement};
+    return ReferenceProject.fromJson(
+        (id == null ? await _api.post('/api/projects', body: {'name': name, ...body}) : await _api.put('/api/projects/$id/profile', body: body)) as Map<String, dynamic>);
+  }
 
   @override
   Future<DesignProfile> designProfile(String projectId) async =>
@@ -83,6 +90,12 @@ class HttpStudioDataSource implements StudioDataSource {
   @override
   Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input}) async => Chat.fromJson(
       await _api.post('/api/chats', body: {'title': title, 'project_id': projectId, if (styleId != null) 'style_id': styleId, 'input': input.name}) as Map<String, dynamic>);
+
+  @override
+  Future<Chat> setReference(Chat chat, {String? projectId, String? styleId}) async {
+    final j = await _api.put('/api/chats/${chat.id}/reference', body: {'project_id': projectId, 'style_id': styleId}) as Map<String, dynamic>;
+    return chat.withReference(projectId: j['project_id']?.toString(), styleId: j['style_id']?.toString(), styleName: j['style_name'] as String? ?? '');
+  }
 
   @override
   Future<void> saveChat(Chat chat) => _api.patch('/api/chats/${chat.id}', body: {'title': chat.title, 'archived': chat.archived});
@@ -109,15 +122,35 @@ class HttpStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const []}) async {
     final body = await _api.post('/api/plan-ui', body: {
       'chat_id': chat.id,
       'prompt': prompt,
       'provider_id': provider.id,
       'files': [for (final a in attachments) _file(a)],
+      if (findings.isNotEmpty) 'findings': [for (final f in findings) f.toJson()],
     }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
     final plan = body['plan'] is Map ? DesignPlan.fromJson(Map<String, dynamic>.from(body['plan'] as Map)) : null;
     return (id: body['message_id']?.toString(), plan: plan, text: plan?.summary ?? body['reply']?.toString() ?? '');
+  }
+
+  @override
+  Future<List<String>?> pdfPages(Attachment pdf) async {
+    if (pdf.dataUrl == null) return null;
+    final body = await _api.post('/api/read-pdf', body: {'data_url': pdf.dataUrl}, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
+    return [for (final p in body['pages'] as List? ?? const []) p.toString()];
+  }
+
+  @override
+  Future<String> readPart({required Chat chat, required String title, required String text, required List<Uint8List> pictures, required LlmProvider provider}) async {
+    final body = await _api.post('/api/read-part', body: {
+      'chat_id': chat.id,
+      'provider_id': provider.id,
+      'title': title,
+      'text': text,
+      'images': [for (final p in pictures) 'data:image/png;base64,${base64Encode(p)}'],
+    }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
+    return body['text']?.toString() ?? '';
   }
 
   @override

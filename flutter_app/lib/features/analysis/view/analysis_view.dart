@@ -7,36 +7,51 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../collab/view/styles_view.dart';
+import '../../chat/view_model/chats_view_model.dart';
+import '../../projects/view/projects_view.dart';
+import '../../projects/view/reference_picker.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../view_model/analysis_view_model.dart';
 
 /// The "blueprint" of a reference project: colours, type, spacing, widgets
 /// and architecture. What the user corrects here is what the AI follows.
 class AnalysisView extends ConsumerStatefulWidget {
-  const AnalysisView({super.key, required this.projectId});
+  const AnalysisView({super.key, required this.projectId, this.chatId});
   final String projectId;
+  final String? chatId; // the chat this was opened from
   @override
   ConsumerState<AnalysisView> createState() => _AnalysisViewState();
 }
 
 class _AnalysisViewState extends ConsumerState<AnalysisView> {
   String filter = '';
+  bool refreshing = false;
+
+  Future<void> _refresh() async {
+    setState(() => refreshing = true);
+    await refreshProject(context, ref, widget.projectId);
+    if (mounted) setState(() => refreshing = false);
+  }
+
+  Future<void> _use(ReferenceProject project, String? chatId) async {
+    if (await useReference(context, ref, chatId: chatId, project: project) && mounted) context.go(chatId == null ? Routes.newChat : Routes.chat(chatId));
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
     final profile = ref.watch(analysisViewModelProvider(widget.projectId));
     final project = (ref.watch(projectsViewModelProvider).value ?? const <ReferenceProject>[]).where((p) => p.id == widget.projectId).firstOrNull;
-    final isActive = ref.watch(activeProjectProvider)?.id == widget.projectId;
+    final chat = widget.chatId == null ? null : ref.watch(chatByIdProvider(widget.chatId!));
 
     return PageBody(children: [
       PageHeading(
-        kicker: '◆ Blueprint · design-system profile',
+        kicker: chat == null ? '◆ Project design' : '◆ Project design · for your chat “${chat.title}”',
         kickerColor: c.reference,
         title: project?.name ?? '…',
         description: project == null ? null : '${profile.value?.scannedFiles ?? '…'} files read · ${project.stateManagement}',
         actions: [
-          StudioButton(label: 'Import again', onPressed: () => context.go(Routes.projects)),
+          StudioButton(label: 'Refresh', icon: Icons.refresh, busy: refreshing, tooltip: 'Read the folder again after your code changed', onPressed: project == null || refreshing ? null : _refresh),
           StudioButton(
             label: 'Publish as style',
             icon: Icons.upload_outlined,
@@ -44,15 +59,10 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
             onPressed: project == null || profile.value == null ? null : () => showPublishStyleDialog(context, ref, project),
           ),
           StudioButton(
-            label: isActive ? 'Active reference' : 'Use as reference',
-            kind: isActive ? BtnKind.outline : BtnKind.primary,
-            icon: isActive ? Icons.check : null,
-            onPressed: isActive
-                ? null
-                : () {
-                    ref.read(activeProjectIdProvider.notifier).set(widget.projectId);
-                    context.go(Routes.newChat);
-                  },
+            label: 'Use as reference',
+            kind: BtnKind.primary,
+            tooltip: chat == null ? 'Start a new chat that follows this project' : 'Go back to your chat and follow this project',
+            onPressed: project == null ? null : () => _use(project, chat?.id),
           ),
         ],
       ),
@@ -70,7 +80,7 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
       profile.when(
         loading: () => const SkeletonLines(count: 8, height: 20),
         error: (e, _) => ErrorPanel(error: e, onRetry: () => ref.invalidate(analysisViewModelProvider(widget.projectId))),
-        data: (p) => LayoutBuilder(builder: (context, box) {
+        data: (p) => p.isEmpty ? _Notice(p.scannedFiles == 0 ? 'Nothing was saved from this project. Press Refresh.' : 'No colours, text sizes or widgets were found in this project, so screens will look neutral.') : LayoutBuilder(builder: (context, box) {
           final left = Column(children: [_Colours(p), const SizedBox(height: 20), _Type(p), const SizedBox(height: 20), _Spacing(p)]);
           final right = Column(children: [
             _Widgets(profile: p, filter: filter, onFilter: (v) => setState(() => filter = v), onToggle: ref.read(analysisViewModelProvider(widget.projectId).notifier).toggleReuse),
@@ -82,6 +92,20 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
         }),
       ),
     ]);
+  }
+}
+
+class _Notice extends StatelessWidget {
+  const _Notice(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: c.warning.withAlpha(22), border: Border.all(color: c.warning.withAlpha(110)), borderRadius: BorderRadius.circular(6)),
+      child: Row(children: [Icon(Icons.info_outline, size: 18, color: c.warning), const SizedBox(width: 10), Expanded(child: Text(text, style: const TextStyle(height: 1.5)))]),
+    );
   }
 }
 
@@ -239,7 +263,18 @@ class _Architecture extends StatelessWidget {
     return Panel(
       title: 'Architecture',
       child: Wrap(spacing: 24, runSpacing: 16, children: [
-        Text(p.folders, style: mono(context, size: 12).copyWith(height: 1.7)),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          MonoLabel(p.modules.isEmpty ? 'Files' : 'Modules'),
+          const SizedBox(height: 2),
+          Text(p.modules.isEmpty && p.folders.isEmpty ? '${p.scannedFiles} files' : p.folders, style: mono(context, size: 12).copyWith(height: 1.7)),
+          if (p.missingModules.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 280),
+              child: Text('Not in this folder, so not read: ${p.missingModules.join(', ')}', style: TextStyle(fontSize: 12, height: 1.5, color: c.warning)),
+            ),
+          ],
+        ]),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 280),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

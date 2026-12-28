@@ -25,7 +25,10 @@ class LlmClient {
   }) async* {
     final base = provider.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     final path = provider.chatPath.trim().isEmpty ? '/chat/completions' : (provider.chatPath.startsWith('/') ? provider.chatPath : '/${provider.chatPath}');
-    final uri = Uri.tryParse('$base$path');
+    // Ollama takes the context length only through its own API; through /v1 it
+    // keeps the server's 4096, too small for a document (same as the backend).
+    final native = provider.kind == LlmKind.ollama && base.endsWith('/v1') && path == '/chat/completions';
+    final uri = Uri.tryParse(native ? '${base.substring(0, base.length - 3)}/api/chat' : '$base$path');
     if (uri == null || uri.host.isEmpty) throw const ApiException('The model address is not valid. Check Settings → AI model.');
     if (provider.model.trim().isEmpty) throw const ApiException('No model name is set. Check Settings → AI model.');
 
@@ -37,7 +40,7 @@ class LlmClient {
         ...provider.extraHeaders,
         if (key != null && key.isNotEmpty) (provider.authHeader.trim().isEmpty ? 'Authorization' : provider.authHeader.trim()): '${provider.authPrefix}$key',
       })
-      ..body = jsonEncode({
+      ..body = jsonEncode(native ? _ollamaBody(provider, messages, temperature, json) : {
         'model': provider.model,
         'messages': messages,
         'temperature': temperature,
@@ -65,6 +68,17 @@ class LlmClient {
     final isSse = (res.headers['content-type'] ?? '').contains('event-stream');
     final lines = res.stream.transform(utf8.decoder).transform(const LineSplitter()).timeout(Duration(seconds: provider.timeoutSeconds));
 
+    if (native) {
+      await for (final line in lines) {
+        if (line.trim().isEmpty) continue;
+        final j = jsonDecode(line) as Map<String, dynamic>;
+        if (j['error'] != null) throw ApiException('${provider.name}: ${j['error']}');
+        final piece = (j['message'] as Map?)?['content'];
+        if (piece is String && piece.isNotEmpty) yield piece;
+      }
+      return;
+    }
+
     if (!isSse) {
       // Server ignored "stream": read the whole JSON answer.
       final body = await lines.join('\n');
@@ -88,6 +102,25 @@ class LlmClient {
       }
     }
   }
+
+  static Map<String, dynamic> _ollamaBody(LlmProvider p, List<Map<String, dynamic>> messages, double temperature, bool json) => {
+        'model': p.model,
+        'stream': true,
+        'think': p.reasoning != ReasoningEffort.off && p.reasoning != ReasoningEffort.low,
+        'options': {'temperature': temperature, 'num_ctx': p.contextWindow, 'num_predict': p.maxOutputTokens},
+        if (json && p.jsonMode) 'format': 'json',
+        'messages': [
+          for (final m in messages)
+            if (m['content'] case final List parts)
+              {
+                'role': m['role'],
+                'content': [for (final x in parts) if (x['type'] == 'text') x['text']].join('\n'),
+                'images': [for (final x in parts) if (x['type'] == 'image_url') (x['image_url']['url'] as String).split(',').last],
+              }
+            else
+              m,
+        ],
+      };
 
   /// Convenience: the whole answer as one string, "thinking" removed.
   Future<String> complete({required LlmProvider provider, String? apiKey, required List<Map<String, dynamic>> messages, required double temperature, bool json = false}) async {

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../../core/config/dev_accounts.dart';
 import '../../core/network/api_client.dart' show ApiException;
@@ -96,12 +97,25 @@ class LocalStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<ReferenceProject> importProject({required String name, required List<Attachment> files}) async {
-    final dartFiles = files.where((f) => f.extension == 'dart' || f.name == 'pubspec.yaml').toList();
-    if (dartFiles.isEmpty) throw const ApiException('Pick the project’s .dart files (theme, colours, widgets) and pubspec.yaml.');
-    final (profile, project) = ProjectScanner.scan(id: _id('p'), name: name, files: dartFiles);
+  Future<ReferenceProject> saveProject({String? id, required String name, required ProjectScan scan}) async {
+    final me = await _me();
+    final list = await _readList(_kProjects);
+    final old = id == null ? null : list.where((j) => j['id'] == id && _mine(j, me)).firstOrNull;
+    if (id != null && old == null) throw const ApiException('That project wasn’t found.', statusCode: 404);
+    final chosen = id == null ? const <String, bool>{} : {for (final w in (await designProfile(id)).widgets) w.name: w.reuse};
+    final profile = scan.profile.copyWith(widgets: [for (final w in scan.profile.widgets) w.copyWith(reuse: chosen[w.name])]);
+    final project = ReferenceProject(
+      id: id ?? _id('p'),
+      name: old?['name'] as String? ?? name,
+      path: '',
+      flutterVersion: '—',
+      stateManagement: scan.stateManagement,
+      widgetCount: profile.widgets.length,
+      chatCount: id == null ? 0 : (await chats()).where((c) => c.projectId == id).length,
+    );
     await _prefs.setString(_kProfile(project.id), jsonEncode(profile.toJson()));
-    await _writeList(_kProjects, [...await _readList(_kProjects), {...project.toJson(), 'owner_id': (await _me()).id}]);
+    final json = {...project.toJson(), 'owner_id': me.id};
+    await _writeList(_kProjects, old == null ? [...list, json] : [for (final j in list) j['id'] == id ? json : j]);
     return project;
   }
 
@@ -156,6 +170,16 @@ class LocalStudioDataSource implements StudioDataSource {
   }
 
   @override
+  Future<Chat> setReference(Chat chat, {String? projectId, String? styleId}) async {
+    if (styleId != null) await collab.checkUsable(styleId);
+    if (projectId != null && !(await projects()).any((p) => p.id == projectId)) throw const ApiException('That project wasn’t found.', statusCode: 404);
+    final name = styleId == null ? '' : (await collab.profileFor(styleId))?.$2 ?? '';
+    final next = chat.withReference(projectId: projectId, styleId: styleId, styleName: name);
+    await saveChat(next);
+    return next;
+  }
+
+  @override
   Future<void> deleteChat(String id) async {
     final me = await _me();
     await _writeList(_kChats, [for (final j in await _readList(_kChats)) if (j['id'] != id || !_mine(j, me)) j]);
@@ -167,11 +191,12 @@ class LocalStudioDataSource implements StudioDataSource {
     final style = chat.styleId == null ? null : await collab.profileFor(chat.styleId!);
     if (style != null) return (style.$1, '${style.$2} (shared style)');
     if (chat.styleId != null || chat.projectId == null) return (null, null);
-    return (await designProfile(chat.projectId!), (await projects()).where((p) => p.id == chat.projectId).firstOrNull?.name);
+    final project = (await projects()).where((p) => p.id == chat.projectId).firstOrNull;
+    return project == null ? (null, null) : (await designProfile(project.id), project.name);
   }
 
   @override
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider}) async {
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const []}) async {
     final (:asked, :waiting, :talk) = openRequest(chat.messages);
     if (attachments.isEmpty && isSmallTalk(prompt)) return (id: null, plan: null, text: smallTalkReply(prompt, waiting: waiting != null));
     final problem = cantRead(attachments, vision: provider.vision, text: prompt);
@@ -179,22 +204,18 @@ class LocalStudioDataSource implements StudioDataSource {
     attachments = [for (final m in asked) ...m.attachments, ...attachments];
     final me = await _me();
     await accounts.checkLimit(me.id); // no point planning what can't be built
-    final (_, projectName) = await _reference(chat);
-    final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).toList();
-    final text = StringBuffer(asked.isEmpty
-        ? 'Request: $prompt'
-        : 'The conversation so far, oldest first:\n${talk.reversed.take(12).toList().reversed.join('\n')}\n\nTheir latest message: $prompt');
+    final (profile, projectName) = await _reference(chat);
+    final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).take(_maxImages).toList();
+    // The latest message goes last: a small model follows best what it reads last.
+    final text = StringBuffer(_documents(attachments, provider, images));
+    if (asked.isNotEmpty) text.write('The conversation so far, oldest first:\n${talk.reversed.take(12).toList().reversed.join('\n')}');
     if (waiting != null) {
-      text.write('\n\nYour last plan, which they have not approved. Update it with the latest message:\n${waiting.toPrompt()}\nYou asked: ${waiting.questions.map((q) => q.question).join(' / ')}');
+      text.write('\n\nYour last plan, which they have not approved. If the latest message changes it, update it:\n${waiting.toPrompt()}\nYou asked: ${waiting.questions.map((q) => q.question).join(' / ')}');
     }
     if (chat.revisions.isNotEmpty) text.write('\n\nThis chat already has a screen; the message may be a change to it.');
-    if (projectName != null) text.write('\nThe screens must follow the reference "$projectName".');
-    for (final d in attachments.where((a) => a.text != null)) {
-      text
-        ..writeln('\n\n--- Attached document: ${d.name} ---')
-        ..writeln(d.text)
-        ..writeln('--- end of ${d.name} ---');
-    }
+    final design = profile?.toPrompt() ?? '';
+    if (design.isNotEmpty) text.write('\n\nThe screens must follow the reference "$projectName":\n$design');
+    text.write('\n\n${asked.isEmpty ? 'Request' : 'Their latest message'}: $prompt');
     final started = DateTime.now();
     final String answer;
     try {
@@ -228,10 +249,58 @@ class LocalStudioDataSource implements StudioDataSource {
     if (!ok) throw const ApiException('The model didn’t send a plan. Try again, or describe the screen in other words.');
     if (reply) {
       final said = j['reply']?.toString().trim() ?? '';
-      return (id: null, plan: null, text: said.isEmpty ? unclearRequest : said);
+      return (id: null, plan: null, text: [for (final f in findings) '**${f.title}**\n${f.text}', said.isEmpty ? unclearRequest : said, if (findings.isNotEmpty && said.isNotEmpty && !said.contains('?')) nextScreen].join('\n\n'));
     }
-    final plan = DesignPlan.fromJson(j);
+    // Only here: a plan saved earlier keeps all its questions.
+    if (j['questions'] is List) j['questions'] = (j['questions'] as List).take(3).toList();
+    final plan = DesignPlan.fromJson(j).withFindings(findings);
     return (id: null, plan: plan, text: plan.summary);
+  }
+
+  static const _maxImages = 3; // in one request, like the backend
+
+  /// The documents, cut to what fits next to the instructions and the answer
+  /// (same sums as doc_chars in the backend).
+  String _documents(List<Attachment> files, LlmProvider provider, List<Attachment> images) {
+    var room = ((provider.contextWindow - 6000) * 3).clamp(6000, 60000) - 4000 * images.length;
+    if (room < 6000) room = 6000;
+    final out = StringBuffer();
+    if (provider.vision && images.isNotEmpty) out.write('Pictures shown, in this order: ${images.map((i) => i.name).join('; ')}\n\n');
+    for (final d in files.where((a) => a.text != null)) {
+      final t = d.text!;
+      out.write('--- Attached document: ${d.name} ---\n${t.length > room ? '${t.substring(0, room)}\n[The rest was too long to include. Say so in the summary.]' : t}\n--- end of ${d.name} ---\n\n');
+      room = t.length > room ? 0 : room - t.length;
+    }
+    return out.toString();
+  }
+
+  @override
+  Future<List<String>?> pdfPages(Attachment pdf) async => null;
+
+  @override
+  Future<String> readPart({required Chat chat, required String title, required String text, required List<Uint8List> pictures, required LlmProvider provider}) async {
+    final me = await _me();
+    await accounts.checkLimit(me.id);
+    final ask = 'This part: $title\n\n${text.trim().isEmpty ? 'It has no text, only pictures.' : text}';
+    try {
+      final answer = await llm.complete(provider: provider, apiKey: await _key(provider.id), temperature: 0.1, messages: [
+        {'role': 'system', 'content': Prompts.readSystem},
+        {
+          'role': 'user',
+          'content': pictures.isEmpty
+              ? ask
+              : [
+                  {'type': 'text', 'text': ask},
+                  for (final p in pictures) {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,${base64Encode(p)}'}},
+                ],
+        },
+      ]);
+      await accounts.recordUsage(me.id, kind: 'read', model: provider.model, success: true, chatId: chat.id);
+      return answer;
+    } catch (e) {
+      await accounts.recordUsage(me.id, kind: 'read', model: provider.model, success: false, error: e.toString(), chatId: chat.id);
+      rethrow;
+    }
   }
 
   @override
@@ -250,8 +319,7 @@ class LocalStudioDataSource implements StudioDataSource {
     }
     final (profile, projectName) = await _reference(chat);
 
-    final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).toList();
-    final docs = attachments.where((a) => a.text != null).toList();
+    final images = attachments.where((a) => a.kind == AttachmentKind.image && a.bytes != null).take(_maxImages).toList();
     if (attachments.isNotEmpty) yield GenerationEvent.step('Read ${attachments.length} file${attachments.length == 1 ? '' : 's'}');
     if (images.isNotEmpty && !provider.vision) {
       yield const GenerationEvent.step('Images skipped: this model is not set to read images');
@@ -260,19 +328,13 @@ class LocalStudioDataSource implements StudioDataSource {
     // Conversation so far: earlier requests, and the current HTML to edit.
     final current = chat.current;
     final earlier = chat.messages.where((m) => m.sender == Sender.user && !m.pending).map((m) => '- ${m.text}').toList();
-    final userText = StringBuffer()
+    final userText = StringBuffer(_documents(attachments, provider, images))
       ..writeln(current == null ? 'Create this screen:' : 'Change the current screen as asked. Keep everything else the same.')
       ..writeln(prompt);
     if (earlier.length > 1) {
       userText
         ..writeln('\nEarlier requests in this chat (for context):')
         ..writeln(earlier.take(earlier.length - 1).toList().reversed.take(6).toList().reversed.join('\n'));
-    }
-    for (final d in docs) {
-      userText
-        ..writeln('\n--- Attached document: ${d.name} ---')
-        ..writeln(d.text)
-        ..writeln('--- end of ${d.name} ---');
     }
     final messages = <Map<String, dynamic>>[
       {'role': 'system', 'content': Prompts.system(profile: profile, projectName: projectName, mobileFirst: true)},

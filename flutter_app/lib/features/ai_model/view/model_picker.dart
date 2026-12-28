@@ -75,13 +75,13 @@ class _ModelPickerChipState extends ConsumerState<ModelPickerChip> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text(p.name, overflow: TextOverflow.ellipsis),
-                    Text(p.model.isEmpty ? 'no model set' : p.model, overflow: TextOverflow.ellipsis, style: mono(context, size: 11, color: c.text3)),
+                    Text('${p.model.isEmpty ? 'no model set' : p.model}${p.personal ? ' · only you' : ''}', overflow: TextOverflow.ellipsis, style: mono(context, size: 11, color: c.text3)),
                   ]),
                 ),
               ]),
             ),
         ],
-        if (active != null && (active.lastTest?.models.length ?? 0) > 1) ...[
+        if (active != null && active.editable && (active.lastTest?.models.length ?? 0) > 1) ...[
           const PopupMenuDivider(),
           const PopupMenuItem(enabled: false, height: 28, child: MonoLabel('Models on this server')),
           for (final m in active.lastTest!.models.take(12))
@@ -97,7 +97,7 @@ class _ModelPickerChipState extends ConsumerState<ModelPickerChip> {
         const PopupMenuDivider(),
         if (active != null) ...[
           const PopupMenuItem(value: 'test', child: Row(children: [Icon(Icons.network_check, size: 16), SizedBox(width: 10), Text('Test connection')])),
-          const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.tune, size: 16), SizedBox(width: 10), Text('Configure this model…')])),
+          if (active.editable) const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.tune, size: 16), SizedBox(width: 10), Text('Configure this model…')])),
         ],
         const PopupMenuItem(value: 'add', child: Row(children: [Icon(Icons.add, size: 16), SizedBox(width: 10), Text('Add a model server…')])),
         const PopupMenuItem(value: 'manage', child: Row(children: [Icon(Icons.list, size: 16), SizedBox(width: 10), Text('Manage all models')])),

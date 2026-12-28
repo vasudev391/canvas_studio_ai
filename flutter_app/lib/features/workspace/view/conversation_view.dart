@@ -1,15 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../core/router/routes.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../../services/intake.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../chat/view/chat_composer.dart';
 import '../../chat/view_model/chats_view_model.dart';
-import '../../projects/view_model/projects_view_model.dart';
+import '../../projects/view/reference_picker.dart';
 import '../view_model/workspace_view_model.dart';
 import 'chat_panel.dart';
 
@@ -86,7 +84,7 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
           padding: EdgeInsets.fromLTRB(pad, 0, pad, pad * 0.6),
           child: line(ChatComposer(
             controller: _input,
-            hint: waiting ? 'Say “yes” to build it, or write what to change' : 'Write a message',
+            hint: waiting ? 'Say “start” to build it, or ask or change anything' : 'Write a message',
             attachments: ws.attachments,
             onPick: (kind) => vm.pickFiles(kind: kind),
             onRemove: vm.removeAttachment,
@@ -94,11 +92,8 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
             busy: ws.generating,
             sendTooltip: hasText ? 'Send · Enter' : 'Write a message first',
             chips: [
+              ReferencePicker(chatId: widget.chatId),
               const ModelPickerChip(),
-              if (chat.projectId != null)
-                PanelChip(label: ref.watch(projectNameProvider(chat.projectId)), reference: true, onTap: () => context.go(Routes.analysis(chat.projectId!)))
-              else if (chat.styleId != null && !chat.styleRemoved)
-                PanelChip(label: 'Style · ${chat.styleName}', reference: true),
             ],
           )),
         ),

@@ -28,6 +28,9 @@ class StylesViewModel extends AsyncNotifier<List<DesignStyle>> {
   @override
   Future<List<DesignStyle>> build() => ref.read(collabRepositoryProvider).styles();
 
+  /// Empties the list when the person signs out (see forgetAccountData).
+  void forget() => state = const AsyncData([]);
+
   void _replace(DesignStyle s) => state = AsyncData([for (final x in state.value ?? const <DesignStyle>[]) x.id == s.id ? s : x]);
 
   Future<String?> publish({required String projectId, required String name, String description = '', required StyleVisibility visibility}) => _run(() async {

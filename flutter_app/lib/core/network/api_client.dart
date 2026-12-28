@@ -77,8 +77,15 @@ class ApiClient {
     });
   }
 
+  /// Stops when the person who made the request has signed out meanwhile: its
+  /// answer must not reach whoever signed in next.
+  void _checkSession(int session) {
+    if (_tokens.session != session) throw const ApiException('You signed out before this finished.', statusCode: 401);
+  }
+
   Future<dynamic> _send(String path, Future<http.Response> Function() call, {bool retried = false, Duration? timeout}) async {
     final sentWith = _tokens.token;
+    final session = _tokens.session;
     final http.Response res;
     try {
       res = await call().timeout(timeout ?? _config.timeout);
@@ -87,6 +94,7 @@ class ApiClient {
     } on http.ClientException catch (e) {
       throw ApiException('Can’t reach the Studio server: ${e.message}');
     }
+    if (path != '/api/auth/logout') _checkSession(session);
     final body = res.body.isEmpty ? null : _decode(res.body);
     if (res.statusCode >= 200 && res.statusCode < 300) return body;
     final detail = body is Map && body['detail'] != null ? body['detail'].toString() : 'Request failed';
@@ -95,16 +103,16 @@ class ApiClient {
     if (res.statusCode == 401 && !retried && !authCall) {
       // Another request may already have refreshed while this one was out.
       final renewed = _tokens.token != null && _tokens.token != sentWith;
-      if (renewed || (_tokens.refresh != null && await _refreshOnce())) {
+      final ok = renewed || (_tokens.refresh != null && await _refreshOnce());
+      _checkSession(session);
+      if (ok) {
         return _send(path, call, retried: true, timeout: timeout); // headers are built again with the new token
       }
     }
     if (res.statusCode == 401 && authCall) throw ApiException(detail, statusCode: 401);
     if (res.statusCode == 401) {
       if (_tokens.token != null || _tokens.refresh != null) {
-        _tokens
-          ..token = null
-          ..refresh = null;
+        _tokens.clear();
         onSignedOut?.call();
       }
       throw ApiException(body is Map && body['detail'] != null ? detail : 'Your session has ended. Sign in again.', statusCode: 401);
@@ -120,12 +128,22 @@ class ApiClient {
   Future<bool> _refreshOnce() => _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
 
   /// Swaps the refresh token for a new pair (it rotates). False if refused.
+  /// A server that can't be reached is an error, not the end of the session.
   Future<bool> _refresh() async {
+    final session = _tokens.session;
+    final http.Response res;
     try {
-      final res = await _client
+      res = await _client
           .post(_uri('/api/auth/refresh'), headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'}, body: jsonEncode({'refresh': _tokens.refresh}))
           .timeout(const Duration(seconds: 20));
-      if (res.statusCode != 200) return false;
+    } on TimeoutException {
+      throw const ApiException('The server took too long to answer. Try again.');
+    } on http.ClientException catch (e) {
+      throw ApiException('Can’t reach the Studio server: ${e.message}');
+    }
+    if (res.statusCode >= 500) throw ApiException('The server has a problem. Try again.', statusCode: res.statusCode);
+    try {
+      if (res.statusCode != 200 || _tokens.session != session) return false;
       final body = jsonDecode(res.body) as Map<String, dynamic>;
       _tokens
         ..token = body['access'] as String?

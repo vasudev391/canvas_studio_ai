@@ -29,6 +29,14 @@ class Routes {
   static String sharedChat(String id) => '/shared/$id';
   static String versions(String chatId) => '/chat/$chatId/versions';
   static String preview(String chatId) => '/chat/$chatId/preview';
-  static String analysis(String projectId) => '/projects/$projectId';
+
+  // With a chat: choosing a project there sets it on that chat and goes back.
+  static String projectsFor(String? chatId) => '$projects${_for(chatId)}';
+  static String analysis(String projectId, {String? chatId}) => '$projects/$projectId${_for(chatId)}';
+  static String _for(String? chatId) => chatId == null ? '' : '?chat=${Uri.encodeQueryComponent(chatId)}';
+
+  /// The chat that a path like /chat/c1 or /chat/c1/versions belongs to.
+  static String? chatIn(String path) => path.startsWith('/chat/') ? path.split('/')[2] : null;
+
   static String aiModelEdit(String id) => '/settings/ai-model/$id'; // id or 'new'
 }

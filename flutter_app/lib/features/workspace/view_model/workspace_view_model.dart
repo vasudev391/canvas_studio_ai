@@ -6,6 +6,8 @@ import '../../../core/monitoring/error_reporter.dart';
 import '../../../core/network/api_client.dart';
 import '../../../data/models/models.dart';
 import '../../../services/file_service.dart';
+import '../../../services/document_reader.dart';
+import '../../../services/file_analyst.dart';
 import '../../../services/intake.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
@@ -109,19 +111,40 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
   final _drafts = <int, List<String>>{};
   void draftAnswers(int index, List<String> answers) => _drafts[index] = answers;
 
+  final _sentAnswers = <int, String>{};
+
+  /// Answers picked on the waiting plan that the AI hasn't seen yet.
+  String _newAnswers(List<ChatMessage> messages) {
+    final at = messages.lastIndexWhere((m) => m.plan != null);
+    final plan = at < 0 ? null : messages[at].plan!;
+    if (plan == null || !plan.waiting) return '';
+    final picked = _answerLines(plan, _drafts[at] ?? const []).join('\n');
+    if (picked.isEmpty || _sentAnswers[at] == picked) return '';
+    _sentAnswers[at] = picked;
+    return '\n\nMy answers so far:\n$picked';
+  }
+
+  static List<String> _answerLines(DesignPlan plan, List<String> answers) => [
+        for (final (i, q) in plan.questions.indexed)
+          if (i < answers.length && answers[i].trim().isNotEmpty) '• ${q.question} ${answers[i].trim()}',
+      ];
+
   Future<void> send(String prompt) async {
+    if (_chats.savingReference(chatId) case final saving?) await saving;
+    if (!ref.mounted) return;
     var text = prompt.trim();
     final files = state.attachments.where((a) => a.bytes != null).toList();
     final chat = _chat;
     if ((text.isEmpty && files.isEmpty) || state.generating || chat == null) return;
-    if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Build the screen described in the attached file';
+    if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Read this file, explain it, and plan the screens in it';
 
-    final plan = planToConfirm(chat.messages);
+    final plan = planToConfirm(chat.messages, saying: text);
     if (files.isEmpty && plan >= 0 && isYes(text)) return approve(plan, _drafts[plan] ?? const []);
 
     final llm = await _llm();
     if (llm == null) return;
     final planFirst = _needsPlan(chat, files);
+    if (planFirst && !(files.isEmpty && isSmallTalk(text))) text += _newAnswers(chat.messages);
 
     _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.user, text: text, attachments: files), _pending]));
     state = state.copyWith(generating: true, received: 0, attachments: const [], error: null);
@@ -136,6 +159,8 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
   /// Approves the plan in message [index] and builds the screen from it.
   /// [answers] follow the plan's questions ('' = not answered).
   Future<void> approve(int index, List<String> answers) async {
+    if (_chats.savingReference(chatId) case final saving?) await saving;
+    if (!ref.mounted) return;
     final chat = _chat;
     if (chat == null || state.generating || index >= chat.messages.length) return;
     final msg = chat.messages[index];
@@ -146,11 +171,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     // Everything I asked for since the last screen, and the files.
     final asked = openRequest(chat.messages.take(index)).asked;
     final agreed = plan.approved(answers);
-    final summary = [
-      approvedText,
-      for (final (i, q) in plan.questions.indexed)
-        if (i < answers.length && answers[i].trim().isNotEmpty) '• ${q.question} ${answers[i].trim()}',
-    ].join('\n');
+    final summary = [approvedText, ..._answerLines(plan, answers)].join('\n');
 
     _chats.modify(chatId, (c) => c.copyWith(messages: [
           for (final (i, m) in c.messages.indexed) i == index ? m.copyWith(plan: agreed) : m,
@@ -201,10 +222,28 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
 
   Future<void> _plan(Chat chat, String text, List<Attachment> files, LlmProvider llm) async {
     try {
-      if (files.isNotEmpty) _step('Read ${files.length} file${files.length == 1 ? '' : 's'}');
+      if (files.isNotEmpty) _step('Opening ${files.length} file${files.length == 1 ? '' : 's'}');
+      final repo = ref.read(chatRepositoryProvider);
+      final opened = <Attachment>[];
+      for (final f in files) {
+        final pages = f.extension == 'pdf' ? await repo.pdfPages(f) : null;
+        opened.add(pages == null || pages.join().trim().isEmpty ? f : DocumentReader.withDocumentText(f, [for (final (i, p) in pages.indexed) 'Page ${i + 1}:\n$p'].join('\n\n')));
+      }
+      if (!ref.mounted) return;
+      final (files: read, :findings) = await FileAnalyst(
+        vision: llm.vision,
+        read: (title, text, pictures) => repo.readPart(chat: chat, title: title, text: text, pictures: pictures, provider: llm),
+        onStep: (s) => ref.mounted ? _step(s) : null,
+      ).analyse(opened);
+      if (!ref.mounted) return;
+      if (files.isNotEmpty) {
+        // Keep the notes with my message, so later questions and the build have them.
+        final at = _chat!.messages.length - 2;
+        _chats.modify(chatId, (c) => c.copyWith(messages: [for (final (i, m) in c.messages.indexed) i == at ? ChatMessage(id: m.id, sender: m.sender, text: m.text, attachments: read) : m]));
+      }
       if (files.any((f) => f.kind == AttachmentKind.image) && !llm.vision) _step('Images skipped: ${llm.name} is not set to read images');
       _step('${llm.name} is checking your request');
-      final (:id, :plan, text: reply) = await ref.read(chatRepositoryProvider).plan(chat: chat, prompt: text, attachments: files, provider: llm);
+      final (:id, :plan, text: reply) = await repo.plan(chat: chat, prompt: text, attachments: read, provider: llm, findings: findings);
       if (!ref.mounted) return;
       _setLast((m) => m.copyWith(id: id, text: reply, plan: plan, pending: false, steps: m.steps.map((s) => s.finished()).toList()));
     } catch (e, st) {

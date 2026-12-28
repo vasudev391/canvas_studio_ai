@@ -1,6 +1,7 @@
 """Chats, generation, SRS reading and reference projects — all scoped to the signed-in user."""
 
 import base64
+import io
 import re
 import time
 from pathlib import Path
@@ -14,14 +15,16 @@ from app.db import utcnow
 from app.deps import current_user, get_session, get_settings
 from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, Revision, Style, User
 from app.routers.llm import get_provider
-from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, PlanIn, ProjectIn, WidgetPatch
+from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, WidgetPatch
 from app.serializers import chat_json, project_json, revision_json
 from app.services import intake, limits
-from app.services.llm_client import CUT_OFF, PLAN_SYSTEM, SRS_SYSTEM, CutOff, clean_plan, cut_off, doc_chars, extract_html, extract_json, plan_text, system_prompt
+from app.services.llm_client import CUT_OFF, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, CutOff, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
 DOC_CHARS = 60000
+MAX_IMAGES = 3  # in one request; each takes about as much room as IMAGE_CHARS of text
+IMAGE_CHARS = 4000
 APPROVED = "Approved the plan. Build it."
 
 
@@ -48,14 +51,18 @@ def list_chats(user: User = Depends(current_user), session: Session = Depends(ge
     return {"chats": [chat_json(session, c) for c in rows]}
 
 
-@router.post("/chats")
-def create_chat(body: ChatIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
-    if body.project_id:
-        _own_project(session, user, body.project_id)
-    if body.style_id:
+def _check_reference(session: Session, user: User, project_id: str | None, style_id: str | None) -> None:
+    if project_id:
+        _own_project(session, user, project_id)
+    if style_id:
         from app.routers.collab import visible_style
 
-        visible_style(session, user, body.style_id)
+        visible_style(session, user, style_id)
+
+
+@router.post("/chats")
+def create_chat(body: ChatIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    _check_reference(session, user, body.project_id, body.style_id)
     c = Chat(user_id=user.id, project_id=body.project_id, style_id=body.style_id, title=body.title.strip() or "Untitled", input_kind=body.input)
     session.add(c)
     session.commit()
@@ -76,6 +83,16 @@ def patch_chat(chat_id: str, body: ChatPatch, user: User = Depends(current_user)
         c.archived = body.archived
     session.commit()
     return Response(status_code=204)
+
+
+@router.put("/chats/{chat_id}/reference")
+def set_reference(chat_id: str, body: ReferenceIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Used from the next message on; finished screens stay as they are."""
+    c = _own_chat(session, user, chat_id)
+    _check_reference(session, user, body.project_id, body.style_id)
+    c.project_id, c.style_id = body.project_id or None, body.style_id or None
+    session.commit()
+    return chat_json(session, c, full=False)
 
 
 @router.delete("/chats/{chat_id}", status_code=204)
@@ -129,21 +146,31 @@ def _reference(session: Session, chat: Chat) -> tuple[dict | None, str | None]:
     if chat.project_id:
         row = session.get(DesignProfileRow, chat.project_id)
         proj = session.get(Project, chat.project_id)
-        return (row.profile_json if row else None), (proj.name if proj else None)
+        if proj is not None and proj.deleted_at is None:
+            return (row.profile_json if row else None), proj.name
     return None, None
 
 
 def _content(text: str, files: list[FileIn], provider) -> list | str:
-    """The user turn: text plus documents, and screenshots when the model reads images."""
-    vision, room = bool((provider.settings_json or {}).get("vision")), doc_chars(provider)
+    """The user turn: the documents, then [text], and screenshots when the model
+    reads images. A small model follows best what it reads last."""
+    docs = ""
+    images = [f for f in files if f.data_url and f.mime.startswith("image/")] if (provider.settings_json or {}).get("vision") else []
+    if len(images) > MAX_IMAGES:
+        docs += f"[{len(images)} pictures were attached; only the first {MAX_IMAGES} are shown here. The notes about the files describe the rest.]\n\n"
+        images = images[:MAX_IMAGES]
+    if images:
+        docs += "Pictures shown, in this order: " + "; ".join(f.name for f in images) + "\n\n"
+    room = max(6000, doc_chars(provider) - IMAGE_CHARS * len(images))
     for f in files:
         if f.text:
-            text += f"\n\n--- {f.name} ---\n{f.text[:room]}"
+            docs += f"--- {f.name} ---\n{f.text[:room]}"
             if len(f.text) > room:
-                text += "\n[The rest of this document was too long to include. Say so in the summary.]"
+                docs += "\n[The rest of this document was too long to include. Say so in the summary.]"
+            docs += f"\n--- end of {f.name} ---\n\n"
             room = max(0, room - len(f.text))
-    images = [f for f in files if f.data_url and f.mime.startswith("image/")]
-    if vision and images:
+    text = docs + text
+    if images:
         return [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": f.data_url}} for f in images]
     return text
 
@@ -179,7 +206,7 @@ def _open_request(session: Session, chat: Chat) -> tuple[list[Message], dict | N
             if m.plan_json.get("status") == "waiting":
                 waiting = m.plan_json
         elif not chatting and not m.error:
-            talk.append(f"You: {m.text[:500]}")
+            talk.append(f"You: {m.text[-500:]}")  # what I found in the files comes first, the question last
     return asked, waiting, talk
 
 
@@ -193,6 +220,46 @@ def _say(session: Session, chat: Chat, text: str) -> Message:
 
 def _usage(usage: dict) -> dict:
     return {"prompt_tokens": int(usage.get("prompt_tokens", 0)), "completion_tokens": int(usage.get("completion_tokens", 0))}
+
+
+@router.post("/read-pdf")
+def read_pdf(body: PdfIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """The text of each page. Browsers can't read most PDFs made by Word."""
+    from pypdf import PdfReader
+
+    raw = base64.b64decode(body.data_url.split(",", 1)[-1], validate=False)
+    if len(raw) > (max_mb := limits.default_plan(session).max_upload_mb) * 1024 * 1024:
+        raise HTTPException(422, f"This PDF is bigger than {max_mb} MB.")
+    pages, total = [], 0
+    try:
+        for page in PdfReader(io.BytesIO(raw)).pages:
+            pages.append((page.extract_text() or "").strip())
+            total += len(pages[-1])
+            if total > DOC_CHARS:
+                break
+    except Exception:  # noqa: BLE001 — a damaged or locked file is the user's news, not a crash
+        raise HTTPException(422, "This PDF couldn't be read. It may be damaged or protected with a password.")
+    return {"pages": pages}
+
+
+@router.post("/read-part")
+def read_part(body: ReadPartIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
+    """Explains one part of an attached file. Saves nothing and doesn't count as a generation."""
+    chat = _own_chat(session, user, body.chat_id)
+    limits.check(session, user)
+    provider = get_provider(session, body.provider_id, user)
+    files = [FileIn(name="picture", mime="image/png", data_url=u) for u in body.images]
+    text = f"This part: {body.title}" + (f"\n\n{body.text}" if body.text.strip() else "\n\nIt has no text, only pictures.")
+    messages = [{"role": "system", "content": READ_SYSTEM}, {"role": "user", "content": _content(text, files, provider)}]
+    session.commit()  # see plan()
+    start = time.perf_counter()
+    try:
+        answer, usage = _call(request, settings, provider, messages, 0.1)
+    except Exception as e:  # noqa: BLE001
+        limits.record(session, user, kind="read", provider_id=provider.id, model=provider.model, success=False, error=str(e), seconds=time.perf_counter() - start, chat_id=chat.id)
+        raise HTTPException(502, f"The model failed: {e}")
+    limits.record(session, user, kind="read", provider_id=provider.id, model=provider.model, success=True, seconds=time.perf_counter() - start, chat_id=chat.id, **_usage(usage))
+    return {"text": answer.strip()[:4000]}
 
 
 @router.post("/plan-ui")
@@ -211,16 +278,17 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
     vision = bool((provider.settings_json or {}).get("vision"))
-    text = f"Request: {body.prompt}"
+    text = ""
     if asked:
-        text = "The conversation so far, oldest first:\n" + "\n".join(talk[-12:]) + f"\n\nTheir latest message: {body.prompt}"
+        text = "The conversation so far, oldest first:\n" + "\n".join(talk[-12:])
     if waiting:
-        text += "\n\nYour last plan, which they have not approved. Update it with the latest message:\n" + plan_text(waiting)
+        text += "\n\nYour last plan, which they have not approved. If the latest message changes it, update it:\n" + plan_text(waiting)
         text += "\nYou asked: " + " / ".join(q["question"] for q in waiting.get("questions") or [])
     if session.scalar(select(Revision.id).where(Revision.chat_id == chat.id)):
         text += "\n\nThis chat already has a screen; the message may be a change to it."
-    if project_name:
-        text += f"\nThe screens must follow the reference \"{project_name}\"."
+    if design := design_text(profile):
+        text += f"\n\nThe screens must follow the reference \"{project_name}\":\n{design}"
+    text = f"{text}\n\nTheir latest message: {body.prompt}" if asked else f"{text}\n\nRequest: {body.prompt}"
     files = [f for m in asked for f in _stored_files(session, settings, m.id)] + body.files
     messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": _content(text, files, provider)}]
 
@@ -248,6 +316,9 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
     data = extract_json(answer)
     if data and str(data.get("kind") or "ui").strip().lower() in ("unclear", "other"):
         reply = str(data.get("reply") or "").strip()[:1500] or intake.UNCLEAR
+        if body.findings and "?" not in reply:
+            reply += f"\n\n{intake.NEXT_SCREEN}"  # never explain a file and then fall silent
+        reply = "\n\n".join([*(f"**{f.title}**\n{f.text}" for f in body.findings), reply])
         ai = _say(session, chat, reply)
         limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=True, seconds=seconds, chat_id=chat.id, **_usage(usage))
         return {"message_id": ai.id, "plan": None, "reply": reply, "steps": []}
@@ -257,7 +328,7 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
         session.commit()
         limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=False, error="No JSON plan", seconds=seconds, chat_id=chat.id, **_usage(usage))
         raise HTTPException(502, msg)
-    planned = {**clean_plan(data), "user_message_id": user_msg.id, "request_ids": [m.id for m in asked] + [user_msg.id]}
+    planned = {**clean_plan(data), "findings": [f.model_dump() for f in body.findings], "user_message_id": user_msg.id, "request_ids": [m.id for m in asked] + [user_msg.id]}
     ai = Message(chat_id=chat.id, sender="ai", text=planned["summary"], plan_json=planned)
     session.add(ai)
     chat.updated_at = utcnow()
@@ -391,6 +462,24 @@ def get_profile(project_id: str, user: User = Depends(current_user), session: Se
     _own_project(session, user, project_id)
     row = session.get(DesignProfileRow, project_id)
     return row.profile_json if row else {}
+
+
+@router.put("/projects/{project_id}/profile")
+def refresh_profile(project_id: str, body: ProfileIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """The folder was read again. "Don't reuse" choices stay with their widgets."""
+    p = _own_project(session, user, project_id)
+    row = session.get(DesignProfileRow, project_id)
+    if row is None:
+        row = DesignProfileRow(project_id=project_id)
+        session.add(row)
+    chosen = {w.get("name"): w["reuse"] for w in (row.profile_json or {}).get("widgets") or [] if "reuse" in w}
+    widgets = [{**w, "reuse": chosen.get(w.get("name"), w.get("reuse", True))} for w in body.profile.get("widgets") or []]
+    row.profile_json = {**body.profile, "widgets": widgets}
+    row.scanned_files = int(body.profile.get("scanned_files") or 0)
+    p.widget_count = len(widgets)
+    p.state_management = body.state_management
+    session.commit()
+    return project_json(p, session.scalar(select(func.count(Chat.id)).where(Chat.project_id == p.id, Chat.deleted_at.is_(None))) or 0)
 
 
 @router.patch("/projects/{project_id}/widgets/{widget}", status_code=204)

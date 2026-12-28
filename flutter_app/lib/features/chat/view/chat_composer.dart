@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/attachment_chip.dart';
 import '../../../data/models/models.dart';
@@ -89,7 +87,7 @@ class ChatComposer extends StatelessWidget {
   }
 }
 
-/// The paperclip: files to send with the request, and the two guided uploads.
+/// The paperclip: everything is read and answered in the same chat.
 class _AttachMenu extends StatelessWidget {
   const _AttachMenu({required this.onPick});
   final void Function(PickKind) onPick;
@@ -115,11 +113,8 @@ class _AttachMenu extends StatelessWidget {
       onSelected: (run) => run(),
       itemBuilder: (_) => [
         item(Icons.upload_file, 'Upload files', 'Any type', () => onPick(PickKind.any)),
-        item(Icons.photo_library_outlined, 'Photos', 'PNG, JPG, WEBP', () => onPick(PickKind.images)),
-        item(Icons.description_outlined, 'Documents', 'PDF, Word, Excel, PowerPoint, text', () => onPick(PickKind.documents)),
-        const PopupMenuDivider(),
-        item(Icons.add_photo_alternate_outlined, 'Rebuild a screenshot', 'Make a screen from a picture', () => context.go(Routes.screenshot)),
-        item(Icons.find_in_page_outlined, 'Read an SRS / BRD', 'Find the screens in a document', () => context.go(Routes.srs)),
+        item(Icons.photo_library_outlined, 'Photos', 'Screenshots, wireframes, sketches', () => onPick(PickKind.images)),
+        item(Icons.description_outlined, 'Documents', 'SRS, BRD, Excel, Word, PDF, PowerPoint', () => onPick(PickKind.documents)),
       ],
       child: Container(
         width: 30,

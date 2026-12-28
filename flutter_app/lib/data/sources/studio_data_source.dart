@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import '../../services/project_scanner.dart';
 import '../models/models.dart';
 
 /// Where data lives and who talks to the model. Two implementations:
@@ -21,7 +24,9 @@ abstract interface class StudioDataSource {
 
   // Reference projects
   Future<List<ReferenceProject>> projects();
-  Future<ReferenceProject> importProject({required String name, required List<Attachment> files});
+  /// Saves what was read from a project folder: a new project, or the newest
+  /// design of project [id]. "Don't reuse" choices stay.
+  Future<ReferenceProject> saveProject({String? id, required String name, required ProjectScan scan});
   Future<DesignProfile> designProfile(String projectId);
   Future<void> setWidgetReuse(String projectId, String widget, bool reuse);
   Future<void> deleteProject(String id);
@@ -30,6 +35,9 @@ abstract interface class StudioDataSource {
   Future<List<Chat>> chats();
   /// [styleId]: build on a shared style instead of a reference project.
   Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input});
+
+  /// What the chat's next answers follow: a project, a shared style, or nothing.
+  Future<Chat> setReference(Chat chat, {String? projectId, String? styleId});
   Future<void> saveChat(Chat chat);
   Future<void> deleteChat(String id);
 
@@ -40,7 +48,14 @@ abstract interface class StudioDataSource {
   /// Reads the request, documents and screenshots. A proper request gets a plan
   /// with questions; a greeting or an unclear one gets a reply asking for more.
   /// Builds nothing. [chat] is the chat before this message.
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider});
+  /// [findings]: what was found in the files, to show with the answer.
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, List<Finding> findings});
+
+  /// The text of each page, when the server can read PDFs better than the app.
+  Future<List<String>?> pdfPages(Attachment pdf);
+
+  /// Explains one part of an attached file: a tab, some pages, pictures (PNG).
+  Future<String> readPart({required Chat chat, required String title, required String text, required List<Uint8List> pictures, required LlmProvider provider});
 
   /// Reads an SRS / BRD and lists the screens it needs.
   Future<SrsAnalysis> analyseSrs({required Attachment document, required LlmProvider provider});

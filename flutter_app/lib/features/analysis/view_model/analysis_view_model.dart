@@ -20,4 +20,4 @@ class AnalysisViewModel extends AsyncNotifier<DesignProfile> {
   }
 }
 
-final analysisViewModelProvider = AsyncNotifierProvider.family<AnalysisViewModel, DesignProfile, String>(AnalysisViewModel.new);
+final analysisViewModelProvider = AsyncNotifierProvider.autoDispose.family<AnalysisViewModel, DesignProfile, String>(AnalysisViewModel.new);

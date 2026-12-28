@@ -11,6 +11,9 @@ _SMALL_TALK = set(
     "how are you r u thanks thank thx welcome bye lol hmm hmmm ping abc asdf asdfgh qwerty foo bar lorem ipsum".split()
 )
 EXAMPLE = 'What screen would you like to design? For example: "Login screen with mobile number and OTP". You can also attach a screenshot or a requirements document.'
+# After explaining a file, when the model asked nothing.
+NEXT_SCREEN = "Which screen should I plan first, or is there something you want to change or ask?"
+
 UNCLEAR = "I'm not sure which screen you want, so I haven't built anything. What is it for, who uses it, and what should be on it?"
 
 

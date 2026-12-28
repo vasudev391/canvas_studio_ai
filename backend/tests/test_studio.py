@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import select
 
 from app.db import utcnow
@@ -123,9 +124,53 @@ def test_provider_key_never_returned_and_stored_encrypted(client, session, admin
     assert row.api_key_encrypted and "sk-secret" not in row.api_key_encrypted
 
 
-def test_user_cannot_write_provider_403(client, user_token):
-    r = client.post("/api/llm/providers", json={"name": "x", "kind": "vllm", "base_url": "http://x", "model": "m"}, headers=bearer(user_token))
-    assert r.status_code == 403
+MINE = {"name": "Mine", "kind": "ollama", "base_url": "http://10.0.0.9:11434/v1", "model": "qwen3.5:4b", "api_key": "sk-mine"}
+
+
+def test_a_user_sets_up_their_own_model(client, session, admin_token, user_token):
+    seen = []
+    client.app.state.llm = lambda provider, messages, temperature: (seen.append(provider.name), ("x", {}))[1]
+    client.app.state.llm_probe = lambda p, key_secret="": {"ok": True, "message": p.base_url, "models": [], "model_found": True}
+    user, admin = bearer(user_token), bearer(admin_token)
+    shared = _provider(client, admin_token)
+    r = client.post("/api/llm/providers", json=MINE, headers=user)
+    assert r.status_code == 200, r.text
+    mine = r.json()["id"]
+    assert r.json()["personal"] and r.json()["editable"] and "api_key" not in r.json()
+    assert client.post("/api/llm/active", json={"id": mine}, headers=user).status_code == 204
+    assert client.get("/api/llm/providers", headers=user).json()["active_id"] == mine
+    # Nobody else sees it, uses it or gets it as their model.
+    others = client.get("/api/llm/providers", headers=admin).json()
+    assert others["active_id"] == shared and [p["id"] for p in others["providers"]] == [shared]
+    assert client.patch(f"/api/llm/providers/{mine}", json=MINE, headers=admin).status_code == 404
+    assert client.post("/api/llm/active", json={"id": mine}, headers=admin).status_code == 404
+    chat = _chat(client, user_token)
+    client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "A login screen"}, headers=user)
+    assert seen == ["Mine"]
+    # Back to the shared one, for this person only; then change and remove their own.
+    assert client.post("/api/llm/active", json={"id": shared}, headers=user).status_code == 204
+    assert client.get("/api/llm/providers", headers=user).json()["active_id"] == shared
+    assert client.patch(f"/api/llm/providers/{mine}", json={**MINE, "name": "New name"}, headers=user).json()["name"] == "New name"
+    client.post("/api/llm/active", json={"id": mine}, headers=user)
+    assert client.delete(f"/api/llm/providers/{mine}", headers=user).status_code == 204
+    assert client.get("/api/llm/providers", headers=user).json()["active_id"] == shared
+
+
+def test_a_user_cannot_touch_the_shared_model(client, admin_token, user_token):
+    client.app.state.llm_probe = lambda p, key_secret="": {"ok": True, "message": p.base_url, "models": [], "model_found": True}
+    shared, user = _provider(client, admin_token), bearer(user_token)
+    listed = client.get("/api/llm/providers", headers=user).json()["providers"][0]
+    assert listed["editable"] is False and "extra_headers" not in listed
+    assert client.patch(f"/api/llm/providers/{shared}", json=MINE, headers=user).status_code == 403
+    assert client.delete(f"/api/llm/providers/{shared}", headers=user).status_code == 403
+    # Testing it never sends its key to another address.
+    r = client.post("/api/llm/test", json={**MINE, "id": shared, "base_url": "http://10.6.6.6/v1"}, headers=user)
+    assert "10.6.6.6" not in r.json()["message"]
+
+
+@pytest.mark.parametrize("url", ["https://api.openai.com/v1", "http://8.8.8.8/v1", "http://169.254.169.254/v1", "http://metadata.google.internal/v1", "ftp://10.0.0.1/v1", ""])
+def test_a_users_model_must_be_self_hosted(client, user_token, url):
+    assert client.post("/api/llm/providers", json={**MINE, "base_url": url}, headers=bearer(user_token)).status_code == 422
 
 
 def test_projects_are_per_user_with_profile(client, admin_token, user_token):
@@ -161,9 +206,70 @@ def test_model_allowlist_is_enforced(client, session, admin_token, user_token):
     uid = session.scalar(select(User).where(User.email == USER_EMAIL)).id
     r = client.put(f"/api/admin/users/{uid}/limits", json={"allowed_provider_ids": [allowed]}, headers=bearer(admin_token))
     assert r.status_code == 200
+    assert [p["id"] for p in client.get("/api/llm/providers", headers=bearer(user_token)).json()["providers"]] == [allowed]
+    assert client.post("/api/llm/providers", json=MINE, headers=bearer(user_token)).status_code == 403  # the list can't be walked around
+    assert client.post("/api/llm/active", json={"id": other}, headers=bearer(user_token)).status_code == 403
     chat = _chat(client, user_token)
     r = client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "x", "provider_id": other, "files": []}, headers=bearer(user_token))
     assert r.status_code == 403
     assert r.json()["detail"] == "Your account can't use this AI model. Ask an admin."
     r = client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "x", "provider_id": allowed, "files": []}, headers=bearer(user_token))
     assert r.status_code == 200
+
+
+# ------------------------------------------------- a chat's reference project
+
+
+def _project(client, token, profile, name="Demo App"):
+    return client.post("/api/projects", json={"name": name, "profile": profile}, headers=bearer(token)).json()["id"]
+
+
+def test_an_existing_chat_gets_changes_and_drops_its_project(client, user_token):
+    pid, cid = _project(client, user_token, {"colors": []}), _chat(client, user_token)["id"]
+    url = f"/api/chats/{cid}/reference"
+    assert client.put(url, json={"project_id": pid}, headers=bearer(user_token)).json()["project_id"] == pid
+    assert client.get(f"/api/chats/{cid}", headers=bearer(user_token)).json()["project_id"] == pid
+    assert client.put(url, json={}, headers=bearer(user_token)).json()["project_id"] is None
+
+
+def test_reference_must_be_mine_and_only_one(client, admin_token, user_token):
+    theirs, cid = _project(client, admin_token, {}), _chat(client, user_token)["id"]
+    url = f"/api/chats/{cid}/reference"
+    assert client.put(url, json={"project_id": theirs}, headers=bearer(user_token)).status_code == 404
+    assert client.put(url, json={"project_id": "a", "style_id": "b"}, headers=bearer(user_token)).status_code == 422
+    assert client.put(f"/api/chats/{_chat(client, admin_token)['id']}/reference", json={}, headers=bearer(user_token)).status_code == 404
+
+
+def test_choosing_a_project_removes_the_style(client, user_token):
+    h = bearer(user_token)
+    pid, cid = _project(client, user_token, {"colors": [{"name": "p", "hex": "#112233"}]}), _chat(client, user_token)["id"]
+    style = client.post("/api/styles", json={"name": "Shared", "source_project_id": pid}, headers=h).json()["id"]
+    r = client.put(f"/api/chats/{cid}/reference", json={"style_id": style}, headers=h).json()
+    assert (r["style_id"], r["style_name"], r["project_id"]) == (style, "Shared", None)
+    r = client.put(f"/api/chats/{cid}/reference", json={"project_id": pid}, headers=h).json()
+    assert (r["style_id"], r["project_id"]) == (None, pid)
+
+
+def test_a_removed_project_is_not_used(client, admin_token, user_token):
+    fake = client.app.state.llm = FakeLlm()
+    _provider(client, admin_token)
+    h, cid = bearer(user_token), _chat(client, user_token)["id"]
+    pid = _project(client, user_token, {"colors": [{"name": "primary", "hex": "#0A4D8C"}]})
+    client.put(f"/api/chats/{cid}/reference", json={"project_id": pid}, headers=h)
+    client.delete(f"/api/projects/{pid}", headers=h)
+    client.post("/api/generate-ui", json={"chat_id": cid, "prompt": "A login screen"}, headers=h)
+    assert "No reference project is selected" in fake.calls[0][0]["content"]
+
+
+def test_refreshing_a_profile_keeps_my_choices(client, admin_token, user_token):
+    h = bearer(user_token)
+    pid = _project(client, user_token, {"widgets": [{"name": "OldCard", "uses": 1, "reuse": True}, {"name": "Gone", "reuse": True}]})
+    client.patch(f"/api/projects/{pid}/widgets/OldCard", json={"reuse": False}, headers=h)
+    fresh = {"colors": [{"name": "primary", "hex": "#0A4D8C"}], "scanned_files": 7,
+             "widgets": [{"name": "OldCard", "uses": 5, "reuse": True}, {"name": "New", "reuse": True}, {"name": "Newer", "reuse": True}]}
+    r = client.put(f"/api/projects/{pid}/profile", json={"profile": fresh, "state_management": "GetX"}, headers=h).json()
+    assert (r["id"], r["widget_count"], r["state_management"]) == (pid, 3, "GetX")
+    saved = client.get(f"/api/projects/{pid}/profile", headers=h).json()
+    assert [(w["name"], w["reuse"]) for w in saved["widgets"]] == [("OldCard", False), ("New", True), ("Newer", True)]
+    assert saved["colors"] == fresh["colors"] and saved["widgets"][0]["uses"] == 5
+    assert client.put(f"/api/projects/{pid}/profile", json={"profile": {}}, headers=bearer(admin_token)).status_code == 404

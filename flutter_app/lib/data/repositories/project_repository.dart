@@ -1,3 +1,4 @@
+import '../../services/project_scanner.dart';
 import '../models/models.dart';
 import '../sources/studio_data_source.dart';
 
@@ -7,7 +8,7 @@ class ProjectRepository {
   final StudioDataSource _source;
 
   Future<List<ReferenceProject>> projects() => _source.projects();
-  Future<ReferenceProject> importProject({required String name, required List<Attachment> files}) => _source.importProject(name: name, files: files);
+  Future<ReferenceProject> save({String? id, required String name, required ProjectScan scan}) => _source.saveProject(id: id, name: name, scan: scan);
   Future<DesignProfile> designProfile(String projectId) => _source.designProfile(projectId);
   Future<void> setWidgetReuse(String projectId, String widget, bool reuse) => _source.setWidgetReuse(projectId, widget, reuse);
   Future<void> delete(String id) => _source.deleteProject(id);

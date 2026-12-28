@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class FileIn(BaseModel):
@@ -22,6 +22,19 @@ class ChatPatch(BaseModel):
     archived: bool | None = None
 
 
+class ReferenceIn(BaseModel):
+    """What a chat's screens should look like: a project, a shared style, or neither."""
+
+    project_id: str | None = None
+    style_id: str | None = None
+
+    @model_validator(mode="after")
+    def _only_one(self):
+        if self.project_id and self.style_id:
+            raise ValueError("Choose a project or a style, not both.")
+        return self
+
+
 class GenerateIn(BaseModel):
     chat_id: str
     prompt: str = Field(max_length=20000)
@@ -32,11 +45,32 @@ class GenerateIn(BaseModel):
     answers: list[str] = Field(default=[], max_length=20)
 
 
+class Finding(BaseModel):
+    """What the model found in one part of a file: a tab, some pages, a picture."""
+
+    title: str = Field(max_length=300)
+    text: str = Field(max_length=4000)
+
+
 class PlanIn(BaseModel):
     chat_id: str
     prompt: str = Field(max_length=20000)
     provider_id: str | None = None
     files: list[FileIn] = []
+    # Shown in the answer. The same text is already at the start of the file's text.
+    findings: list[Finding] = Field(default=[], max_length=40)
+
+
+class ReadPartIn(BaseModel):
+    chat_id: str
+    provider_id: str | None = None
+    title: str = Field(max_length=300)
+    text: str = Field(default="", max_length=60000)
+    images: list[str] = Field(default=[], max_length=4)  # data URLs
+
+
+class PdfIn(BaseModel):
+    data_url: str
 
 
 class AnalyzeIn(BaseModel):
@@ -49,6 +83,11 @@ class ProjectIn(BaseModel):
     profile: dict[str, Any] | None = None
     state_management: str = ""
     files: list[FileIn] = []
+
+
+class ProfileIn(BaseModel):
+    profile: dict[str, Any]
+    state_management: str = Field(default="", max_length=60)
 
 
 class WidgetPatch(BaseModel):

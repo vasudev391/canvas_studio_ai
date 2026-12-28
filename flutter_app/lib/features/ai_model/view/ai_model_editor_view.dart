@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/network/api_client.dart' show ApiException;
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
@@ -77,7 +78,13 @@ class _EditorState extends ConsumerState<_Editor> {
   }
 
   Future<void> _save({bool use = false}) async {
-    final ok = await vm.save(makeActive: use);
+    final bool ok;
+    try {
+      ok = await vm.save(makeActive: use);
+    } on ApiException catch (e) {
+      if (mounted) showStudioSnack(context, e.message);
+      return;
+    }
     if (!mounted) return;
     if (ok) {
       showStudioSnack(context, use ? 'Saved — this model is now in use' : 'Saved');

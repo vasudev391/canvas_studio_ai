@@ -16,8 +16,9 @@ final _smallTalk = 'hello hi hii hey hola namaste world there test testing tests
 /// A greeting, a test word, or no words at all.
 bool isSmallTalk(String text) => _wordsOf(text).every(_smallTalk.contains);
 
-final _yes = 'yes y yep yeah yup ya haan ha ok okay sure ready proceed approve approved start build go'.split(' ').toSet();
-final _yesFillers = 'it now please i am im we are do the ui this ahead lets let us building with that thanks'.split(' ').toSet();
+final _start = 'start build proceed approve approved create generate begin'.split(' ').toSet();
+final _yes = {..._start, ...'yes y yep yeah yup ya haan ha ok okay sure ready go'.split(' ')};
+final _yesFillers = 'it now please i am im we are do the ui this ahead lets let us building creating designing with that thanks you can to screen screens design app for me a'.split(' ').toSet();
 
 /// "yes", "ok go ahead", "I am ready, build it". Not "yes but make it blue":
 /// any other word means there is something to read first.
@@ -25,6 +26,12 @@ bool isYes(String text) {
   final words = _wordsOf(text).toList();
   return words.any(_yes.contains) && words.every((w) => _yes.contains(w) || _yesFillers.contains(w));
 }
+
+/// After explaining a file, when the model asked nothing.
+const nextScreen = 'Which screen should I plan first, or is there something you want to change or ask?';
+
+/// Not just "yes", which may answer a question, but "start" or "build it".
+bool isStart(String text) => isYes(text) && _wordsOf(text).any(_start.contains);
 
 const _example = 'What screen would you like to design? For example: “Login screen with mobile number and OTP”. You can also attach a screenshot or a requirements document.';
 
@@ -42,7 +49,7 @@ String smallTalkReply(String text, {bool waiting = false}) {
               : has(['hello', 'hi', 'hii', 'hey', 'hola', 'namaste', 'morning', 'afternoon', 'evening', 'welcome'])
                   ? 'Hello! I’m NJ Canvas AI, and I design app screens with you.'
                   : 'I’m here and ready to help.';
-  return '$start ${waiting ? 'The plan above is ready. Say “yes” to build it, or tell me what to change.' : _example}';
+  return '$start ${waiting ? 'The plan above is ready. Say “start” to build it, or tell me what to change.' : _example}';
 }
 
 const unclearRequest = 'I’m not sure which screen you want, so I haven’t built anything. What is it for, who uses it, and what should be on it?';
@@ -72,20 +79,27 @@ const approvedText = 'Approved the plan. Build it.';
     } else if (m.plan != null) {
       if (m.plan!.waiting) waiting = m.plan;
     } else if (!chatting && !m.error && !m.pending) {
-      talk.add('You: ${m.text}');
+      // What I found in the files comes first, the question last.
+      talk.add('You: ${m.text.length > 500 ? m.text.substring(m.text.length - 500) : m.text}');
     }
   }
   return (asked: asked, waiting: waiting, talk: talk);
 }
 
-/// The plan a plain "yes" would build: the last one, if it is still waiting and
-/// nothing but small talk, or a yes whose build failed, came after it. -1 when
-/// there is none.
-int planToConfirm(List<ChatMessage> messages) {
+/// The plan that [saying] would build: the last one, if it still waits and
+/// nothing after it changes it. Questions I answered in between are fine; when I
+/// asked one back, only a clear "start" counts, as "yes" may be the answer to it.
+/// -1 when there is none.
+int planToConfirm(List<ChatMessage> messages, {String saying = 'start'}) {
   final at = messages.lastIndexWhere((m) => m.plan != null || m.revision != null);
   if (at < 0 || !(messages[at].plan?.waiting ?? false)) return -1;
-  final after = messages.skip(at + 1).where((m) => m.sender == Sender.user);
-  return after.every((m) => m.text.startsWith(approvedText) || isSmallTalk(m.text) && m.attachments.isEmpty) ? at : -1;
+  final after = messages.skip(at + 1).toList();
+  final asked = after.where((m) => m.sender == Sender.user && !m.text.startsWith(approvedText) && !(isSmallTalk(m.text) && m.attachments.isEmpty));
+  if (asked.isEmpty) return at;
+  // A change that failed, or new files, aren't in this plan.
+  final failed = after.indexed.any((x) => x.$2.error && x.$1 > 0 && !after[x.$1 - 1].text.startsWith(approvedText));
+  if (failed || asked.any((m) => m.attachments.isNotEmpty)) return -1;
+  return isStart(saying) || !after.last.text.trimRight().endsWith('?') ? at : -1;
 }
 
 /// What to say when an attachment gives the model nothing to work with.

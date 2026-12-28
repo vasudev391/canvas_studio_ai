@@ -93,7 +93,7 @@ enum AttachmentKind { image, document, other }
 /// [bytes] live in memory for this session; [text] is what was read out of
 /// a document and sent to the model.
 class Attachment {
-  const Attachment({required this.id, required this.name, required this.mime, required this.size, this.bytes, this.text, this.note});
+  const Attachment({required this.id, required this.name, required this.mime, required this.size, this.bytes, this.text, this.note, this.parts = const []});
   final String id;
   final String name;
   final String mime;
@@ -101,6 +101,9 @@ class Attachment {
   final Uint8List? bytes;
   final String? text; // extracted document text (may be cut to fit the model)
   final String? note; // e.g. "Text could not be read from this PDF"
+  final List<FilePart> parts; // what to read one at a time: tabs, pages, pictures
+
+  Attachment withText(String text) => Attachment(id: id, name: name, mime: mime, size: size, bytes: bytes, text: text, note: note);
 
   AttachmentKind get kind => mime.startsWith('image/')
       ? AttachmentKind.image
@@ -247,6 +250,8 @@ class DesignProfile {
     required this.hardCodedColours,
     required this.widgets,
     required this.scannedFiles,
+    this.modules = const [],
+    this.missingModules = const [],
   });
   final List<ColorToken> colors;
   final List<TypeToken> type;
@@ -258,6 +263,11 @@ class DesignProfile {
   final int hardCodedColours;
   final List<CommonWidget> widgets;
   final int scannedFiles;
+  final List<String> modules;
+  final List<String> missingModules; // used by the project, outside its folder
+
+  /// Nothing the AI could follow.
+  bool get isEmpty => colors.isEmpty && type.isEmpty && widgets.isEmpty;
 
   static const empty = DesignProfile(colors: [], type: [], spacing: [], radii: [], fontFamily: '', folders: '', conventions: {}, hardCodedColours: 0, widgets: [], scannedFiles: 0);
 
@@ -272,21 +282,28 @@ class DesignProfile {
         hardCodedColours: hardCodedColours,
         widgets: widgets ?? this.widgets,
         scannedFiles: scannedFiles,
+        modules: modules,
+        missingModules: missingModules,
       );
 
-  /// Short text the model gets with every request.
+  /// The design to follow, for the plan and the build ('' = nothing to
+  /// follow). design_text in the backend writes the same text.
   String toPrompt() {
-    final b = StringBuffer();
-    if (colors.isNotEmpty) b.writeln('Colours (use only these): ${colors.map((c) => '${c.name} ${c.hex}').join(', ')}');
-    if (fontFamily.isNotEmpty) b.writeln('Font: $fontFamily');
-    if (type.isNotEmpty) b.writeln('Text styles: ${type.map((t) => '${t.name} ${t.size.round()}px/${t.weight}').join(', ')}');
-    if (spacing.isNotEmpty) b.writeln('Spacing scale: ${spacing.join(', ')} px');
-    if (radii.isNotEmpty) b.writeln('Corner radius: ${radii.join(', ')} px');
-    final reuse = widgets.where((w) => w.reuse).map((w) => '${w.name} (${w.kind})');
-    if (reuse.isNotEmpty) b.writeln('Existing widgets to imitate: ${reuse.join(', ')}');
-    final avoid = widgets.where((w) => !w.reuse).map((w) => w.name);
-    if (avoid.isNotEmpty) b.writeln('Do not use: ${avoid.join(', ')}');
-    return b.toString();
+    if (isEmpty) return '';
+    const most = 40;
+    String px(num v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
+    final byUse = widgets.indexed.toList()..sort((a, b) => a.$2.uses != b.$2.uses ? b.$2.uses.compareTo(a.$2.uses) : a.$1.compareTo(b.$1));
+    final reuse = [for (final (_, w) in byUse) if (w.reuse) '${w.name} (${w.kind})'].take(most);
+    final avoid = [for (final (_, w) in byUse) if (!w.reuse) w.name].take(most);
+    return [
+      if (colors.isNotEmpty) 'Colours (use only these): ${colors.take(most).map((c) => '${c.name} ${c.hex}').join(', ')}',
+      if (fontFamily.isNotEmpty) 'Font: $fontFamily',
+      if (type.isNotEmpty) 'Text sizes: ${type.take(most).map((t) => '${t.name} ${px(t.size)}px').join(', ')}',
+      if (spacing.isNotEmpty) 'Spacing scale: ${spacing.take(most).join(', ')} px',
+      if (radii.isNotEmpty) 'Corner radius: ${radii.take(most).join(', ')} px',
+      if (reuse.isNotEmpty) 'Existing widgets to imitate: ${reuse.join(', ')}',
+      if (avoid.isNotEmpty) 'Do not use: ${avoid.join(', ')}',
+    ].join('\n');
   }
 
   Map<String, dynamic> toJson() => {
@@ -300,6 +317,8 @@ class DesignProfile {
         'hard_coded_colours': hardCodedColours,
         'widgets': [for (final w in widgets) w.toJson()],
         'scanned_files': scannedFiles,
+        'modules': modules,
+        'missing_modules': missingModules,
       };
 
   factory DesignProfile.fromJson(Map<String, dynamic> j) => DesignProfile(
@@ -313,6 +332,8 @@ class DesignProfile {
         hardCodedColours: (j['hard_coded_colours'] as num?)?.toInt() ?? 0,
         widgets: [for (final w in (j['widgets'] as List? ?? const [])) CommonWidget.fromJson(w as Map<String, dynamic>)],
         scannedFiles: (j['scanned_files'] as num?)?.toInt() ?? 0,
+        modules: _strings(j['modules']),
+        missingModules: _strings(j['missing_modules']),
       );
 }
 
@@ -323,6 +344,23 @@ class GenStep {
   final String label;
   final bool done;
   GenStep finished() => GenStep(label, done: true);
+}
+
+/// One tab of a workbook, some pages of a document, or its pictures.
+class FilePart {
+  const FilePart(this.title, {this.text = '', this.pictures = const [], this.draw});
+  final String title;
+  final String text;
+  final List<Uint8List> pictures; // as found in the file
+  final Future<Uint8List?> Function()? draw; // the tab as a picture
+}
+
+/// What the model found in one part of a file.
+class Finding {
+  const Finding(this.title, this.text);
+  final String title;
+  final String text;
+  Map<String, dynamic> toJson() => {'title': title, 'text': text};
 }
 
 class ChatMessage {
@@ -417,7 +455,11 @@ class DesignPlan {
     this.questions = const [],
     this.status = PlanStatus.waiting,
     this.answers = const [],
+    this.findings = const [],
+    this.assumptions = const [],
   });
+  final List<String> assumptions; // decided by the model, not asked
+  final List<Finding> findings; // what each part of the files says
   final String summary;
   final String fromDocs; // what the attached document says
   final String fromImages; // what it saw in the screenshots
@@ -430,8 +472,10 @@ class DesignPlan {
   bool get waiting => status == PlanStatus.waiting;
 
   DesignPlan approved(List<String> answers) => DesignPlan(
-      summary: summary, fromDocs: fromDocs, fromImages: fromImages, screens: screens, approach: approach, questions: questions, status: PlanStatus.approved, answers: answers);
-  DesignPlan reopened() => DesignPlan(summary: summary, fromDocs: fromDocs, fromImages: fromImages, screens: screens, approach: approach, questions: questions);
+      summary: summary, fromDocs: fromDocs, fromImages: fromImages, screens: screens, approach: approach, questions: questions, status: PlanStatus.approved, answers: answers, findings: findings, assumptions: assumptions);
+  DesignPlan reopened() => _open(findings);
+  DesignPlan withFindings(List<Finding> f) => _open(f);
+  DesignPlan _open(List<Finding> f) => DesignPlan(summary: summary, fromDocs: fromDocs, fromImages: fromImages, screens: screens, approach: approach, questions: questions, findings: f, assumptions: assumptions);
 
   Map<String, dynamic> toJson() => {
         'summary': summary,
@@ -442,6 +486,8 @@ class DesignPlan {
         'questions': [for (final q in questions) q.toJson()],
         'status': status.name,
         'answers': answers,
+        if (assumptions.isNotEmpty) 'assumptions': assumptions,
+        if (findings.isNotEmpty) 'findings': [for (final f in findings) f.toJson()],
       };
 
   factory DesignPlan.fromJson(Map<String, dynamic> j) => DesignPlan(
@@ -456,6 +502,12 @@ class DesignPlan {
         questions: [for (final q in (j['questions'] as List? ?? const [])) PlanQuestion.fromJson(q)].where((q) => q.question.isNotEmpty).take(6).toList(),
         status: _enum(PlanStatus.values, j['status'], PlanStatus.waiting),
         answers: _strings(j['answers']),
+        assumptions: _strings(j['assumptions'] is String ? [j['assumptions']] : j['assumptions'])
+            .where((a) => a.trim().isNotEmpty)
+            .take(6)
+            .map((a) => a.length > 200 ? a.substring(0, 200) : a)
+            .toList(),
+        findings: [for (final f in (j['findings'] as List? ?? const [])) if (f is Map) Finding(f['title']?.toString() ?? '', f['text']?.toString() ?? '')],
       );
 
   /// The agreed plan, written into the build request (same as the backend).
@@ -465,6 +517,7 @@ class DesignPlan {
     if (fromImages.isNotEmpty) b.write('\nFrom the screenshots: $fromImages');
     if (screens.isNotEmpty) b.write('\nScreens: ${screens.map((s) => '${s.name} – ${s.purpose}').join('; ')}');
     if (approach.isNotEmpty) b.write('\nApproach: $approach');
+    if (assumptions.isNotEmpty) b.write('\nAssumptions: ${assumptions.join('; ')}');
     final qa = [
       for (final (i, q) in questions.indexed)
         if (i < answers.length && answers[i].trim().isNotEmpty) '- ${q.question} → ${answers[i].trim()}',
@@ -562,6 +615,20 @@ class Chat {
         styleId: styleId,
         styleName: styleName,
         styleRemoved: styleRemoved,
+      );
+
+  /// The same chat following a project, a shared style, or (both null) nothing.
+  Chat withReference({String? projectId, String? styleId, String styleName = ''}) => Chat(
+        id: id,
+        title: title,
+        projectId: projectId,
+        input: input,
+        updated: updated,
+        messages: messages,
+        revisions: revisions,
+        archived: archived,
+        styleId: styleId,
+        styleName: styleName,
       );
 
   Map<String, dynamic> toJson() => {
@@ -690,8 +757,12 @@ class LlmProvider {
     this.vision = false,
     this.jsonMode = true,
     this.lastTest,
+    this.editable = true,
+    this.personal = false,
   });
 
+  final bool editable; // false: shared, looked after by an admin
+  final bool personal; // only I can see and use it
   final String id; // empty = not saved yet
   final String name;
   final LlmKind kind;
@@ -725,6 +796,7 @@ class LlmProvider {
         kind: kind,
         baseUrl: kind.defaultBaseUrl,
         model: kind == LlmKind.ollama ? 'qwen3:8b' : '',
+        contextWindow: kind == LlmKind.ollama ? 16384 : 32768, // Ollama really reserves it; more won't fit a small GPU
         vision: true, // most current Qwen models read images; turn off if yours can't
       );
 
@@ -777,6 +849,8 @@ class LlmProvider {
         vision: vision ?? this.vision,
         jsonMode: jsonMode ?? this.jsonMode,
         lastTest: lastTest == _keep ? this.lastTest : lastTest as LlmTestResult?,
+        editable: editable,
+        personal: personal,
       );
   static const _keep = Object();
 
@@ -830,6 +904,8 @@ class LlmProvider {
       extraHeaders: Map<String, String>.from(j['extra_headers'] as Map? ?? const {}),
       vision: j['vision'] as bool? ?? false,
       jsonMode: j['json_mode'] as bool? ?? true,
+      editable: j['editable'] as bool? ?? true,
+      personal: j['personal'] as bool? ?? false,
       lastTest: j['last_test'] is Map ? LlmTestResult.fromJson(j['last_test'] as Map<String, dynamic>) : null,
     );
   }

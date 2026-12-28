@@ -3,9 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/di/providers.dart';
 import '../../../core/monitoring/error_reporter.dart';
 import '../../../data/models/models.dart';
+import 'account_data.dart';
 
 class SessionState {
-  const SessionState({this.user, this.busy = false, this.restoring = false, this.error, this.openAdmin = false});
+  const SessionState({this.user, this.busy = false, this.restoring = false, this.error, this.openAdmin = false, this.someoneLeft = false});
   final UserProfile? user;
   final bool busy;
   final bool restoring; // checking for a saved sign-in at start-up
@@ -13,6 +14,10 @@ class SessionState {
 
   /// Signed in from the Admin login tab: open the admin panel first.
   final bool openAdmin;
+
+  /// Somebody signed out in this tab. The next person starts on their own
+  /// first page, not on the last page of the one who left.
+  final bool someoneLeft;
   bool get signedIn => user != null;
   bool get isAdmin => user?.isAdmin ?? false;
 }
@@ -23,7 +28,7 @@ class SessionViewModel extends Notifier<SessionState> {
   SessionState build() {
     // A refused token refresh in server mode ends the session.
     ref.read(apiClientProvider).onSignedOut = () {
-      if (ref.mounted) state = const SessionState(error: 'Your session has ended. Sign in again.');
+      if (ref.mounted) _leave(error: 'Your session has ended. Sign in again.');
     };
     Future.microtask(_restore);
     return const SessionState(restoring: true);
@@ -36,25 +41,33 @@ class SessionViewModel extends Notifier<SessionState> {
       final user = await ref.read(authRepositoryProvider).restore();
       // A sign-in that started meanwhile wins over the saved session.
       if (ref.mounted && state.restoring) state = SessionState(user: user);
-    } catch (_) {
-      if (ref.mounted && state.restoring) state = const SessionState();
+    } catch (e) {
+      if (ref.mounted && state.restoring) state = SessionState(error: _message(e));
     }
+  }
+
+  void _leave({String? error}) {
+    forgetAccountData(ref);
+    state = SessionState(someoneLeft: true, error: error);
   }
 
   /// [asAdmin]: the Admin login tab. Errors are shown under the form.
   Future<void> signIn({required String email, required String password, bool asAdmin = false}) async {
     if (state.busy) return;
+    final someoneLeft = state.someoneLeft;
     if (email.trim().isEmpty || password.isEmpty) {
-      state = const SessionState(error: 'Enter your email and password.');
+      state = SessionState(error: 'Enter your email and password.', someoneLeft: someoneLeft);
       return;
     }
-    state = const SessionState(busy: true);
+    state = SessionState(busy: true, someoneLeft: someoneLeft);
     try {
       final user = await ref.read(authRepositoryProvider).signIn(email: email, password: password, asAdmin: asAdmin);
-      if (ref.mounted) state = SessionState(user: user, openAdmin: asAdmin);
+      if (!ref.mounted) return;
+      forgetAccountData(ref); // pages closing after a sign-out may have asked again
+      state = SessionState(user: user, openAdmin: asAdmin, someoneLeft: someoneLeft);
     } catch (e, st) {
       reportError(e, st);
-      if (ref.mounted) state = SessionState(error: _message(e));
+      if (ref.mounted) state = SessionState(error: _message(e), someoneLeft: someoneLeft);
     }
   }
 
@@ -63,7 +76,7 @@ class SessionViewModel extends Notifier<SessionState> {
     try {
       await ref.read(authRepositoryProvider).changePassword(current, next);
       final user = state.user;
-      if (user != null && ref.mounted) state = SessionState(user: user.copyWith(mustChangePassword: false), openAdmin: state.openAdmin);
+      if (user != null && ref.mounted) state = SessionState(user: user.copyWith(mustChangePassword: false), openAdmin: state.openAdmin, someoneLeft: state.someoneLeft);
       return null;
     } catch (e, st) {
       reportError(e, st);
@@ -72,8 +85,13 @@ class SessionViewModel extends Notifier<SessionState> {
   }
 
   Future<void> signOut() async {
-    await ref.read(authRepositoryProvider).signOut();
-    if (ref.mounted) state = const SessionState();
+    final told = ref.read(authRepositoryProvider).signOut();
+    _leave(); // at once, also when the server can't be reached
+    try {
+      await told;
+    } catch (e, st) {
+      reportError(e, st);
+    }
   }
 
   String _message(Object e) {
