@@ -8,11 +8,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nj_ui_studio/app.dart';
 import 'package:nj_ui_studio/core/config/app_config.dart';
+import 'package:nj_ui_studio/core/config/dev_accounts.dart';
 import 'package:nj_ui_studio/core/di/providers.dart';
 import 'package:nj_ui_studio/core/network/token_store.dart';
 import 'package:nj_ui_studio/core/router/app_router.dart';
 import 'package:nj_ui_studio/core/storage/tab_storage.dart';
 import 'package:nj_ui_studio/data/models/models.dart';
+import 'package:nj_ui_studio/data/sources/key_value_store.dart';
+import 'package:nj_ui_studio/data/sources/local_admin_store.dart';
 import 'package:nj_ui_studio/features/ai_model/view_model/ai_model_view_model.dart';
 import 'package:nj_ui_studio/features/auth/view_model/session_view_model.dart';
 import 'package:nj_ui_studio/features/chat/view_model/chats_view_model.dart';
@@ -27,6 +30,7 @@ class FakeServer {
   bool offline = false; // nothing answers
   bool chatsBroken = false;
   bool refuseRefresh = false;
+  int seconds = 3600; // how long a sign-in lasts
   String? expired; // this access token is no longer good
   Completer<void>? holdChats; // the chat list waits for this
 
@@ -42,7 +46,7 @@ class FakeServer {
     log.add('${r.method} $p $who');
     if (p == '/api/auth/login') {
       final n = (jsonDecode(r.body) as Map)['email'].toString().split('@').first;
-      return _json({'access': n, 'refresh': 'r-$n', 'user': _person(n)});
+      return _json({'access': n, 'refresh': 'r-$n', 'expires_in': seconds, 'user': _person(n)});
     }
     if (p == '/api/auth/logout') return http.Response('', 204);
     if (p == '/api/auth/refresh') {
@@ -260,6 +264,42 @@ void main() {
     addTearDown(flaky.dispose);
     await expectLater(flaky.read(authRepositoryProvider).myUsage(), throwsA(anything));
     expect(TokenStore(tab).refresh, 'r-cat');
+  });
+
+  group('after the hour', () {
+    testWidgets('everyone is signed out by itself, also after a page refresh', (t) async {
+      server.seconds = 3600;
+      final first = open(server, tab);
+      await signIn(first, 'cat');
+      expect(session(first).ends!.difference(DateTime.now()).inMinutes, inInclusiveRange(59, 60));
+
+      // The page is refreshed when 1 second is left.
+      tab.write('nj_canvas_ends', '${DateTime.now().add(const Duration(seconds: 1)).millisecondsSinceEpoch}');
+      final c = open(server, tab);
+      await t.pumpWidget(UncontrolledProviderScope(container: c, child: const StudioApp()));
+      await t.pump(const Duration(milliseconds: 500));
+      expect(session(c).signedIn, isTrue);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1100)));
+      await t.pump(const Duration(seconds: 20));
+      await t.pump(const Duration(seconds: 1));
+      expect(session(c).signedIn, isFalse);
+      expect(session(c).error, 'Your session has ended. Sign in again.');
+      expect(TokenStore(tab).refresh, isNull);
+      expect(server.log, contains('POST /api/auth/logout cat'));
+      expect(c.read(routerProvider).routerDelegate.currentConfiguration.uri.path, '/login');
+    });
+
+    test('the local demo ends too', () async {
+      final kv = MemoryStore();
+      var now = DateTime(2026, 12, 29, 10);
+      LocalAdminStore store() => LocalAdminStore(kv, seed: const DevAccounts(adminPassword: 'Test-Admin-Pass1!', userPassword: 'Test-User-Pass1!'), now: () => now);
+      await store().signIn(email: 'catdeo@gmail.com', password: 'Test-User-Pass1!', asAdmin: false);
+      now = now.add(const Duration(minutes: 59));
+      expect(await store().currentUser(), isNotNull);
+      expect(await store().sessionEnds(), DateTime(2026, 12, 29, 11));
+      now = now.add(const Duration(minutes: 1));
+      expect(await store().currentUser(), isNull);
+    });
   });
 
   testWidgets('Back never opens the previous person’s chat', (t) async {

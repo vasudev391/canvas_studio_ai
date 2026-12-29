@@ -9,7 +9,6 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
-import '../../projects/view_model/projects_view_model.dart';
 import '../../workspace/view_model/workspace_view_model.dart';
 import '../view_model/settings_view_model.dart';
 
@@ -24,8 +23,6 @@ class SettingsView extends ConsumerWidget {
     final s = ref.watch(settingsViewModelProvider);
     final vm = ref.read(settingsViewModelProvider.notifier);
     final preview = ref.watch(previewSettingsProvider);
-    final projects = ref.watch(projectsViewModelProvider).value ?? const [];
-    final active = ref.watch(activeProjectProvider);
     final config = ref.watch(appConfigProvider);
     final llm = ref.watch(activeLlmProvider);
     final llmCount = ref.watch(aiModelsViewModelProvider).value?.providers.length ?? 0;
@@ -137,17 +134,6 @@ class SettingsView extends ConsumerWidget {
     final generation = Panel(
       title: 'Generation',
       child: Column(children: [
-        row(
-          'Default reference project',
-          DropdownButton<String>(
-            value: active?.id,
-            isDense: true,
-            underline: const SizedBox.shrink(),
-            dropdownColor: c.bg2,
-            items: [for (final p in projects) DropdownMenuItem(value: p.id, child: Text(p.name, style: mono(context, color: c.text)))],
-            onChanged: (id) => id == null ? null : ref.read(activeProjectIdProvider.notifier).set(id),
-          ),
-        ),
         row(
           'Default preview',
           DropdownButton<PreviewDevice>(

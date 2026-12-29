@@ -348,6 +348,35 @@ class PageHeading extends StatelessWidget {
   }
 }
 
+/// A scrollbar that is always visible and can be pulled. [builder] must give
+/// the controller to its scroll view: a Scrollbar without one moves nothing.
+class ScrollArea extends StatefulWidget {
+  const ScrollArea({super.key, required this.builder});
+  final Widget Function(ScrollController controller) builder;
+  @override
+  State<ScrollArea> createState() => _ScrollAreaState();
+}
+
+class _ScrollAreaState extends State<ScrollArea> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+        controller: _controller,
+        thumbVisibility: true,
+        interactive: true,
+        thickness: 10,
+        // Without this, computers add a second scrollbar on top.
+        child: ScrollConfiguration(behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false), child: widget.builder(_controller)),
+      );
+}
+
 /// Scrollable page body with a max width, padding that shrinks on phones.
 class PageBody extends StatelessWidget {
   const PageBody({super.key, required this.children, this.maxWidth = 1240});
@@ -357,8 +386,9 @@ class PageBody extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, box) {
       final pad = box.maxWidth < Breakpoints.phone ? 16.0 : 40.0;
-      return Scrollbar(
-        child: SingleChildScrollView(
+      return ScrollArea(
+        builder: (controller) => SingleChildScrollView(
+          controller: controller,
           padding: EdgeInsets.fromLTRB(pad, pad * 0.8, pad, pad),
           child: Align(
             alignment: Alignment.topCenter,

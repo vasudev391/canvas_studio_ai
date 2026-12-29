@@ -96,7 +96,8 @@ def create_style(body: StyleIn, request: Request, user: User = Depends(current_u
         if p is None or p.owner_id != user.id or p.deleted_at is not None:
             raise HTTPException(404, "That project wasn't found.")
         row = session.get(DesignProfileRow, p.id)
-        profile = dict(row.profile_json) if row else {}
+        # Colleagues get the look, not where the code is.
+        profile = {k: v for k, v in (row.profile_json if row else {}).items() if not k.startswith("git_")}
     s = Style(owner_id=user.id, name=body.name.strip(), description=body.description.strip(), source_project_id=body.source_project_id, profile_json=profile, visibility=body.visibility)
     session.add(s)
     session.flush()

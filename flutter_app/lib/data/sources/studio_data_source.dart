@@ -14,6 +14,9 @@ abstract interface class StudioDataSource {
   // Auth
   Future<UserProfile?> restoreSession();
 
+  /// When this sign-in ends by itself.
+  Future<DateTime?> sessionEnds();
+
   /// [asAdmin]: the Admin login tab — refused for accounts that aren't admins.
   Future<(UserProfile, String token)> signIn({required String email, required String password, required bool asAdmin});
   Future<void> signOut();
@@ -27,6 +30,8 @@ abstract interface class StudioDataSource {
   /// Saves what was read from a project folder: a new project, or the newest
   /// design of project [id]. "Don't reuse" choices stay.
   Future<ReferenceProject> saveProject({String? id, required String name, required ProjectScan scan});
+  /// The Dart files of a Git repository. Only the server can copy one.
+  Future<({String name, List<ProjectFile> files})> cloneProject({required String url, required String branch, required String token});
   Future<DesignProfile> designProfile(String projectId);
   Future<void> setWidgetReuse(String projectId, String widget, bool reuse);
   Future<void> deleteProject(String id);

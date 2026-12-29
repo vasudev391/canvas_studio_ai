@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import jwt
 from fastapi import HTTPException
@@ -24,9 +24,10 @@ STATUS_MESSAGES = {
 }
 
 
-def access_token(user: User, settings: Settings) -> str:
+def access_token(user: User, settings: Settings, ends: datetime) -> str:
+    """Short-lived, and never longer than the sign-in itself."""
     now = utcnow()
-    claims = {"sub": user.id, "role": user.role, "type": "access", "iat": now, "exp": now + timedelta(minutes=settings.access_minutes)}
+    claims = {"sub": user.id, "role": user.role, "type": "access", "iat": now, "exp": min(now + timedelta(minutes=settings.access_minutes), ends)}
     return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
@@ -41,18 +42,21 @@ def decode_access(token: str, settings: Settings) -> str:
     return claims["sub"]
 
 
-def issue_refresh(session: Session, user: User, settings: Settings, ip: str = "", agent: str = "") -> str:
+def issue_refresh(session: Session, user: User, settings: Settings, ip: str = "", agent: str = "", ends: datetime | None = None) -> tuple[str, datetime]:
+    """[ends]: when the sign-in that is being refreshed ends. None = a new sign-in."""
     raw = new_token()
+    limit = utcnow() + timedelta(minutes=settings.session_minutes)
+    ends = min(ends, limit) if ends else limit
     session.add(
         RefreshToken(
             user_id=user.id,
             token_hash=sha256(raw),
-            expires_at=utcnow() + timedelta(days=settings.refresh_days),
+            expires_at=ends,
             ip=ip[:64],
             user_agent=agent[:255],
         )
     )
-    return raw
+    return raw, ends
 
 
 def revoke_all(session: Session, user_id: str) -> None:
@@ -68,7 +72,7 @@ def status_error(user: User) -> HTTPException | None:
     return HTTPException(403, msg) if msg else None
 
 
-def login(session: Session, settings: Settings, email: str, password: str, as_admin: bool, ip: str = "", agent: str = "") -> tuple[User, str, str]:
+def login(session: Session, settings: Settings, email: str, password: str, as_admin: bool, ip: str = "", agent: str = "") -> tuple[User, str, str, datetime]:
     email = normalize_email(email)
     user = session.scalar(select(User).where(User.email == email))
     now = utcnow()
@@ -98,13 +102,13 @@ def login(session: Session, settings: Settings, email: str, password: str, as_ad
 
     user.last_login_at = now
     user.last_active_at = now
-    refresh = issue_refresh(session, user, settings, ip, agent)
+    refresh, ends = issue_refresh(session, user, settings, ip, agent)
     session.add(LoginEvent(user_id=user.id, email_tried=email, success=True, reason="admin" if as_admin else "user", ip=ip[:64], user_agent=agent[:255]))
     session.commit()
-    return user, access_token(user, settings), refresh
+    return user, access_token(user, settings, ends), refresh, ends
 
 
-def refresh(session: Session, settings: Settings, raw: str) -> tuple[User, str, str]:
+def refresh(session: Session, settings: Settings, raw: str) -> tuple[User, str, str, datetime]:
     row = session.scalar(select(RefreshToken).where(RefreshToken.token_hash == sha256(raw)))
     expired = HTTPException(401, "Your session has expired. Please sign in again.")
     if row is None or row.revoked_at is not None or as_utc(row.expires_at) <= utcnow():
@@ -113,9 +117,9 @@ def refresh(session: Session, settings: Settings, raw: str) -> tuple[User, str, 
     if user is None or status_error(user) is not None:
         raise expired
     row.revoked_at = utcnow()  # rotate
-    new_raw = issue_refresh(session, user, settings, row.ip, row.user_agent)
+    new_raw, ends = issue_refresh(session, user, settings, row.ip, row.user_agent, as_utc(row.expires_at))
     session.commit()
-    return user, access_token(user, settings), new_raw
+    return user, access_token(user, settings, ends), new_raw, ends
 
 
 def logout(session: Session, raw: str) -> None:

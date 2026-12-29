@@ -15,9 +15,9 @@ from app.db import utcnow
 from app.deps import current_user, get_session, get_settings
 from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, Revision, Style, User
 from app.routers.llm import get_provider
-from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, WidgetPatch
+from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, WidgetPatch
 from app.serializers import chat_json, project_json, revision_json
-from app.services import intake, limits
+from app.services import git_source, intake, limits
 from app.services.llm_client import CUT_OFF, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, CutOff, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
@@ -455,6 +455,13 @@ def create_project(body: ProjectIn, user: User = Depends(current_user), session:
     session.add(DesignProfileRow(project_id=p.id, profile_json=profile, scanned_files=int(profile.get("scanned_files", len(body.files)))))
     session.commit()
     return project_json(p)
+
+
+@router.post("/projects/clone")
+def clone_project(body: CloneIn, user: User = Depends(current_user)):
+    """The Dart files of a Git repository. The app reads the design from them; no code is kept here."""
+    name, files = git_source.read(body.url, body.branch, body.token)
+    return {"name": name, "files": files}
 
 
 @router.get("/projects/{project_id}/profile")

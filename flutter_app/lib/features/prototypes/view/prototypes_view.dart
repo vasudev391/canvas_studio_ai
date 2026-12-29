@@ -36,7 +36,10 @@ class PrototypesView extends ConsumerWidget {
                   const SizedBox(height: 10),
                   Text('No screens yet. Generate one from a new chat.', style: TextStyle(color: c.text3)),
                   const SizedBox(height: 12),
-                  StudioButton(label: 'New chat', kind: BtnKind.primary, onPressed: () => context.go(Routes.newChat)),
+                  StudioButton(label: 'New chat', kind: BtnKind.primary, onPressed: () {
+                    clearReference(ref);
+                    context.go(Routes.newChat);
+                  }),
                 ]),
               )
             : GridView.builder(

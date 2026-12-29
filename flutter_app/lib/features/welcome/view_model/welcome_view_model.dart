@@ -42,6 +42,9 @@ class WelcomeViewModel extends Notifier<WelcomeState> {
       if (ref.mounted) state = state.copyWith(starting: false);
       rethrow;
     }
+    // The choice belongs to this chat; the next new chat starts without one.
+    ref.read(activeProjectIdProvider.notifier).clear();
+    ref.read(activeStyleIdProvider.notifier).clear();
     final ws = ref.read(workspaceViewModelProvider(chat.id).notifier)..addAttachments(files);
     ws.send(prompt); // fire and forget: the workspace shows progress
     if (ref.mounted) state = const WelcomeState();

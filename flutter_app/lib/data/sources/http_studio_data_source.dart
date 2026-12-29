@@ -31,13 +31,23 @@ class HttpStudioDataSource implements StudioDataSource {
   @override
   Future<UserProfile?> restoreSession() async {
     if (_tokens.token == null && _tokens.refresh == null) return null;
+    // No end = saved by an older version, which kept people signed in for days.
+    if (!(_tokens.ends?.isAfter(DateTime.now()) ?? false)) {
+      _tokens.clear();
+      throw const ApiException('Your session has ended. Sign in again.', statusCode: 401);
+    }
     return UserProfile.fromJson(await _api.get('/api/me') as Map<String, dynamic>);
   }
 
   @override
+  Future<DateTime?> sessionEnds() async => _tokens.ends;
+
+  @override
   Future<(UserProfile, String)> signIn({required String email, required String password, required bool asAdmin}) async {
     final body = await _api.post('/api/auth/login', body: {'email': email, 'password': password, 'as_admin': asAdmin}) as Map<String, dynamic>;
-    _tokens.refresh = body['refresh'] as String?;
+    _tokens
+      ..refresh = body['refresh'] as String?
+      ..endsIn(body['expires_in'] as int?);
     return (UserProfile.fromJson(body['user'] as Map<String, dynamic>), body['access'] as String);
   }
 
@@ -54,7 +64,8 @@ class HttpStudioDataSource implements StudioDataSource {
     final body = await _api.post('/api/auth/change-password', body: {'current': current, 'new': next}) as Map<String, dynamic>;
     _tokens
       ..token = body['access'] as String?
-      ..refresh = body['refresh'] as String?;
+      ..refresh = body['refresh'] as String?
+      ..endsIn(body['expires_in'] as int?);
   }
 
   @override
@@ -70,6 +81,12 @@ class HttpStudioDataSource implements StudioDataSource {
     final body = {'profile': scan.profile.toJson(), 'state_management': scan.stateManagement};
     return ReferenceProject.fromJson(
         (id == null ? await _api.post('/api/projects', body: {'name': name, ...body}) : await _api.put('/api/projects/$id/profile', body: body)) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<({String name, List<ProjectFile> files})> cloneProject({required String url, required String branch, required String token}) async {
+    final j = await _api.post('/api/projects/clone', body: {'url': url, 'branch': branch, 'token': token}, timeout: const Duration(minutes: 5)) as Map<String, dynamic>;
+    return (name: j['name'] as String, files: [for (final f in _list(j, 'files')) (path: f['path'] as String, text: f['text'] as String)]);
   }
 
   @override

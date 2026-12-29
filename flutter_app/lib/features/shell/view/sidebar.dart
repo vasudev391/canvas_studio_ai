@@ -47,7 +47,10 @@ class _SidebarState extends ConsumerState<Sidebar> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            StudioButton(label: 'New chat', icon: Icons.add, kind: BtnKind.danger, expand: true, onPressed: () => _go(Routes.newChat)),
+            StudioButton(label: 'New chat', icon: Icons.add, kind: BtnKind.danger, expand: true, onPressed: () {
+              clearReference(ref);
+              _go(Routes.newChat);
+            }),
             const SizedBox(height: 12),
             TextField(
               onChanged: (v) => setState(() => query = v),

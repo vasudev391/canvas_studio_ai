@@ -1,8 +1,11 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.db import utcnow
 from app.deps import client_ip, current_user, get_session, get_settings
 from app.models import EmailOutbox, User
 from app.schemas.auth import ChangePasswordIn, LoginIn, RefreshIn, SignupIn, TokensOut, UserOut
@@ -12,16 +15,16 @@ from app.services.security import check_password_rule, hash_password, normalize_
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-def _tokens(user: User, access: str, refresh: str) -> TokensOut:
-    return TokensOut(access=access, refresh=refresh, user=UserOut.model_validate(user))
+def _tokens(user: User, access: str, refresh: str, ends: datetime) -> TokensOut:
+    return TokensOut(access=access, refresh=refresh, expires_in=max(0, int((ends - utcnow()).total_seconds())), user=UserOut.model_validate(user))
 
 
 @router.post("/login", response_model=TokensOut)
 def login(body: LoginIn, request: Request, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
-    user, access, refresh = auth.login(
+    tokens = auth.login(
         session, settings, body.email, body.password, body.as_admin, client_ip(request), request.headers.get("user-agent", "")
     )
-    return _tokens(user, access, refresh)
+    return _tokens(*tokens)
 
 
 @router.post("/refresh", response_model=TokensOut)
@@ -47,9 +50,9 @@ def change_password(
     user.password_hash = hash_password(body.new)
     user.must_change_password = False
     auth.revoke_all(session, user.id)  # signs out every other session
-    refresh = auth.issue_refresh(session, user, settings, client_ip(request), request.headers.get("user-agent", ""))
+    refresh, ends = auth.issue_refresh(session, user, settings, client_ip(request), request.headers.get("user-agent", ""))
     session.commit()
-    return _tokens(user, auth.access_token(user, settings), refresh)
+    return _tokens(user, auth.access_token(user, settings, ends), refresh, ends)
 
 
 @router.post("/signup", status_code=202)

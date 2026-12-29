@@ -21,18 +21,34 @@ class ProjectsViewModel extends AsyncNotifier<List<ReferenceProject>> {
   Future<ReferenceProject?> connect() async {
     final folder = await _folders.pick();
     if (folder == null) return null;
-    final scan = await _scan(folder);
+    return _add(await _scan(folder), folder);
+  }
+
+  /// The same for a Git repository, which the Studio server copies for us.
+  Future<ReferenceProject?> connectGit({required String url, String branch = '', String token = ''}) async => _add(await _clone(url.trim(), branch.trim(), token.trim()));
+
+  Future<ProjectScan> _clone(String url, String branch, String token) async {
+    final (:name, :files) = await ref.read(projectRepositoryProvider).clone(url: url, branch: branch, token: token);
+    final wanted = ProjectScanner.wanted([for (final f in files) f.path]).toSet();
+    final scan = await _scan(PickedFolder(name: name, files: [for (final f in files) if (wanted.contains(f.path)) f]));
+    return scan.fromGit(url, branch); // so Refresh knows where to look
+  }
+
+  Future<ReferenceProject?> _add(ProjectScan scan, [PickedFolder? folder]) async {
     if (!ref.mounted) return null; // signed out meanwhile
     await future; // the list must be here first, or it would show this one twice
     if (!ref.mounted) return null;
     final p = await ref.read(projectRepositoryProvider).save(name: scan.name, scan: scan);
-    await _folders.remember(p.id, folder);
+    if (folder != null) await _folders.remember(p.id, folder);
     if (ref.mounted) state = AsyncData([...?state.value, p]);
     return p;
   }
 
-  /// Reads the project's folder again; asks for it when it isn't kept.
-  Future<ReferenceProject?> refresh(String id) async {
+  /// Reads the project's folder again, and asks for it when it isn't kept.
+  /// A project from Git is copied again; [token] is for a private one.
+  Future<ReferenceProject?> refresh(String id, {String token = ''}) async {
+    final old = await ref.read(projectRepositoryProvider).designProfile(id);
+    if (old.gitUrl.isNotEmpty) return _replace(id, await _clone(old.gitUrl, old.gitBranch, token.trim()));
     PickedFolder? folder;
     try {
       folder = await _folders.again(id);
@@ -48,12 +64,16 @@ class ProjectsViewModel extends AsyncNotifier<List<ReferenceProject>> {
     final project = (await future).where((p) => p.id == id).firstOrNull;
     // A folder chosen by hand can be the wrong one. A project saved without a
     // design has nothing to lose, so there any folder is fine.
-    if (!kept && project != null && project.name != scan.name && !(await ref.read(projectRepositoryProvider).designProfile(id)).isEmpty) {
+    if (!kept && project != null && project.name != scan.name && !old.isEmpty) {
       throw FolderException('That folder is ${scan.name}, not ${project.name}. To use it too, add it as a new project.');
     }
+    return _replace(id, scan, folder);
+  }
+
+  Future<ReferenceProject?> _replace(String id, ProjectScan scan, [PickedFolder? folder]) async {
     if (!ref.mounted) return null;
     final p = await ref.read(projectRepositoryProvider).save(id: id, name: scan.name, scan: scan);
-    await _folders.remember(id, folder);
+    if (folder != null) await _folders.remember(id, folder);
     if (ref.mounted) {
       state = AsyncData([for (final x in state.value ?? const <ReferenceProject>[]) x.id == id ? p : x]);
       ref.invalidate(analysisViewModelProvider(id));
@@ -105,6 +125,12 @@ class ActiveStyleViewModel extends Notifier<String?> {
 }
 
 final activeStyleIdProvider = NotifierProvider<ActiveStyleViewModel, String?>(ActiveStyleViewModel.new);
+
+/// A new chat starts clean: what was chosen for an earlier one is forgotten.
+void clearReference(WidgetRef ref) {
+  ref.read(activeProjectIdProvider.notifier).clear();
+  ref.read(activeStyleIdProvider.notifier).clear();
+}
 
 final activeProjectProvider = Provider<ReferenceProject?>((ref) {
   final id = ref.watch(activeProjectIdProvider);

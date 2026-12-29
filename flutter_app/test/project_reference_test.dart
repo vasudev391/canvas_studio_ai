@@ -10,7 +10,9 @@ import 'package:nj_ui_studio/app.dart';
 import 'package:nj_ui_studio/core/config/app_config.dart';
 import 'package:nj_ui_studio/core/config/dev_accounts.dart';
 import 'package:nj_ui_studio/core/di/providers.dart';
+import 'package:nj_ui_studio/core/network/api_client.dart';
 import 'package:nj_ui_studio/core/network/token_store.dart';
+import 'package:nj_ui_studio/core/widgets/common.dart';
 import 'package:nj_ui_studio/core/router/app_router.dart';
 import 'package:nj_ui_studio/core/router/routes.dart';
 import 'package:nj_ui_studio/core/storage/tab_storage.dart';
@@ -23,6 +25,7 @@ import 'package:nj_ui_studio/features/auth/view_model/session_view_model.dart';
 import 'package:nj_ui_studio/features/chat/view_model/chats_view_model.dart';
 import 'package:nj_ui_studio/features/projects/view/reference_picker.dart';
 import 'package:nj_ui_studio/features/projects/view_model/projects_view_model.dart';
+import 'package:nj_ui_studio/features/welcome/view_model/welcome_view_model.dart';
 import 'package:nj_ui_studio/features/workspace/view_model/workspace_view_model.dart';
 import 'package:nj_ui_studio/services/llm_client.dart';
 import 'package:nj_ui_studio/services/project_folder.dart';
@@ -268,6 +271,56 @@ void main() {
       expect(find.text('Other chat'), findsWidgets);
     });
 
+    testWidgets('a project with hundreds of screens keeps the page short', (tester) async {
+      await start(tester);
+      late ReferenceProject big;
+      await tester.runAsync(() async {
+        (c.read(projectFoldersProvider) as FakeFolders).chosen = folder('Big_App', '$colours\n${[for (var i = 0; i < 300; i++) 'class S${i}Screen extends StatelessWidget {}'].join('\n')}');
+        big = (await c.read(projectsViewModelProvider.notifier).connect())!;
+      });
+      await go(tester, Routes.analysis(big.id));
+      expect(find.textContaining('Common widgets  300'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Architecture')).dy, lessThan(1500));
+      expect(find.text('S99Screen'), findsNothing); // further down in its own list
+      await tester.scrollUntilVisible(find.text('S99Screen'), 400, scrollable: find.descendant(of: find.byKey(const Key('widget list')), matching: find.byType(Scrollable)));
+      expect(find.text('S99Screen'), findsOneWidget);
+    });
+
+    testWidgets('a project can be removed from its own page', (tester) async {
+      await start(tester);
+      await go(tester, Routes.analysis(demo.id));
+      await tester.tap(find.text('Remove'));
+      await settle(tester);
+      expect(find.text('Remove Demo_App?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect(c.read(projectsViewModelProvider).value, hasLength(2));
+
+      await tester.tap(find.text('Remove'));
+      await settle(tester);
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Remove').last);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await settle(tester);
+      expect(at(), Routes.projects);
+      expect(c.read(projectsViewModelProvider).value!.map((p) => p.name), ['Plain_App']);
+    });
+
+    testWidgets('New chat starts without a project', (tester) async {
+      await start(tester);
+      c.read(activeProjectIdProvider.notifier).set(demo.id);
+      await go(tester, Routes.chat(chat.id));
+      await tester.tap(find.text('New chat').first);
+      await settle(tester);
+      expect((at(), c.read(activeProjectIdProvider)), (Routes.newChat, null));
+      // Also when New chat is open already.
+      c.read(activeProjectIdProvider.notifier).set(demo.id);
+      await tester.tap(find.widgetWithText(StudioButton, 'New chat').first);
+      await settle(tester);
+      expect(c.read(activeProjectIdProvider), isNull);
+    });
+
     testWidgets('the button waits while the AI is working', (tester) async {
       await start(tester);
       await go(tester, Routes.chat(chat.id));
@@ -288,6 +341,99 @@ void main() {
       });
       await settle(tester);
       expect(button().enabled, isTrue);
+    });
+  });
+
+  test('the project goes with the chat it was chosen for, not with the next one', () async {
+    final c = open(MemoryStore(), folders: FakeFolders()..chosen = folder('demo_app'));
+    await signIn(c);
+    final p = (await c.read(projectsViewModelProvider.notifier).connect())!;
+    c.read(activeProjectIdProvider.notifier).set(p.id);
+    final id = await c.read(welcomeViewModelProvider.notifier).start('Loan screen');
+    expect(c.read(chatByIdProvider(id!))!.projectId, p.id);
+    expect(c.read(activeProjectIdProvider), isNull);
+  });
+
+  group('from Git', () {
+    late List<Map<String, dynamic>> asked;
+    late Map<String, dynamic>? saved;
+    late bool private;
+
+    Future<ProviderContainer> online() async {
+      asked = [];
+      saved = null;
+      private = false;
+      final server = MockClient((r) async {
+        http.Response ok(Object b, [int status = 200]) => http.Response(jsonEncode(b), status, headers: {'content-type': 'application/json'});
+        final p = r.url.path;
+        final body = r.body.isEmpty ? const <String, dynamic>{} : jsonDecode(r.body) as Map<String, dynamic>;
+        if (p == '/api/auth/login') return ok({'access': 'a', 'refresh': 'r', 'user': {'id': 'u', 'name': 'U', 'email': 'u@example.com', 'role': 'user', 'status': 'active'}});
+        if (p == '/api/projects/clone') {
+          asked.add(body);
+          if (private && body['token'] != 'good') return ok({'detail': 'That repository is private.'}, 403);
+          return ok({'name': 'app', 'files': [{'path': 'pubspec.yaml', 'text': 'name: demo_app'}, {'path': 'lib/c.dart', 'text': colours}]});
+        }
+        if (p.endsWith('/profile') && r.method == 'GET') return ok(saved!['profile'] as Object);
+        if (p.startsWith('/api/projects') && r.method != 'GET') {
+          saved = body;
+          return ok({'id': 'p1', 'name': 'demo_app', 'widget_count': 0});
+        }
+        return ok({'projects': [], 'chats': [], 'styles': [], 'providers': []});
+      });
+      final c = ProviderContainer(overrides: [
+        appConfigProvider.overrideWithValue(const AppConfig(apiBaseUrl: 'http://s', localMode: false)),
+        httpClientProvider.overrideWithValue(server),
+        tokenStoreProvider.overrideWithValue(TokenStore(MemoryTabStorage())),
+        projectFoldersProvider.overrideWithValue(FakeFolders()),
+      ]);
+      addTearDown(c.dispose);
+      await c.read(sessionViewModelProvider.notifier).signIn(email: 'u@example.com', password: 'x', asAdmin: false);
+      return c;
+    }
+
+    test('adds the project and remembers its address, never the token', () async {
+      final c = await online();
+      final p = await c.read(projectsViewModelProvider.notifier).connectGit(url: ' https://git.example.com/app.git ', branch: 'main', token: 'good');
+      expect(p!.name, 'demo_app');
+      expect(asked.single, {'url': 'https://git.example.com/app.git', 'branch': 'main', 'token': 'good'});
+      final profile = saved!['profile'] as Map<String, dynamic>;
+      expect((profile['git_url'], profile['git_branch'], (profile['colors'] as List).length), ('https://git.example.com/app.git', 'main', 1));
+      expect(jsonEncode(saved), isNot(contains('good')));
+      expect(c.read(projectsViewModelProvider).value, hasLength(1));
+    });
+
+    test('Refresh reads the same repository and branch again', () async {
+      final c = await online();
+      final vm = c.read(projectsViewModelProvider.notifier);
+      await vm.connectGit(url: 'https://git.example.com/app.git', branch: 'main', token: '');
+      private = true;
+      await expectLater(vm.refresh('p1'), throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)));
+      await vm.refresh('p1', token: 'good');
+      expect(asked.last, {'url': 'https://git.example.com/app.git', 'branch': 'main', 'token': 'good'});
+      expect((saved!['profile'] as Map)['git_url'], 'https://git.example.com/app.git'); // still there for next time
+    });
+
+    testWidgets('the window asks for the address, and for a token when it is needed', (tester) async {
+      tester.view.physicalSize = const Size(1440, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final c = (await tester.runAsync(online))!;
+      await tester.pumpWidget(UncontrolledProviderScope(container: c, child: const StudioApp()));
+      await settle(tester);
+      c.read(routerProvider).go(Routes.projects);
+      await settle(tester);
+      private = true;
+      await tester.tap(find.text('Add from Git'));
+      await settle(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Repository address'), 'https://git.example.com/app.git');
+      await tester.tap(find.widgetWithText(StudioButton, 'Add project'));
+      await settle(tester);
+      expect(find.text('That repository is private.'), findsOneWidget); // the window stays open
+      await tester.enterText(find.widgetWithText(TextField, 'Access token (only for a private repository)'), 'good');
+      await tester.tap(find.widgetWithText(StudioButton, 'Add project'));
+      await settle(tester);
+      expect(find.text('That repository is private.'), findsNothing);
+      expect(c.read(routerProvider).routerDelegate.currentConfiguration.uri.path, Routes.analysis('p1'));
     });
   });
 

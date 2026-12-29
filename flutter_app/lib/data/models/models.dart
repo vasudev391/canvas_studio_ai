@@ -252,6 +252,8 @@ class DesignProfile {
     required this.scannedFiles,
     this.modules = const [],
     this.missingModules = const [],
+    this.gitUrl = '',
+    this.gitBranch = '',
   });
   final List<ColorToken> colors;
   final List<TypeToken> type;
@@ -265,13 +267,15 @@ class DesignProfile {
   final int scannedFiles;
   final List<String> modules;
   final List<String> missingModules; // used by the project, outside its folder
+  final String gitUrl; // '' = read from a folder
+  final String gitBranch;
 
   /// Nothing the AI could follow.
   bool get isEmpty => colors.isEmpty && type.isEmpty && widgets.isEmpty;
 
   static const empty = DesignProfile(colors: [], type: [], spacing: [], radii: [], fontFamily: '', folders: '', conventions: {}, hardCodedColours: 0, widgets: [], scannedFiles: 0);
 
-  DesignProfile copyWith({List<CommonWidget>? widgets}) => DesignProfile(
+  DesignProfile copyWith({List<CommonWidget>? widgets, String? gitUrl, String? gitBranch}) => DesignProfile(
         colors: colors,
         type: type,
         spacing: spacing,
@@ -284,6 +288,8 @@ class DesignProfile {
         scannedFiles: scannedFiles,
         modules: modules,
         missingModules: missingModules,
+        gitUrl: gitUrl ?? this.gitUrl,
+        gitBranch: gitBranch ?? this.gitBranch,
       );
 
   /// The design to follow, for the plan and the build ('' = nothing to
@@ -319,6 +325,8 @@ class DesignProfile {
         'scanned_files': scannedFiles,
         'modules': modules,
         'missing_modules': missingModules,
+        if (gitUrl.isNotEmpty) 'git_url': gitUrl,
+        if (gitUrl.isNotEmpty) 'git_branch': gitBranch,
       };
 
   factory DesignProfile.fromJson(Map<String, dynamic> j) => DesignProfile(
@@ -334,6 +342,8 @@ class DesignProfile {
         scannedFiles: (j['scanned_files'] as num?)?.toInt() ?? 0,
         modules: _strings(j['modules']),
         missingModules: _strings(j['missing_modules']),
+        gitUrl: j['git_url'] as String? ?? '',
+        gitBranch: j['git_branch'] as String? ?? '',
       );
 }
 

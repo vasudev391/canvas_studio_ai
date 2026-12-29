@@ -11,6 +11,8 @@ class ProjectScan {
   final String name;
   final String stateManagement;
   final DesignProfile profile;
+
+  ProjectScan fromGit(String url, String branch) => ProjectScan(name: name, stateManagement: stateManagement, profile: profile.copyWith(gitUrl: url, gitBranch: branch));
 }
 
 /// Reads a Flutter project's own Dart files (theme, colours, widgets) and

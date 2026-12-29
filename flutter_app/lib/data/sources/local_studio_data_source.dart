@@ -68,6 +68,9 @@ class LocalStudioDataSource implements StudioDataSource {
   Future<UserProfile?> restoreSession() => accounts.currentUser();
 
   @override
+  Future<DateTime?> sessionEnds() => accounts.sessionEnds();
+
+  @override
   Future<(UserProfile, String)> signIn({required String email, required String password, required bool asAdmin}) async =>
       (await accounts.signIn(email: email, password: password, asAdmin: asAdmin), 'local');
 
@@ -118,6 +121,10 @@ class LocalStudioDataSource implements StudioDataSource {
     await _writeList(_kProjects, old == null ? [...list, json] : [for (final j in list) j['id'] == id ? json : j]);
     return project;
   }
+
+  @override
+  Future<({String name, List<ProjectFile> files})> cloneProject({required String url, required String branch, required String token}) async =>
+      throw const ApiException('Adding a project from Git needs the Studio server. Choose its folder instead.');
 
   @override
   Future<DesignProfile> designProfile(String projectId) async {

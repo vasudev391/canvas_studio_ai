@@ -12,12 +12,46 @@ import '../../../data/models/models.dart';
 import '../../../services/project_folder.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../view_model/projects_view_model.dart';
+import 'git_dialog.dart';
 import 'reference_picker.dart';
 
-/// Reads a project's folder again and says what happened.
+/// Asks first, then removes the project. Returns whether it is gone.
+Future<bool> removeProject(BuildContext context, WidgetRef ref, ReferenceProject p) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('Remove ${p.name}?'),
+      content: const Text('Its saved design is deleted. Your code and the chats made with it stay.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return false;
+  try {
+    await ref.read(projectsViewModelProvider.notifier).delete(p.id);
+    if (context.mounted) showStudioSnack(context, '${p.name} was removed');
+    return true;
+  } catch (e, st) {
+    reportError(e, st);
+    if (context.mounted) showStudioSnack(context, e is ApiException ? e.message : '$e');
+    return false;
+  }
+}
+
+/// Reads a project's folder or Git repository again and says what happened.
 Future<void> refreshProject(BuildContext context, WidgetRef ref, String id) async {
   try {
-    final p = await ref.read(projectsViewModelProvider.notifier).refresh(id);
+    ReferenceProject? p;
+    try {
+      p = await ref.read(projectsViewModelProvider.notifier).refresh(id);
+    } on ApiException catch (e) {
+      if (e.statusCode != 403 || !context.mounted) rethrow;
+      final token = await askForToken(context); // a private repository; tokens are not kept
+      if (token == null || !context.mounted) return;
+      p = await ref.read(projectsViewModelProvider.notifier).refresh(id, token: token);
+    }
     if (p != null && context.mounted) showStudioSnack(context, '${p.name} is up to date: ${p.widgetCount} widgets found');
   } catch (e, st) {
     if (e is! FolderException) reportError(e, st);
@@ -37,13 +71,16 @@ class ProjectsView extends ConsumerStatefulWidget {
 class _ProjectsViewState extends ConsumerState<ProjectsView> {
   bool busy = false;
 
+  void _added(ReferenceProject? p) {
+    if (p == null || !mounted) return;
+    showStudioSnack(context, 'Added ${p.name}: ${p.widgetCount} widgets found');
+    context.go(Routes.analysis(p.id, chatId: widget.chatId));
+  }
+
   Future<void> _connect() async {
     setState(() => busy = true);
     try {
-      final p = await ref.read(projectsViewModelProvider.notifier).connect();
-      if (p == null || !mounted) return;
-      showStudioSnack(context, 'Added ${p.name}: ${p.widgetCount} widgets found');
-      context.go(Routes.analysis(p.id, chatId: widget.chatId));
+      _added(await ref.read(projectsViewModelProvider.notifier).connect());
     } catch (e, st) {
       if (e is! FolderException) reportError(e, st);
       if (mounted) showStudioSnack(context, e is ApiException ? e.message : '$e');
@@ -56,6 +93,7 @@ class _ProjectsViewState extends ConsumerState<ProjectsView> {
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
     final projects = ref.watch(projectsViewModelProvider);
+    final git = !ref.watch(appConfigProvider).localMode; // a browser alone can't copy a repository
     final chat = widget.chatId == null ? null : ref.watch(chatByIdProvider(widget.chatId!));
     final used = chat != null ? chat.projectId : ref.watch(activeProjectProvider)?.id;
 
@@ -71,11 +109,15 @@ class _ProjectsViewState extends ConsumerState<ProjectsView> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(
             'Choose the project’s main folder. All its modules are read together.\n'
-            'Your code is read in this browser and never uploaded. Only colours, sizes and widget names are saved.',
+            'Your code is read in this browser and never uploaded. Only colours, sizes and widget names are saved.${git ? '\n'
+                'From Git, the Studio server copies the repository, passes the Dart files to this browser and deletes its copy at once.' : ''}',
             style: TextStyle(fontSize: 12, height: 1.6, color: c.text2),
           ),
           const SizedBox(height: 14),
-          Align(alignment: Alignment.centerLeft, child: StudioButton(label: 'Choose folder', icon: Icons.folder_open_outlined, kind: BtnKind.primary, busy: busy, onPressed: busy ? null : _connect)),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            StudioButton(label: 'Choose folder', icon: Icons.folder_open_outlined, kind: BtnKind.primary, busy: busy, onPressed: busy ? null : _connect),
+            if (git) StudioButton(label: 'Add from Git', icon: Icons.cloud_download_outlined, onPressed: busy ? null : () async => _added(await showGitDialog(context))),
+          ]),
           if (!ref.watch(projectFoldersProvider).remembers) ...[
             const SizedBox(height: 10),
             Text('This browser can’t keep the folder open, so you choose it again after your code changes. Your browser may call this “upload”; the code still stays on this computer.', style: TextStyle(fontSize: 12, height: 1.5, color: c.text3)),
@@ -114,23 +156,7 @@ class _ProjectCardState extends ConsumerState<_ProjectCard> {
 
   Future<void> _use() async {
     final chat = widget.chatId;
-    if (await useReference(context, ref, chatId: chat, project: widget.project) && chat != null && mounted) context.go(Routes.chat(chat));
-  }
-
-  Future<void> _remove() async {
-    final p = widget.project;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Remove ${p.name}?'),
-        content: const Text('Its saved design is deleted. Your folder and the chats made with it stay.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
-        ],
-      ),
-    );
-    if (ok == true) await ref.read(projectsViewModelProvider.notifier).delete(p.id);
+    if (await useReference(context, ref, chatId: chat, project: widget.project) && mounted) context.go(chat == null ? Routes.newChat : Routes.chat(chat));
   }
 
   @override
@@ -157,8 +183,8 @@ class _ProjectCardState extends ConsumerState<_ProjectCard> {
             ),
             if (widget.used) Text('IN USE', style: mono(context, size: 11, color: c.reference)) else StudioButton(label: 'Use', dense: true, onPressed: _use),
             const SizedBox(width: 4),
-            StudioIconButton(icon: busy ? Icons.hourglass_empty : Icons.refresh, tooltip: 'Refresh: read the folder again', size: 32, onPressed: busy ? null : _refresh),
-            StudioIconButton(icon: Icons.delete_outline, tooltip: 'Remove project', size: 32, onPressed: _remove),
+            StudioIconButton(icon: busy ? Icons.hourglass_empty : Icons.refresh, tooltip: 'Refresh: read the project again', size: 32, onPressed: busy ? null : _refresh),
+            StudioIconButton(icon: Icons.delete_outline, tooltip: 'Remove project', size: 32, onPressed: () => removeProject(context, ref, p)),
           ]),
         ),
       ),

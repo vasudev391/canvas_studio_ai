@@ -33,6 +33,10 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
     if (mounted) setState(() => refreshing = false);
   }
 
+  Future<void> _remove(ReferenceProject project, String? chatId) async {
+    if (await removeProject(context, ref, project) && mounted) context.go(Routes.projectsFor(chatId));
+  }
+
   Future<void> _use(ReferenceProject project, String? chatId) async {
     if (await useReference(context, ref, chatId: chatId, project: project) && mounted) context.go(chatId == null ? Routes.newChat : Routes.chat(chatId));
   }
@@ -51,7 +55,8 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
         title: project?.name ?? '…',
         description: project == null ? null : '${profile.value?.scannedFiles ?? '…'} files read · ${project.stateManagement}',
         actions: [
-          StudioButton(label: 'Refresh', icon: Icons.refresh, busy: refreshing, tooltip: 'Read the folder again after your code changed', onPressed: project == null || refreshing ? null : _refresh),
+          StudioButton(label: 'Refresh', icon: Icons.refresh, busy: refreshing, tooltip: 'Read the project again after its code changed', onPressed: project == null || refreshing ? null : _refresh),
+          StudioButton(label: 'Remove', icon: Icons.delete_outline, onPressed: project == null ? null : () => _remove(project, chat?.id)),
           StudioButton(
             label: 'Publish as style',
             icon: Icons.upload_outlined,
@@ -95,6 +100,9 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
   }
 }
 
+/// Longer lists scroll in their own box, so a big project keeps a short page.
+const _listHeight = 440.0;
+
 class _Notice extends StatelessWidget {
   const _Notice(this.text);
   final String text;
@@ -121,9 +129,10 @@ class _Colours extends StatelessWidget {
       child: p.colors.isEmpty
           ? Text('No named colours found. Include the file with your Color(0xFF…) constants.', style: TextStyle(fontSize: 12, color: c.text3))
           : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        GridView.extent(
+        ConstrainedBox(constraints: const BoxConstraints(maxHeight: _listHeight), child: ScrollArea(builder: (controller) => GridView.extent(
+          controller: controller,
           shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(right: 14),
           maxCrossAxisExtent: 120,
           mainAxisSpacing: 12,
           crossAxisSpacing: 10,
@@ -140,7 +149,7 @@ class _Colours extends StatelessWidget {
                 ]),
               ),
           ],
-        ),
+        ))),
         if (p.hardCodedColours > 0) ...[
           const SizedBox(height: 12),
           Text('${p.hardCodedColours} hard-coded hex values found outside AppColors', style: TextStyle(fontSize: 12, color: c.warning)),
@@ -232,10 +241,16 @@ class _Widgets extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(6)),
         clipBehavior: Clip.antiAlias,
-        child: Column(children: [
-          for (var i = 0; i < list.length; i++)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        constraints: const BoxConstraints(maxHeight: _listHeight),
+        child: list.isEmpty
+            ? Padding(padding: const EdgeInsets.all(14), child: Text('No widget matches “$filter”.', style: TextStyle(color: c.text3)))
+            : ScrollArea(builder: (controller) => ListView.builder(
+          key: const Key('widget list'),
+          controller: controller,
+          shrinkWrap: true,
+          itemCount: list.length,
+          itemBuilder: (_, i) => Container(
+              padding: const EdgeInsets.fromLTRB(12, 6, 18, 6),
               decoration: BoxDecoration(border: i < list.length - 1 ? Border(bottom: BorderSide(color: c.line.withAlpha(120))) : null),
               child: Row(children: [
                 Expanded(flex: 3, child: Text(list[i].name, overflow: TextOverflow.ellipsis, style: mono(context, color: list[i].reuse ? c.reference : c.text3))),
@@ -247,8 +262,7 @@ class _Widgets extends StatelessWidget {
                 ),
               ]),
             ),
-          if (list.isEmpty) Padding(padding: const EdgeInsets.all(14), child: Text('No widget matches “$filter”.', style: TextStyle(color: c.text3))),
-        ]),
+        )),
       ),
     );
   }

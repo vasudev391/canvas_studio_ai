@@ -5,6 +5,8 @@ Newest first. Shown on the download page after the password is entered.
 ## 29 December 2026
 
 ### New
+- Add a project from Git: Projects → Add from Git. Enter the address, a branch if you need one, and an access token for a private repository. The token is used once and never saved.
+- Remove a project from its own page.
 - Connect a whole Flutter project as a reference: Projects → Choose folder. All its modules are read together. The code stays in your browser; only colours, sizes and widget names are saved.
 - A project button beside the paperclip, in new and existing chats. The chat stays open, and the choice is kept after a page refresh.
 - Refresh reads the project's folder again after your code changes.
@@ -13,9 +15,12 @@ Newest first. Shown on the download page after the password is entered.
 ### Changed
 - The AI asks 0 to 3 questions, and not about things you, your files or the project already answered.
 - The sidebar always shows all your chats. Clicking a project there opens its design.
-- Refreshing the page keeps you signed in while the tab is open. Closing the tab signs you out.
+- You stay signed in for one hour, also after refreshing the page. Then you are signed out and sign in again. Closing the tab signs you out too.
+- A new chat starts without a project. Choose one with the button beside the paperclip.
+- Settings no longer has a default reference project.
 
 ### Fixed
+- Long pages have a scrollbar you can pull, and a project with hundreds of screens keeps a short page.
 - A project's colours, text sizes, spacing and widgets now reach the AI. Before, the project was saved empty.
 - After signing out, the next person on the same tab no longer sees the previous person's chats.
 - A short server outage no longer signs you out.

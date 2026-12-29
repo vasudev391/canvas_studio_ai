@@ -122,6 +122,12 @@ class StylePatch(BaseModel):
     visibility: str | None = Field(default=None, pattern="^(private|everyone)$")
 
 
+class CloneIn(BaseModel):
+    url: str = Field(max_length=500)
+    branch: str = Field(default="", max_length=200)
+    token: str = Field(default="", max_length=500, repr=False)  # used once, never saved
+
+
 class OfficialIn(BaseModel):
     official: bool
 
