@@ -18,7 +18,7 @@ from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, 
 from app.routers.llm import get_provider
 from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, RestoreIn, WidgetPatch
 from app.serializers import chat_json, chats_json, project_json, revision_json
-from app.services import git_source, intake, limits, page_edits, running
+from app.services import design_check, design_kit, git_source, intake, limits, page_edits, running
 from app.services.llm_client import CUT_OFF, NO_ANSWER, NOT_CHANGED, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, NoScreen, as_list, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, one_screen, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
@@ -112,6 +112,24 @@ def restore(chat_id: str, body: RestoreIn, user: User = Depends(current_user), s
             if made is None or old.created_at < made:
                 m.plan_json = {**m.plan_json, "built": []}
     return revision_json(_add_revision(session, c, user, note=f"Restored REV {old.label}", html=old.html, model=old.model))
+
+
+@router.post("/chats/{chat_id}/fix-design")
+def fix_design(chat_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Puts the design's nearest values into the newest screen. No model is asked."""
+    chat = _own_chat(session, user, chat_id)
+    with running.job(session, user, chat_id=chat.id, limited=False):
+        profile, name = _reference(session, chat)
+        page = _newest(session, chat)
+        issues = [i for i in design_check.check(page.html, profile) if i["near"]] if page else []
+        if not issues:
+            raise HTTPException(409, "There is nothing to replace: the design has no close value for what differs, or this chat follows no project.")
+        html = design_check.fix(page.html, profile)
+        values = "1 value" if len(issues) == 1 else f"{len(issues)} values"
+        reply = _checked(f"Replaced {values} with the nearest {'one' if len(issues) == 1 else 'ones'} from {name}. Undo brings the old screen back.", html, profile, name)
+        msg = Message(chat_id=chat.id, sender="ai", text=reply)
+        revision = _add_revision(session, chat, user, msg, note=f"{values} from {name}"[:255], html=html, model="Design check", seconds=0.0)
+        return {"reply": reply, "revision": revision_json(revision)}
 
 
 @router.get("/chats/{chat_id}/progress")
@@ -507,7 +525,7 @@ def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Sessi
             f'\n\nThere is a screen already: "{page.name}" above. The message changes it or adds to it. Compare it with the documents. '
             'In "screens", list only what is new or changes, and start each purpose with "New:" or "Change:".'
         )
-    if design := design_text(profile):
+    if design := "\n".join(filter(None, [design_text(profile), design_kit.overview(profile)])):
         text += f"\n\nThe screens must follow the reference \"{project_name}\":\n{design}"
     text = f"{text}\n\nTheir latest message: {body.prompt}" if asked else f"{text}\n\nRequest: {body.prompt}"
     messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": _content(text, files, provider)}]
@@ -617,6 +635,7 @@ def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, sessio
         files = [f for f in files if f.name != attached.name or not f.text]
     if page:
         text = _with_page(page, text)
+    text = _with_kit(profile, asked, provider, text)
     messages = [{"role": "system", "content": system_prompt(profile, project_name, change=page is not None)}, {"role": "user", "content": _content(text, files, provider)}]
 
     if not again:
@@ -649,7 +668,7 @@ def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, sessio
         raise _error(e)
     seconds = time.perf_counter() - start
 
-    reply = note or ("Done." if html else answer[:4000])
+    reply = _checked(note or "Done.", html, profile, project_name) if html else note or answer[:4000]
     msg = Message(chat_id=chat.id, sender="ai", text=reply, error="" if html or answer.strip() else "no html")
     revision = None
     if html:
@@ -673,6 +692,17 @@ def _why(e: Exception) -> str:
 
 def _error(e: Exception, text: str = "") -> HTTPException:
     return HTTPException(409 if isinstance(e, running.Stopped) else 502, text or _why(e))
+
+
+def _with_kit(profile: dict | None, about: str, provider, text: str) -> str:
+    """The parts of the design kit this screen needs, before the request."""
+    kit = design_kit.for_build(profile, about, min(24000, doc_chars(provider) // 3))
+    return f"{kit}\n\n{text}" if kit else text
+
+
+def _checked(reply: str, html: str, profile: dict | None, project_name: str | None) -> str:
+    report = design_check.report(html, profile, project_name)
+    return f"{reply}\n\n{report}" if report else reply
 
 
 def _with_page(page: str, text: str) -> str:
@@ -709,9 +739,11 @@ def _build_screens(request, chat: Chat, user: User, session: Session, settings: 
             continue
         running.show(kind="build", screens=[{"name": n, "state": "done" if k in built else "building" if k == i else "waiting"} for k, n in enumerate(names)])
         text = f"{said}\n\n{one_screen(plan_msg.plan_json, i, built)}"
+        text = _with_page(page, text) if page is not None else text
+        text = _with_kit(profile, f"{s['name']} {s['purpose']}", provider, text)
         messages = [
             {"role": "system", "content": system_prompt(profile, project_name, change=page is not None)},
-            {"role": "user", "content": _content(_with_page(page, text) if page is not None else text, _for_screen(files, s.get("from") or ""), provider)},
+            {"role": "user", "content": _content(text, _for_screen(files, s.get("from") or ""), provider)},
         ]
         try:
             answer, used = _whole_answer(request, settings, provider, messages, temp)
@@ -754,6 +786,7 @@ def _build_screens(request, chat: Chat, user: User, session: Session, settings: 
         raise _error(error, text)
     reply = f"All {len(names)} screens are ready in one prototype: {', '.join(names)}. Click through them in the preview, and tell me what to change."
     revision = revision or _newest(session, chat)  # all were ready, but a restart came before I could say so
+    reply = _checked(reply, revision.html, profile, project_name)
     session.add(Message(chat_id=chat.id, sender="ai", text=reply, revision_id=revision.label))
     chat.updated_at = utcnow()
     session.commit()

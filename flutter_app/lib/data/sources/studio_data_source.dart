@@ -54,6 +54,10 @@ abstract interface class StudioDataSource {
 
   /// Adds a new revision with the HTML of an old one, and returns it.
   Future<Revision> restoreRevision(Chat chat, String revisionId);
+
+  /// Puts the reference design's nearest values into the newest screen, where
+  /// the design check found others. No model is asked.
+  Future<({String reply, Revision revision})> fixDesign(String chatId);
   Future<void> deleteChat(String id);
 
   /// Streams progress, then a final event with the reply and new revision.

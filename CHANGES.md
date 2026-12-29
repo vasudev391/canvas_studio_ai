@@ -2,6 +2,14 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 30 December 2026, design kit, design check, office access, daily backup
+
+- **Design kit.** Add the folder or .zip made with docs/nj_design_kit_prompt.md under Projects, alone or inside a Flutter project. A kit that isn't finished works with what is there. Each screen gets the rules, the exact values and only the widget, pattern and screen examples it needs, so it also fits small models. The project page shows what the kit holds and which parts have no example. The kit's rules and HTML examples are saved on the Studio server.
+- **Design check.** After a build that follows a project, the chat lists colours and fonts that are not in its design, and with a design kit also text sizes, spacing and corners. **Use the design's values** replaces those that have a close match, as a new version; Undo brings the old one back. The old line "Checked output with the validator" is gone, because nothing was checked.
+- **Colleagues can open the app** when you start it with `bash serve-web.sh --office`. It prints the address to give them. Without it, only this PC can open the app, as before. The connection is not encrypted, so use it only on the office network.
+- **Daily backup.** The database is copied once a day to studio-data/backups and the last 7 days stay. `python3 backend/restore_backup.py` puts one back. Uploaded files and PostgreSQL are not included.
+- **Test your AI model** with `python3 backend/quality_test.py`. It tries the same five example documents each time and writes a report that is compared with the last run. Your own .txt and .md files work too.
+
 ## 30 December 2026, several files, one screen at a time, and chat basics
 
 - **Several SRS files at once.** The plan says what each file asks for, lists all screens with the file each one comes from, and asks once: "Shall I make the UI for all 6 screens?"

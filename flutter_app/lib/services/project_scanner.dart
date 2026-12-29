@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../data/models/models.dart';
+import 'kit_reader.dart';
 
 /// One text file of a project; [path] starts inside the chosen folder.
 typedef ProjectFile = ({String path, String text});
@@ -30,8 +31,11 @@ class ProjectScanner {
       name.startsWith('.') || const {'build', 'node_modules', 'Pods', 'android', 'ios', 'macos', 'windows', 'linux', 'test', 'integration_test', 'example'}.contains(name);
 
   /// The files worth reading: every pubspec.yaml, and the Dart code in each
-  /// module's `lib`. Without any pubspec.yaml, every Dart file.
-  static List<String> wanted(Iterable<String> paths) {
+  /// module's `lib`. Without any pubspec.yaml, every Dart file. And the files
+  /// of the team's design kit, when there is one.
+  static List<String> wanted(Iterable<String> paths) => [..._code(paths), ...kitFiles(paths)];
+
+  static List<String> _code(Iterable<String> paths) {
     final kept = [for (final p in paths) if (!_skipped(p)) p];
     final modules = {for (final p in kept) if (_isPubspec(p)) _dir(p)};
     return [
@@ -77,7 +81,8 @@ class ProjectScanner {
   static final _font = RegExp(r"""fontFamily:\s*['"]([^'"]+)['"]""");
 
   static Future<ProjectScan> scan(String folderName, List<ProjectFile> all) async {
-    final keep = wanted(all.map((f) => f.path)).toSet();
+    final kit = readKit(all);
+    final keep = _code(all.map((f) => f.path)).toSet();
     final files = [for (final f in all) if (keep.contains(f.path) && f.text.length <= _maxChars) f];
     final pubspecs = {for (final f in files) if (_isPubspec(f.path)) _dir(f.path): f.text};
     final names = {
@@ -176,7 +181,7 @@ class ProjectScanner {
     final routing = text.contains('GoRouter') ? 'go_router' : text.contains('AutoRoute') ? 'auto_route' : text.contains('Navigator.push') ? 'Navigator' : '—';
 
     final modules = names.values.toSet().toList()..sort();
-    return ProjectScan(
+    final scan = ProjectScan(
       name: names[''] ?? folderName,
       stateManagement: state,
       profile: DesignProfile(
@@ -197,6 +202,7 @@ class ProjectScanner {
         missingModules: _missing(pubspecs),
       ),
     );
+    return kit == null ? scan : ProjectScan(name: scan.name, stateManagement: scan.stateManagement, profile: scan.profile.withKit(kit));
   }
 
   /// Dependencies with a `path:` that leads outside the folder that was read.

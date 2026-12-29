@@ -20,7 +20,7 @@ SECONDS = 180
 MAX_FILE = 1024 * 1024  # bigger files are data, not design
 MAX_TOTAL = 60 * 1024 * 1024
 MAX_DISK = 1024 * 1024 * 1024  # the copy, while it is being read
-WANTED = (".dart", "pubspec.yaml")
+WANTED = re.compile(r"\.dart$|pubspec\.yaml$|(^|/)((kit_index|02_tokens|03_widgets)\.json|07_rules\.md|(widgets|screens)/[^/]+\.html)$")  # and a design kit's files
 
 BAD_ADDRESS = "Enter the repository's web address, such as https://github.com/team/app.git."
 CANT_REACH = "Couldn't open that repository. Check the address, and that the server can reach it."
@@ -112,7 +112,7 @@ def read(url: str, branch: str = "", token: str = "") -> tuple[str, list[dict]]:
         found, total = [], 0
         for line in git("-C", "repo", "ls-tree", "-r", "-l", "-z", "HEAD")[1].split(b"\0"):
             about, _, path = line.decode(errors="replace").partition("\t")
-            if not path.endswith(WANTED):
+            if not WANTED.search(path):
                 continue
             mode, _, sha, size = about.split()
             if not mode.startswith("100") or int(size) > MAX_FILE:  # links and submodules aren't files

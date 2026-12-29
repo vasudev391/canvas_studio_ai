@@ -1,5 +1,5 @@
 """Housekeeping, done by the server itself: sends waiting e-mails every few
-minutes, and deletes what is older than the retention setting."""
+minutes, copies the database once a day, and deletes what is older than the retention setting."""
 
 import logging
 import threading
@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
 from app.db import utcnow
-from app.services import app_settings, email, retention
+from app.services import app_settings, backup, email, retention
 
 EVERY = 300  # seconds
 CLEAN_EVERY = 24 * 3600
@@ -24,6 +24,10 @@ def start(sessions: sessionmaker, settings: Settings) -> threading.Event:
     def work() -> None:
         cleaned = None
         while not stop.is_set():
+            try:
+                backup.daily(settings.database_url, utcnow(), settings.timezone)  # before anything is deleted
+            except Exception:  # noqa: BLE001 — tried again next time
+                log.exception("The daily copy of the database failed")
             try:
                 with sessions() as s:
                     email.send_pending(s, settings)

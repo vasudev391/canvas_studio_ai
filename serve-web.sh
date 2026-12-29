@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Opens the release web build with its backend, at one address.
 # Same database as run.sh: ../studio-data/studio.db. Ctrl+C stops it.
+#   bash serve-web.sh            only this PC can open it
+#   bash serve-web.sh --office   colleagues on the office network can open it too
 set -euo pipefail
 cd "$(dirname "$0")"
 API_PORT="${API_PORT:-8100}"
@@ -21,4 +23,4 @@ if [ ! -f "$ACCOUNTS" ]; then
   echo "Saved in $ACCOUNTS. The app asks for a new password after the first sign-in."
 fi
 echo "Open http://localhost:$API_PORT"
-exec python3 backend/start.py --port "$API_PORT" --web-port "${WEB_PORT:-8090}"
+exec python3 backend/start.py --port "$API_PORT" --web-port "${WEB_PORT:-8090}" "$@"

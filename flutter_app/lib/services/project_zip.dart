@@ -31,8 +31,8 @@ PickedFolder readProjectZip(String name, Uint8List bytes) {
   final tops = {for (final p in entries.keys) p.contains('/') ? p.substring(0, p.indexOf('/') + 1) : ''};
   final top = tops.length == 1 ? tops.single : '';
   final wanted = ProjectScanner.wanted([for (final p in entries.keys) p.substring(top.length)]);
-  if (!wanted.any((p) => p.endsWith('.dart'))) {
-    throw FolderException('No Flutter code found in $name. A .zip is used as a reference project, so take documents and pictures out of it and attach them on their own.');
+  if (wanted.every((p) => p.endsWith('pubspec.yaml'))) {
+    throw FolderException('No Flutter code or design kit found in $name. A .zip is used as a reference project, so take documents and pictures out of it and attach them on their own.');
   }
   var left = _maxTogether;
   final files = <ProjectFile>[];

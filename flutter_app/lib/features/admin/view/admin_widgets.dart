@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
+import '../../../services/copy_text.dart';
 
 /// Small pieces shared by the admin screens.
 
@@ -147,7 +147,7 @@ Future<void> showOneTimePassword(BuildContext context, String password) => showD
           SelectableText(password, style: mono(context, size: 16)),
         ]),
         actions: [
-          StudioButton(label: 'Copy', icon: Icons.copy, onPressed: () => Clipboard.setData(ClipboardData(text: password))),
+          StudioButton(label: 'Copy', icon: Icons.copy, onPressed: () => copyText(password)),
           StudioButton(label: 'Done', kind: BtnKind.primary, onPressed: () => Navigator.pop(context)),
         ],
       ),

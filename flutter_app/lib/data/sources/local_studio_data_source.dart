@@ -309,6 +309,9 @@ class LocalStudioDataSource implements StudioDataSource {
   @override
   Future<WorkProgress?> progress(String chatId, {int seen = 0}) async => null;
   @override
+  Future<({String reply, Revision revision})> fixDesign(String chatId) async => throw const ApiException('The design check needs the Studio server.');
+
+  @override
   Future<bool> stop(String chatId) async => false;
 
   @override

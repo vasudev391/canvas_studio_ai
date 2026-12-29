@@ -255,6 +255,7 @@ class DesignProfile {
     this.missingModules = const [],
     this.gitUrl = '',
     this.gitBranch = '',
+    this.kit = const {},
   });
   final List<ColorToken> colors;
   final List<TypeToken> type;
@@ -271,8 +272,38 @@ class DesignProfile {
   final String gitUrl; // '' = read from a folder
   final String gitBranch;
 
+  /// The team's design kit: rules, exact values, and HTML examples of widgets,
+  /// patterns and screens. The server picks what each screen needs.
+  final Map<String, dynamic> kit;
+
   /// Nothing the AI could follow.
-  bool get isEmpty => colors.isEmpty && type.isEmpty && widgets.isEmpty;
+  bool get isEmpty => colors.isEmpty && type.isEmpty && widgets.isEmpty && kit.isEmpty;
+
+  /// With the values of the team's [kit], which count more than what a scan of
+  /// the code found. Widgets that are only in the code stay.
+  DesignProfile withKit(DesignProfile kit) {
+    final scanned = {for (final w in widgets) w.name: w};
+    return DesignProfile(
+      colors: kit.colors.isEmpty ? colors : kit.colors,
+      type: kit.type.isEmpty ? type : kit.type,
+      spacing: kit.spacing.isEmpty ? spacing : kit.spacing,
+      radii: kit.radii.isEmpty ? radii : kit.radii,
+      fontFamily: kit.fontFamily.isEmpty ? fontFamily : kit.fontFamily,
+      folders: folders,
+      conventions: conventions,
+      hardCodedColours: hardCodedColours,
+      widgets: [
+        for (final w in kit.widgets) w.uses == 0 && scanned[w.name] != null ? CommonWidget(w.name, w.kind, scanned[w.name]!.uses) : w,
+        for (final w in widgets) if (!kit.widgets.any((k) => k.name == w.name)) w,
+      ],
+      scannedFiles: scannedFiles + kit.scannedFiles,
+      modules: modules,
+      missingModules: missingModules,
+      gitUrl: gitUrl,
+      gitBranch: gitBranch,
+      kit: kit.kit,
+    );
+  }
 
   static const empty = DesignProfile(colors: [], type: [], spacing: [], radii: [], fontFamily: '', folders: '', conventions: {}, hardCodedColours: 0, widgets: [], scannedFiles: 0);
 
@@ -291,12 +322,13 @@ class DesignProfile {
         missingModules: missingModules,
         gitUrl: gitUrl ?? this.gitUrl,
         gitBranch: gitBranch ?? this.gitBranch,
+        kit: kit,
       );
 
   /// The design to follow, for the plan and the build ('' = nothing to
   /// follow). design_text in the backend writes the same text.
   String toPrompt() {
-    if (isEmpty) return '';
+    if (colors.isEmpty && type.isEmpty && widgets.isEmpty) return '';
     const most = 40;
     String px(num v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
     final byUse = widgets.indexed.toList()..sort((a, b) => a.$2.uses != b.$2.uses ? b.$2.uses.compareTo(a.$2.uses) : a.$1.compareTo(b.$1));
@@ -328,6 +360,7 @@ class DesignProfile {
         'missing_modules': missingModules,
         if (gitUrl.isNotEmpty) 'git_url': gitUrl,
         if (gitUrl.isNotEmpty) 'git_branch': gitBranch,
+        if (kit.isNotEmpty) 'kit': kit,
       };
 
   factory DesignProfile.fromJson(Map<String, dynamic> j) => DesignProfile(
@@ -345,6 +378,7 @@ class DesignProfile {
         missingModules: _strings(j['missing_modules']),
         gitUrl: j['git_url'] as String? ?? '',
         gitBranch: j['git_branch'] as String? ?? '',
+        kit: j['kit'] is Map ? Map<String, dynamic>.from(j['kit'] as Map) : const {},
       );
 }
 

@@ -31,6 +31,9 @@ def server(tmp_path, monkeypatch):
     _git("commit", "-qm", "one", cwd=work)
     _git("checkout", "-qb", "next", cwd=work)
     (work / "lib" / "b.dart").write_text("class B {}\n")
+    for name in ("kit_index.json", "widgets/a.html", "05_screens/a.md", "other.html"):
+        (work / "nj_design_kit" / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / "nj_design_kit" / name).write_text("[]")
     _git("add", "-A", cwd=work)
     _git("commit", "-qm", "two", cwd=work)
     _git("checkout", "-q", "main", cwd=work)
@@ -91,6 +94,11 @@ def test_returns_the_dart_files_and_nothing_else(server, clone):
         "name": "demo_app",
         "files": [{"path": "lib/a.dart", "text": "const ink = Color(0xFF111111);\n"}, {"path": "pubspec.yaml", "text": "name: demo_app\n"}],
     }
+
+
+def test_the_files_of_a_design_kit_come_too(server, clone):
+    paths = [f["path"] for f in clone(f"{server}/demo_app.git", branch="next").json()["files"]]
+    assert [p for p in paths if p.startswith("nj_design_kit")] == ["nj_design_kit/kit_index.json", "nj_design_kit/widgets/a.html"]
 
 
 def test_reads_another_branch(server, clone):

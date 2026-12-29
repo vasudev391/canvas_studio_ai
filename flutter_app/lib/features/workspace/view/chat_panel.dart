@@ -22,6 +22,7 @@ import '../../collab/view/comments_panel.dart';
 import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view/reference_picker.dart';
 import '../view_model/workspace_view_model.dart';
+import '../../../services/copy_text.dart';
 import 'chat_text.dart';
 import 'message_list.dart';
 import 'plan_card.dart';
@@ -301,7 +302,7 @@ class _CopyButtonState extends State<CopyButton> {
 
   Future<void> _copy() async {
     try {
-      await Clipboard.setData(ClipboardData(text: widget.text));
+      await copyText(widget.text);
     } catch (_) {
       if (mounted) showStudioSnack(context, 'The browser didn’t allow copying. Select the text and press Ctrl+C.');
       return;
@@ -422,6 +423,10 @@ class MessageView extends ConsumerWidget {
         if (!msg.pending && msg.revision != null) ...[
           const SizedBox(height: 10),
           Wrap(spacing: 6, runSpacing: 6, children: [
+            if (msg.text.contains('\nDesign check: ') && msg.text.contains(', nearest ') &&
+                !ref.watch(workspaceViewModelProvider(chatId).select((s) => s.generating)) &&
+                ref.watch(chatByIdProvider(chatId).select((c) => c?.revisions.where((r) => !r.alternative).lastOrNull?.id == msg.revision)))
+              PanelChip(label: 'Use the design’s values', icon: Icons.auto_fix_high, onTap: vm.fixDesign),
             PanelChip(label: 'View REV ${msg.revision}', onTap: () => vm.viewRevision(msg.revision)),
             PanelChip(label: 'Compare', onTap: () => context.go(Routes.versions(chatId))),
             PanelChip(label: 'Full screen', onTap: () => context.go(Routes.preview(chatId))),
@@ -462,7 +467,7 @@ class _CodeTab extends ConsumerWidget {
             tooltip: 'Copy',
             size: 30,
             onPressed: () {
-              Clipboard.setData(ClipboardData(text: rev.html));
+              copyText(rev.html);
               showStudioSnack(context, 'HTML copied');
             },
           ),

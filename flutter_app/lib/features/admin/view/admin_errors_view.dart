@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../view_model/admin_view_model.dart';
+import '../../../services/copy_text.dart';
 import 'admin_widgets.dart';
 
 /// Errors from the app, the server and the AI model. One row per bug, with
@@ -37,7 +37,7 @@ class _AdminErrorsViewState extends ConsumerState<AdminErrorsView> {
 
   Future<void> _copyReport() => runAction(context, () async {
         final (text, err) = await ref.read(adminActionsProvider).errorReport();
-        if (text != null) await Clipboard.setData(ClipboardData(text: text));
+        if (text != null) await copyText(text);
         return err;
       }, done: 'Report copied. Paste it into a bug ticket or an AI assistant.');
 

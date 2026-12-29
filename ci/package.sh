@@ -26,6 +26,15 @@ You need Linux or macOS with Python 3.11 or newer, and internet for the first st
 3. To generate screens, connect an AI model: Admin > AI models.
    On a Linux PC, "bash setup-qwen.sh" installs a small Qwen for testing.
 
+To let colleagues use it from their own PCs, start it with:   bash serve-web.sh --office
+It prints the address to give them. Use this only on the office network, because
+passwords and screens are not encrypted on the way (plain http).
+
+The database is copied once a day to "studio-data/backups"; the last 7 days stay.
+To go back to one, stop the app and run:   python3 backend/restore_backup.py
+Uploaded files ("studio-data/files") are not in these copies, so back up the whole
+"studio-data" folder to another disk too.
+
 Your data is saved in "studio-data", next to this folder. To update, replace this
 folder with a newer download and copy flutter_app/dev_accounts.env across.
 T

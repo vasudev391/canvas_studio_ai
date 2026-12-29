@@ -655,6 +655,17 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
 
   bool _restoring = false;
 
+  /// Replaces what the design check found by the design's nearest values, as a
+  /// new revision with its own message.
+  Future<bool> fixDesign() => _once(() async {
+        if (_restoring) return false;
+        final (:reply, :revision) = await ref.read(chatRepositoryProvider).fixDesign(chatId);
+        if (!ref.mounted) return false;
+        _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.ai, text: reply, revision: revision.id)]));
+        _putRevision(revision);
+        return true;
+      });
+
   /// Revisions made by Undo, and the one each is a copy of: the next Undo goes
   /// on from there instead of back to the screen just undone.
   final _undone = <String, String>{};

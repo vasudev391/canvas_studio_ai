@@ -187,7 +187,7 @@ void main() {
     test('a folder without Dart code saves nothing', () async {
       final c = open(MemoryStore(), folders: FakeFolders()..chosen = const PickedFolder(name: 'photos', files: []));
       await signIn(c);
-      await expectLater(c.read(projectsViewModelProvider.notifier).connect(), throwsA(isA<FolderException>().having((e) => '$e', 'text', 'No Flutter code found in photos.')));
+      await expectLater(c.read(projectsViewModelProvider.notifier).connect(), throwsA(isA<FolderException>().having((e) => '$e', 'text', 'No Flutter code or design kit found in photos.')));
       expect(await c.read(projectsViewModelProvider.future), isEmpty);
     });
   });

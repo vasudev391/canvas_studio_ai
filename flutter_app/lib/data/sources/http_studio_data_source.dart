@@ -108,6 +108,12 @@ class HttpStudioDataSource implements StudioDataSource {
       Revision.fromJson(await _api.post('/api/chats/${chat.id}/restore', body: {'revision': revisionId}) as Map<String, dynamic>);
 
   @override
+  Future<({String reply, Revision revision})> fixDesign(String chatId) async {
+    final j = await _api.post('/api/chats/$chatId/fix-design') as Map<String, dynamic>;
+    return (reply: j['reply'] as String? ?? '', revision: Revision.fromJson(j['revision'] as Map<String, dynamic>));
+  }
+
+  @override
   Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input}) async => Chat.fromJson(
       await _api.post('/api/chats', body: {'title': title, 'project_id': projectId, if (styleId != null) 'style_id': styleId, 'input': input.name}) as Map<String, dynamic>);
 
@@ -136,7 +142,6 @@ class HttpStudioDataSource implements StudioDataSource {
       if (retry) 'retry': true,
       if (edit != null) 'edit': edit,
     }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
-    if (body['revision'] is Map) yield const GenerationEvent.step('Checked output with the validator');
     yield GenerationEvent.done(
       revision: body['revision'] is Map ? Revision.fromJson(body['revision'] as Map<String, dynamic>) : null,
       reply: body['reply'] as String? ?? 'Done.',

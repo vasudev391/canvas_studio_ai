@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/di/providers.dart';
 import '../../../data/models/models.dart';
 import '../../../services/file_drop.dart';
+import '../../../services/kit_reader.dart';
 import '../../../services/project_folder.dart';
 import '../../../services/project_scanner.dart';
 import '../../../services/project_zip.dart';
@@ -90,7 +91,7 @@ class ProjectsViewModel extends AsyncNotifier<List<ReferenceProject>> {
   }
 
   Future<ProjectScan> _scan(PickedFolder folder) {
-    if (!folder.files.any((f) => f.path.endsWith('.dart'))) throw FolderException('No Flutter code found in ${folder.name}.');
+    if (!folder.files.any((f) => f.path.endsWith('.dart')) && kitFiles(folder.files.map((f) => f.path)).isEmpty) throw FolderException('No Flutter code or design kit found in ${folder.name}.');
     return ProjectScanner.scan(folder.name, folder.files);
   }
 

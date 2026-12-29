@@ -8,7 +8,8 @@ or a deleted checkout never touches it:
       files/        uploaded files
       server.env    this PC's secret keys, and optional server settings
       logs/         server.log: warnings and errors
-      backups/      studio.db as it was before an update changed its tables
+      backups/      studio.db as it was before an update changed its tables,
+                    and one copy a day (see restore_backup.py)
       postgres/     exports made by to_postgres.py
 
 It sits next to the project folder. Set NJ_DATA_DIR to keep it elsewhere.

@@ -111,11 +111,12 @@ class _ProjectsViewState extends ConsumerState<ProjectsView> {
       ),
       const SizedBox(height: 28),
       Panel(
-        title: 'Add a Flutter project',
+        title: 'Add a Flutter project or a design kit',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(
             'Choose the project’s main folder, or a .zip of it. All its modules are read together.\n'
-            'Your code is read in this browser and never uploaded. Only colours, sizes and widget names are saved.${git ? '\n'
+            'Your code is read in this browser and never uploaded. Only colours, sizes and widget names are saved.\n'
+            'A design kit (nj_design_kit) can be on its own or inside the project. Its rules and HTML examples are saved on the Studio server, so the AI can follow them.${git ? '\n'
                 'From Git, the Studio server copies the repository, passes the Dart files to this browser and deletes its copy at once.' : ''}',
             style: TextStyle(fontSize: 12, height: 1.6, color: c.text2),
           ),

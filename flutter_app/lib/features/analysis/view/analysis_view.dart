@@ -86,7 +86,7 @@ class _AnalysisViewState extends ConsumerState<AnalysisView> {
         loading: () => const SkeletonLines(count: 8, height: 20),
         error: (e, _) => ErrorPanel(error: e, onRetry: () => ref.invalidate(analysisViewModelProvider(widget.projectId))),
         data: (p) => p.isEmpty ? _Notice(p.scannedFiles == 0 ? 'Nothing was saved from this project. Press Refresh.' : 'No colours, text sizes or widgets were found in this project, so screens will look neutral.') : LayoutBuilder(builder: (context, box) {
-          final left = Column(children: [_Colours(p), const SizedBox(height: 20), _Type(p), const SizedBox(height: 20), _Spacing(p)]);
+          final left = Column(children: [if (p.kit.isNotEmpty) ...[_Kit(p), const SizedBox(height: 20)], _Colours(p), const SizedBox(height: 20), _Type(p), const SizedBox(height: 20), _Spacing(p)]);
           final right = Column(children: [
             _Widgets(profile: p, filter: filter, onFilter: (v) => setState(() => filter = v), onToggle: ref.read(analysisViewModelProvider(widget.projectId).notifier).toggleReuse),
             const SizedBox(height: 20),
@@ -113,6 +113,37 @@ class _Notice extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(color: c.warning.withAlpha(22), border: Border.all(color: c.warning.withAlpha(110)), borderRadius: BorderRadius.circular(6)),
       child: Row(children: [Icon(Icons.info_outline, size: 18, color: c.warning), const SizedBox(width: 10), Expanded(child: Text(text, style: const TextStyle(height: 1.5)))]),
+    );
+  }
+}
+
+/// What the team's design kit holds, and which parts lack an example.
+class _Kit extends StatelessWidget {
+  const _Kit(this.p);
+  final DesignProfile p;
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    final items = [for (final i in p.kit['items'] as List? ?? const []) i as Map];
+    String count(String kind, String name) {
+      final n = items.where((i) => i['kind'] == kind).length;
+      return '$n $name${n == 1 ? '' : 's'}';
+    }
+
+    final without = [for (final i in items) if ('${i['html'] ?? ''}'.isEmpty) '${i['name']}'];
+    final rules = '${p.kit['rules'] ?? ''}'.isNotEmpty;
+    final style = TextStyle(fontSize: 12, height: 1.5, color: c.text2);
+    return Panel(
+      title: 'Design kit',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text([count('widget', 'widget'), count('pattern', 'pattern'), count('screen', 'screen type'), rules ? 'rules' : 'no rules yet'].join(' · '), style: TextStyle(height: 1.5, color: c.text)),
+        const SizedBox(height: 6),
+        Text('Each new screen gets the rules, the exact values and the examples it needs. After a build, the screen is compared with these values.', style: style),
+        if (without.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text('${without.length} with no HTML example, so the AI only knows the name: ${without.take(12).join(', ')}${without.length > 12 ? ' …' : ''}', style: style.copyWith(color: c.warning)),
+        ],
+      ]),
     );
   }
 }
