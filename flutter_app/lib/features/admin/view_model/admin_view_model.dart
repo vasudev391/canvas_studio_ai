@@ -43,6 +43,9 @@ final usersFilterProvider = NotifierProvider<UsersFilterNotifier, UsersFilter>(U
 /// counts stay right.
 final adminUsersProvider = FutureProvider.autoDispose<List<AdminUser>>((ref) => _src(ref).users(query: ref.watch(usersFilterProvider.select((f) => f.query))));
 
+/// Everyone, whatever is typed in the Users search.
+final adminEveryoneProvider = FutureProvider.autoDispose<List<AdminUser>>((ref) => _src(ref).users());
+
 final adminUserProvider = FutureProvider.autoDispose.family<AdminUserDetail, String>((ref, id) => _src(ref).user(id));
 final adminUserChatsProvider = FutureProvider.autoDispose.family<List<Chat>, String>((ref, id) => _src(ref).userChats(id));
 final adminUserLoginsProvider = FutureProvider.autoDispose.family<List<LoginRecord>, String>((ref, id) => _src(ref).userLogins(id));
@@ -69,6 +72,7 @@ class AdminActions {
       await action();
       _ref
         ..invalidate(adminUsersProvider)
+        ..invalidate(adminEveryoneProvider)
         ..invalidate(pendingCountProvider)
         ..invalidate(adminOverviewProvider)
         ..invalidate(adminAuditProvider)
@@ -98,6 +102,13 @@ class AdminActions {
     String? text;
     final err = await _run(() async => text = await _s.errorReport());
     return (text, err);
+  }
+
+  /// Returns (the password made for them, error). No password when one was typed.
+  Future<(String?, String?)> addUser({required String name, required String email, String department = '', Role role = Role.user, String password = ''}) async {
+    String? made;
+    final err = await _run(() async => made = await _s.addUser(name: name, email: email, department: department, role: role, password: password));
+    return (made, err);
   }
 
   /// Returns (temporary password, error).

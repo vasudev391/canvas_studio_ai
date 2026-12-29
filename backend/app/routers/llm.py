@@ -1,6 +1,4 @@
-import ipaddress
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import or_, select, update
@@ -11,7 +9,7 @@ from app.deps import client_ip, current_user, get_session, get_settings
 from app.models import LlmProviderRow, User, UserLimit
 from app.schemas.studio import IdIn, ProviderIn
 from app.serializers import provider_json
-from app.services import audit
+from app.services import addresses, audit, running
 from app.services.secrets import encrypt
 
 router = APIRouter(prefix="/api/llm", tags=["ai models"])
@@ -62,18 +60,13 @@ def get_provider(session: Session, provider_id: str | None, user: User | None = 
     return p
 
 
-def _check_own(session: Session, user: User, body: ProviderIn) -> None:
-    """Rules for a model that isn't the admin's: the server will call this address."""
-    if _allowed(session, user):
+def _check(session: Session, user: User, body: ProviderIn) -> None:
+    """The server will call this address, so it must be on the company network, for admins too."""
+    if not _is_admin(user) and _allowed(session, user):
         raise HTTPException(403, "An admin chose which AI models your account can use, so you can't add your own.")
-    host = (urlsplit(body.base_url.strip()).hostname or "").lower()
-    try:
-        ip = ipaddress.ip_address(host)
-        ok = ip.is_private and not ip.is_link_local and not ip.is_unspecified
-    except ValueError:
-        ok = host == "localhost" or host != "metadata.google.internal" and (host.endswith((".local", ".internal", ".lan")) or "njgroup" in host or "njindia" in host)
-    if not ok or urlsplit(body.base_url.strip()).scheme not in ("http", "https"):
-        raise HTTPException(422, "Use a self-hosted model: an address on this computer or the company network, such as http://10.0.0.5:8000/v1.")
+    extra = body.model_extra or {}
+    if why := addresses.problem(body.base_url, *(str(extra.get(k) or "") for k in ("chat_path", "models_path")), must_exist=False):
+        raise HTTPException(422, why)
 
 
 @router.get("/providers")
@@ -89,15 +82,22 @@ def providers(user: User = Depends(current_user), session: Session = Depends(get
 @router.post("/providers")
 def create(body: ProviderIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     """An admin adds a model for everyone; anyone else adds one for themselves."""
-    if not _is_admin(user):
-        _check_own(session, user, body)
+    _check(session, user, body)
     p = LlmProviderRow(created_by=user.id, owner_id=None if _is_admin(user) else user.id, settings_json={})
     _apply(p, body, settings)
     session.add(p)
     session.flush()
+    _keep_one_active(session)
     audit.log(session, user, "model.create", "llm_provider", p.id, after={"name": p.name, "base_url": p.base_url, "model": p.model}, ip=client_ip(request))
     session.commit()
     return provider_json(p)
+
+
+def _keep_one_active(session: Session) -> None:
+    """Without one in use, people who have no model of their own can't build."""
+    shared = session.scalars(select(LlmProviderRow).where(LlmProviderRow.owner_id.is_(None)).order_by(LlmProviderRow.name)).all()
+    if shared and not any(p.is_active for p in shared):
+        shared[0].is_active = True
 
 
 def _mine_to_edit(session: Session, user: User, pid: str) -> LlmProviderRow:
@@ -112,8 +112,7 @@ def _mine_to_edit(session: Session, user: User, pid: str) -> LlmProviderRow:
 @router.patch("/providers/{pid}")
 def edit(pid: str, body: ProviderIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     p = _mine_to_edit(session, user, pid)
-    if not _is_admin(user):
-        _check_own(session, user, body)
+    _check(session, user, body)
     before = {"name": p.name, "base_url": p.base_url, "model": p.model}
     _apply(p, body, settings)
     audit.log(session, user, "model.update", "llm_provider", p.id, before=before, after={"name": p.name, "base_url": p.base_url, "model": p.model}, ip=client_ip(request))
@@ -127,6 +126,8 @@ def delete(pid: str, request: Request, user: User = Depends(current_user), sessi
     audit.log(session, user, "model.delete", "llm_provider", p.id, before={"name": p.name}, ip=client_ip(request))
     session.execute(update(User).where(User.llm_provider_id == p.id).values(llm_provider_id=None))
     session.delete(p)
+    session.flush()
+    _keep_one_active(session)
     session.commit()
     return Response(status_code=204)
 
@@ -158,11 +159,12 @@ def test(body: ProviderIn, request: Request, user: User = Depends(current_user),
     if saved is not None and not _editable(saved, user):
         p = saved  # as saved: a changed address would receive the shared key
     else:
-        if not _is_admin(user):
-            _check_own(session, user, body)
-        p = LlmProviderRow(settings_json=dict(saved.settings_json) if saved else {}, api_key_encrypted=saved.api_key_encrypted if saved else "")
+        _check(session, user, body)
+        p = LlmProviderRow(owner_id=None if _is_admin(user) else user.id, settings_json=dict(saved.settings_json) if saved else {}, api_key_encrypted=saved.api_key_encrypted if saved else "")
         _apply(p, body, settings)
-    result = request.app.state.llm_probe(p, key_secret=settings.key_encryption_key or settings.jwt_secret)
+    with running.job(session, user, limited=False):
+        session.commit()  # the test can take a minute; don't hold the database meanwhile
+        result = request.app.state.llm_probe(p, key_secret=settings.key_encryption_key or settings.jwt_secret)
     return {**result, "at": datetime.now(UTC).isoformat()}
 
 

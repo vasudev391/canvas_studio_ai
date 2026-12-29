@@ -1,6 +1,6 @@
 """JSON shapes the Flutter app reads (snake_case, matching its fromJson)."""
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import AttachmentRow, Chat, LlmProviderRow, Message, Project, Revision, Style
@@ -27,34 +27,54 @@ def revision_json(r: Revision) -> dict:
 
 
 def chat_json(session: Session, c: Chat, full: bool = True) -> dict:
-    out = {
-        "id": c.id,
-        "title": c.title,
-        "project_id": c.project_id,
-        "input": c.input_kind,
-        "updated_at": iso(c.updated_at),
-        "archived": c.archived,
-        "user_id": c.user_id,
-        "style_id": c.style_id,
-    }
-    if c.style_id:
-        st = session.get(Style, c.style_id)
-        out["style_removed"] = st is None or st.deleted_at is not None
-        out["style_name"] = st.name if st else ""
+    return chats_json(session, [c], full=full)[0]
+
+
+def chats_json(session: Session, chats: list[Chat], full: bool = True, screens: bool = True) -> list[dict]:
+    """The same few queries for any number of chats. Without [screens] the HTML
+    stays in the database and only its size is sent; the app asks for one chat's
+    screens when it shows them."""
+    style_ids = {c.style_id for c in chats if c.style_id}
+    styles = {s.id: s for s in session.scalars(select(Style).where(Style.id.in_(style_ids)))} if style_ids else {}
+    out = {}
+    for c in chats:
+        out[c.id] = j = {
+            "id": c.id,
+            "title": c.title,
+            "project_id": c.project_id,
+            "input": c.input_kind,
+            "updated_at": iso(c.updated_at),
+            "archived": c.archived,
+            "user_id": c.user_id,
+            "style_id": c.style_id,
+        }
+        if c.style_id:
+            st = styles.get(c.style_id)
+            j["style_removed"] = st is None or st.deleted_at is not None
+            j["style_name"] = st.name if st else ""
+        if full:
+            j["messages"], j["revisions"] = [], []
+            if not screens:
+                j["partial"] = True
     if not full:
-        return out
-    msgs = session.scalars(select(Message).where(Message.chat_id == c.id).order_by(Message.created_at, Message.id)).all()
-    atts: dict[str, list] = {}
-    if msgs:
-        for a in session.scalars(select(AttachmentRow).where(AttachmentRow.message_id.in_([m.id for m in msgs]))):
+        return list(out.values())
+    ids = list(out)
+    for part in (ids[i : i + 500] for i in range(0, len(ids), 500)):  # databases limit the values in one question
+        atts: dict[str, list] = {}
+        for a in session.scalars(select(AttachmentRow).join(Message, Message.id == AttachmentRow.message_id).where(Message.chat_id.in_(part))):
             atts.setdefault(a.message_id, []).append(attachment_json(a))
-    revs = session.scalars(select(Revision).where(Revision.chat_id == c.id).order_by(Revision.created_at, Revision.id)).all()
-    out["messages"] = [
-        {"id": m.id, "sender": m.sender, "text": m.text, "revision": m.revision_id, "attachments": atts.get(m.id, []), "error": bool(m.error), "created_at": iso(m.created_at), "plan": m.plan_json}
-        for m in msgs
-    ]
-    out["revisions"] = [revision_json(r) for r in revs]
-    return out
+        for m in session.scalars(select(Message).where(Message.chat_id.in_(part)).order_by(Message.created_at, Message.id)):
+            out[m.chat_id]["messages"].append(
+                {"id": m.id, "sender": m.sender, "text": m.text, "revision": m.revision_id, "attachments": atts.get(m.id, []), "error": bool(m.error), "created_at": iso(m.created_at), "plan": m.plan_json}
+            )
+        revisions = select(Revision).where(Revision.chat_id.in_(part)).order_by(Revision.created_at, Revision.id)
+        if screens:
+            for r in session.scalars(revisions):
+                out[r.chat_id]["revisions"].append(revision_json(r))
+        else:
+            for r in session.execute(revisions.with_only_columns(Revision.chat_id, Revision.label, Revision.note, Revision.created_at, Revision.model, Revision.seconds, Revision.is_alternative, func.length(Revision.html).label("size"))):
+                out[r.chat_id]["revisions"].append({"id": r.label, "note": r.note, "created_at": iso(r.created_at), "size": r.size, "model": r.model, "seconds": r.seconds, "alternative": r.is_alternative})
+    return list(out.values())
 
 
 def project_json(p: Project, chat_count: int = 0) -> dict:

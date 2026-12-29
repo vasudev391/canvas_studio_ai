@@ -2,6 +2,57 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 29 December 2026, accounts and on-premises models
+
+- **Admin → Users → Add user:** an admin adds a person with a name, email and first password. Without a password, one is made and shown once. Only a super admin can add an admin.
+- **Create an account** on the sign-in page: a new person fills in a form and an admin approves it. A super admin can turn this off, which also hides the button, or allow only some email domains, in Admin → Settings.
+- Only on-premises AI models can be saved, tested or used, for admins too. The address must lead to this computer or the company network.
+
+## 29 December 2026, full code review
+
+### Safer
+- A model added by a user is called only on a private network address. The server checks this before every call.
+- The server also hides e-mail addresses, mobile, PAN and Aadhaar numbers in file text, including Aadhaar numbers written without spaces.
+- One answer at a time in a chat, three requests at a time for each person, and 24 for everyone together.
+- An update changes a copy of the database and uses it only when everything worked.
+- Chat messages and uploads older than the time set in Admin → Settings are now really deleted, once a day.
+- Without a server (local mode), each person's AI models are their own, and closing the tab signs out.
+
+### Fixed
+- Undo goes back one more screen each time you press it.
+- A message you typed stays in the box when it can't be sent, and when you switch tabs in the chat panel.
+- Answers picked on a plan stay picked after a failed build. If the AI asks something instead of building, the plan can be approved again.
+- Deleting a shared style during a build no longer changes the chat's last message.
+- If the server refuses to delete, rename or archive a chat, the chat comes back and you see why.
+- A search that is still active is shown in its box in History and Admin → Users. Usage & limits always shows everyone.
+- Buttons and side menu rows work with the Tab, Enter and Space keys.
+- The reminder to change your password is shown again to the next person.
+- Comments are marked as resolved only after a new screen is made from them.
+- On a phone, the app goes to the preview only when there is a new screen.
+
+## 29 December 2026, second update
+
+### New
+- Paste your AI model's settings as JSON or YAML in Settings → AI model → Add provider. The form fills in, and the connection is tested.
+- The connection test now asks the model a one-word question, so it shows that the model really answers.
+
+### Faster
+- The chat list no longer downloads every screen. A chat's screens load when you open it.
+- The app's files are sent compressed.
+- Prototypes and Admin → Designs show 12 live screens at a time.
+- With Ollama, the model stays loaded for 30 minutes after an answer.
+
+### Safer updates
+- Saved models, settings and chats stay when the app is updated. A server setting no longer replaces a change made in the app.
+- The database is copied to studio-data/backups before an update changes its tables. The last 5 copies are kept.
+- Starting the app after a code change replaces the old backend.
+
+### Fixed
+- Undo and Restore are saved, so the next change builds on the restored screen.
+- If the server stops while it is building, the chat says so and the plan can be approved again.
+- Admin → Users shows everyone, not only the first 100 people.
+- Previews on Prototypes no longer cover the title and buttons.
+
 ## 29 December 2026
 
 ### New

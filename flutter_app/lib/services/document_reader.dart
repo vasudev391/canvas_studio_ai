@@ -235,9 +235,10 @@ class DocumentReader {
 
 /// No client personal data goes into a prompt: e-mail addresses, Indian mobile
 /// numbers, PAN and Aadhaar numbers in a file are replaced. Names can't be told
-/// apart from other words, so they stay.
+/// apart from other words, so they stay. The server hides the same things again
+/// (backend/app/services/privacy.py).
 String hidePersonalData(String s) => s
-    .replaceAll(RegExp(r'[\w.+-]+@[\w-]+\.[\w.]+'), '[e-mail]')
+    .replaceAll(RegExp(r'(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}\.[\w.]*\w'), '[e-mail]')
     .replaceAll(RegExp(r'\b[A-Z]{5}\d{4}[A-Z]\b'), '[PAN]')
-    .replaceAll(RegExp(r'(?<![\d.])(?:\+?91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?![\d.])'), '[mobile]')
-    .replaceAll(RegExp(r'(?<![\d.])\d{4}[ -]\d{4}[ -]\d{4}(?![\d.])'), '[Aadhaar]');
+    .replaceAll(RegExp(r'(?<![\d.])(?:\+?91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?!\d|\.\d)'), '[mobile]')
+    .replaceAll(RegExp(r'(?<![\d.])(?:\d{4}[ -]\d{4}[ -]\d{4}|[2-9]\d{11})(?!\d|\.\d)'), '[Aadhaar]');

@@ -108,8 +108,8 @@ class AdminDesignsView extends ConsumerWidget {
         onRetry: () => ref.invalidate(adminDesignsProvider),
         data: (rows) => rows.isEmpty
             ? const EmptyNote('No screens generated yet.')
-            : Wrap(spacing: 12, runSpacing: 12, children: [
-                for (final d in rows)
+            : ShowMore(total: rows.length, builder: (count) => Wrap(spacing: 12, runSpacing: 12, children: [
+                for (final d in rows.take(count))
                   SizedBox(
                     width: 260,
                     child: Panel(
@@ -125,7 +125,7 @@ class AdminDesignsView extends ConsumerWidget {
                       ]),
                     ),
                   ),
-              ]),
+              ])),
       ),
     ]);
   }

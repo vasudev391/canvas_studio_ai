@@ -173,10 +173,10 @@ def test_ollama_thinking_is_off_unless_asked_for(monkeypatch, settings_json, sen
         return httpx.Response(200, json={"message": {"content": "ok"}, "prompt_eval_count": 7, "eval_count": 3})
 
     monkeypatch.setattr(httpx, "post", post)
-    p = LlmProviderRow(name="q", kind="ollama", base_url="http://x/v1", model="qwen3.5:0.8b", settings_json=settings_json)
+    p = LlmProviderRow(name="q", kind="ollama", base_url="http://10.0.0.9/v1", model="qwen3.5:0.8b", settings_json=settings_json)
     messages = [{"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": PNG}}]}]
     assert llm_client.complete(p, messages, 0.1) == ("ok", {"prompt_tokens": 7, "completion_tokens": 3})
-    assert seen["think"] is sent and seen["url"] == "http://x/api/chat"
+    assert seen["think"] is sent and seen["url"] == "http://10.0.0.9/api/chat"
     # The context length goes with the request; through /v1 Ollama would keep 4096.
     assert seen["options"]["num_ctx"] == settings_json.get("context_window", 16384)
     assert seen["messages"] == [{"role": "user", "content": "hi", "images": [PNG.split(",")[1]]}]
@@ -204,7 +204,7 @@ def test_a_file_is_explained_part_by_part(client, session, admin_token, user_tok
 def test_only_a_few_pictures_go_in_one_request(client, admin_token, user_token):
     fake = client.app.state.llm = SeqLlm([json.dumps(PLAN)])
     _vision(client, admin_token)
-    files = [{"name": f"{i}.png", "mime": "image/png", "data_url": PNG} for i in range(5)]
+    files = [{"name": f"{i}.png", "mime": "image/png", "data_url": f"{PNG[:-4]}{i}{i}{i}="} for i in range(5)]
     client.post("/api/plan-ui", json={"chat_id": _chat(client, user_token)["id"], "prompt": "Loan screen", "files": files}, headers=bearer(user_token))
     sent = fake.calls[0][1]["content"]
     assert sum(p["type"] == "image_url" for p in sent) == 3 and "5 pictures were attached" in sent[0]["text"]

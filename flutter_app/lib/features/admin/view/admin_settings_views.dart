@@ -17,7 +17,7 @@ class AdminLimitsView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = StudioColors.of(context);
-    final users = ref.watch(adminUsersProvider);
+    final users = ref.watch(adminEveryoneProvider);
     return PageBody(maxWidth: 1000, children: [
       const PageHeading(kicker: 'Usage & limits', title: 'How much each person can generate'),
       const SizedBox(height: 18),
@@ -167,12 +167,12 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
             contentPadding: EdgeInsets.zero,
             value: _open,
             onChanged: (v) => setState(() => _open = v),
-            title: const Text('People can ask for access'),
+            title: const Text('People can create an account'),
             subtitle: Text('New requests wait for an admin. They get an email when approved.', style: TextStyle(color: c.text3, fontSize: 12)),
           ),
           const SizedBox(height: 8),
           TextField(controller: _domains, decoration: const InputDecoration(labelText: 'Allowed email domains', hintText: 'njgroup.in, njindiainvest.com — empty = any')),
-          if (demo) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Sign-up forms and emails work in server mode.', style: TextStyle(fontSize: 12, color: c.warning))),
+          if (demo) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Emails work in server mode.', style: TextStyle(fontSize: 12, color: c.warning))),
         ]),
       ),
       const SizedBox(height: 14),

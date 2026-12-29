@@ -10,6 +10,7 @@ import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../../data/sources/llm_probe.dart';
 import '../view_model/ai_model_view_model.dart';
+import 'paste_provider_dialog.dart';
 
 /// Add or edit one AI model provider. [providerId] is an id or 'new'.
 class AiModelEditorView extends ConsumerWidget {
@@ -75,6 +76,30 @@ class _EditorState extends ConsumerState<_Editor> {
   /// (switching server type, picking a model from the test result).
   void _sync(TextEditingController c, String v) {
     if (c.text != v) c.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+  }
+
+  int pasted = 0; // the number fields start again with the pasted values
+
+  Future<void> _paste() async {
+    final p = await showPasteProviderDialog(context, ref.read(llmEditorViewModelProvider(widget.providerId)).draft);
+    if (p == null || !mounted) return;
+    for (final (ctrl, v) in [(apiKey, p.apiKey ?? ''), (chatPath, p.chatPath), (modelsPath, p.modelsPath), (authHeader, p.authHeader), (authPrefix, p.authPrefix)]) {
+      _sync(ctrl, v);
+    }
+    final old = [...headers];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final (k, v) in old) {
+        k.dispose();
+        v.dispose();
+      }
+    });
+    setState(() {
+      pasted++;
+      headers
+        ..clear()
+        ..addAll([for (final e in p.extraHeaders.entries) (TextEditingController(text: e.key), TextEditingController(text: e.value))]);
+    });
+    await vm.fill(p);
   }
 
   Future<void> _save({bool use = false}) async {
@@ -149,7 +174,7 @@ class _EditorState extends ConsumerState<_Editor> {
                   child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Icon(Icons.warning_amber_rounded, size: 16, color: c.warning),
                     const SizedBox(width: 8),
-                    Expanded(child: Text('This doesn’t look like this computer or the company network. Only self-hosted models are allowed — check before sending any data.', style: TextStyle(fontSize: 12, height: 1.4, color: c.warning))),
+                    Expanded(child: Text('This doesn’t look like this computer or the company network. Only on-premises models can be used, so an outside address is refused.', style: TextStyle(fontSize: 12, height: 1.4, color: c.warning))),
                   ]),
                 ),
         ),
@@ -187,7 +212,7 @@ class _EditorState extends ConsumerState<_Editor> {
         Row(children: [
           StudioButton(label: 'Test connection', icon: Icons.network_check, busy: st.testing, onPressed: vm.test),
           const SizedBox(width: 12),
-          if (!st.testing && st.test == null) Expanded(child: Text('Checks the address, key and model.', style: TextStyle(fontSize: 12, color: c.text3))),
+          if (!st.testing && st.test == null) Expanded(child: Text('Checks the address, the key, and that the model answers.', style: TextStyle(fontSize: 12, color: c.text3))),
         ]),
         AnimatedSwitcher(duration: const Duration(milliseconds: 200), child: st.test == null ? const SizedBox.shrink() : _TestResult(key: ValueKey(st.test!.at), result: st.test!, current: d.model, onPick: (m) => vm.edit((p) => p.copyWith(model: m)))),
       ]),
@@ -261,7 +286,7 @@ class _EditorState extends ConsumerState<_Editor> {
           Segmented<ReasoningEffort>(values: ReasoningEffort.values, selected: d.reasoning, label: (r) => r.name[0].toUpperCase() + r.name.substring(1), onChanged: (r) => vm.edit((p) => p.copyWith(reasoning: r))),
         ]),
         const SizedBox(height: 16),
-        Wrap(spacing: 12, runSpacing: 14, children: [
+        Wrap(key: ValueKey('numbers-$pasted'), spacing: 12, runSpacing: 14, children: [
           _NumField(label: 'Max output tokens', value: d.maxOutputTokens, error: err['maxOutputTokens'], onChanged: (v) => vm.edit((p) => p.copyWith(maxOutputTokens: v))),
           _NumField(label: 'Context window', value: d.contextWindow, error: err['contextWindow'], onChanged: (v) => vm.edit((p) => p.copyWith(contextWindow: v))),
           _NumField(label: 'Timeout (seconds)', value: d.timeoutSeconds, onChanged: (v) => vm.edit((p) => p.copyWith(timeoutSeconds: v))),
@@ -298,6 +323,11 @@ class _EditorState extends ConsumerState<_Editor> {
             title: d.isNew ? 'Add a model provider' : 'Edit ${d.name.isEmpty ? 'provider' : d.name}',
             description: 'Works with any self-hosted server that speaks the OpenAI-compatible API.',
           ),
+          const SizedBox(height: 14),
+          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            StudioButton(label: 'Paste JSON or YAML', icon: Icons.content_paste, onPressed: _paste),
+            Text('Have the settings as text? Paste them, or fill in the form below. You do this once; they stay saved.', style: TextStyle(fontSize: 12, color: c.text3)),
+          ]),
           const SizedBox(height: 20),
           LayoutBuilder(builder: (context, box) {
             final left = Column(children: [kindPicker, const SizedBox(height: 16), connection, const SizedBox(height: 16), advanced]);

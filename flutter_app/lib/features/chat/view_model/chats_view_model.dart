@@ -45,13 +45,46 @@ class ChatsViewModel extends AsyncNotifier<List<Chat>> {
 
   Future<void> rename(String id, String title) async {
     if (title.trim().isEmpty) return;
+    final old = byId(id)?.title;
     modify(id, (c) => c.copyWith(title: title.trim()));
-    await persist(id);
+    await _keepOr(() => persist(id), () => modify(id, (c) => c.copyWith(title: old)));
   }
 
   Future<void> toggleArchived(String id) async {
+    final old = byId(id)?.archived;
     modify(id, (c) => c.copyWith(archived: !c.archived));
-    await persist(id);
+    await _keepOr(() => persist(id), () => modify(id, (c) => c.copyWith(archived: old)));
+  }
+
+  /// Runs [save]; when it can't be saved, puts the old value [back] and throws.
+  Future<void> _keepOr(Future<void> Function() save, void Function() back) async {
+    try {
+      await save();
+    } catch (_) {
+      if (ref.mounted) back();
+      rethrow;
+    }
+  }
+
+  /// A shared style was deleted: chats on it follow nothing from now on.
+  void styleGone(String styleId) {
+    final list = state.value;
+    if (list != null) state = AsyncData([for (final c in list) c.styleId == styleId ? c.copyWith(styleRemoved: true) : c]);
+  }
+
+  final _loading = <String, Future<void>>{};
+
+  /// Fetches the screens of a chat that was listed without them.
+  Future<void> loadScreens(String id) {
+    if (byId(id)?.partial != true) return Future.value();
+    return _loading[id] ??= _loadScreens(id).whenComplete(() { _loading.remove(id); }); // returning it would wait for itself
+  }
+
+  Future<void> _loadScreens(String id) async {
+    final full = await ref.read(chatRepositoryProvider).chat(id);
+    if (!ref.mounted) return;
+    final there = {for (final r in full.revisions) r.id};
+    modify(id, (c) => c.copyWith(partial: false, revisions: [...full.revisions, for (final r in c.revisions) if (r.html.isNotEmpty && !there.contains(r.id)) r]));
   }
 
   final _saving = <String, Future<void>>{};
@@ -83,8 +116,13 @@ class ChatsViewModel extends AsyncNotifier<List<Chat>> {
   void add(Chat chat) => state = AsyncData([chat, ...?state.value]);
 
   Future<void> delete(String id) async {
-    state = AsyncData([for (final c in state.value ?? const <Chat>[]) if (c.id != id) c]);
-    await ref.read(chatRepositoryProvider).delete(id);
+    final all = state.value ?? const <Chat>[];
+    final at = all.indexWhere((c) => c.id == id);
+    state = AsyncData([for (final c in all) if (c.id != id) c]);
+    await _keepOr(() => ref.read(chatRepositoryProvider).delete(id), () {
+      final now = state.value ?? const <Chat>[];
+      if (at >= 0 && byId(id) == null) state = AsyncData([...now]..insert(at.clamp(0, now.length), all[at]));
+    });
   }
 }
 
@@ -96,6 +134,9 @@ final chatByIdProvider = Provider.family<Chat?, String>((ref, id) {
   }
   return null;
 });
+
+/// Loads one chat's screens while something shows them.
+final chatScreensProvider = FutureProvider.autoDispose.family<void, String>((ref, id) => ref.read(chatsViewModelProvider.notifier).loadScreens(id), retry: (count, error) => null);
 
 /// Chats that have a generated screen: these are the prototypes.
 final prototypesProvider = Provider<AsyncValue<List<Chat>>>((ref) => ref

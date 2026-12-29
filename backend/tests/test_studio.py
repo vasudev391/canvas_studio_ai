@@ -1,3 +1,4 @@
+import socket
 from datetime import timedelta
 
 import pytest
@@ -168,8 +169,25 @@ def test_a_user_cannot_touch_the_shared_model(client, admin_token, user_token):
     assert "10.6.6.6" not in r.json()["message"]
 
 
+@pytest.fixture
+def dns(monkeypatch):
+    names = {"api.openai.com": "20.1.1.0", "metadata.google.internal": "169.254.169.254", "njgroup.openai.azure.com": "20.1.1.1", "njgroup-evil.com": "20.1.1.2", "sneaky.internal": "20.1.1.3", "qwen.njgroup.in": "10.1.2.3", "link.local": "169.254.169.254"}
+
+    def find(host, port, *a, **k):
+        try:
+            socket.inet_aton(host)
+        except OSError:
+            if host not in names:
+                raise socket.gaierror("unknown")
+            host = names[host]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host, port or 80))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", find)
+    return names
+
+
 @pytest.mark.parametrize("url", ["https://api.openai.com/v1", "http://8.8.8.8/v1", "http://169.254.169.254/v1", "http://metadata.google.internal/v1", "ftp://10.0.0.1/v1", ""])
-def test_a_users_model_must_be_self_hosted(client, user_token, url):
+def test_a_users_model_must_be_self_hosted(client, user_token, dns, url):
     assert client.post("/api/llm/providers", json={**MINE, "base_url": url}, headers=bearer(user_token)).status_code == 422
 
 
@@ -273,3 +291,78 @@ def test_refreshing_a_profile_keeps_my_choices(client, admin_token, user_token):
     assert [(w["name"], w["reuse"]) for w in saved["widgets"]] == [("OldCard", False), ("New", True), ("Newer", True)]
     assert saved["colors"] == fresh["colors"] and saved["widgets"][0]["uses"] == 5
     assert client.put(f"/api/projects/{pid}/profile", json={"profile": {}}, headers=bearer(admin_token)).status_code == 404
+
+
+def test_restoring_a_revision_is_kept_and_the_next_change_builds_on_it(client, admin_token, user_token):
+    seen = []
+
+    def llm(provider, messages, temperature):
+        seen.append(str(messages))
+        return f"Done.\n```html\n<!DOCTYPE html><html><body>screen {len(seen)}</body></html>\n```", {}
+
+    client.app.state.llm = llm
+    _provider(client, admin_token)
+    chat = _chat(client, user_token)
+    for text in ("a loan form", "make it blue"):
+        assert client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": text}, headers=bearer(user_token)).status_code == 200
+    url = f"/api/chats/{chat['id']}"
+    r = client.post(f"{url}/restore", json={"revision": "A"}, headers=bearer(user_token))
+    assert r.status_code == 200 and (r.json()["id"], r.json()["note"]) == ("C", "Restored REV A") and "screen 1" in r.json()["html"]
+    assert [x["id"] for x in client.get(url, headers=bearer(user_token)).json()["revisions"]] == ["A", "B", "C"]
+    client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "add a button"}, headers=bearer(user_token))
+    assert "screen 1" in seen[-1] and "screen 2" not in seen[-1]
+    assert client.post(f"{url}/restore", json={"revision": "Z"}, headers=bearer(user_token)).status_code == 404
+    assert client.post(f"{url}/restore", json={"revision": "A"}, headers=bearer(admin_token)).status_code == 404
+
+
+def _probe(monkeypatch, models, chat):
+    """Runs the connection test against a made-up model server."""
+    import httpx
+
+    from app.models import LlmProviderRow
+    from app.services import llm_client
+
+    monkeypatch.setattr(httpx, "get", lambda url, **_: httpx.Response(*models, request=httpx.Request("GET", url)))
+    asked = []
+
+    def post(url, json, **_):
+        asked.append(json)
+        return httpx.Response(*chat, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    p = LlmProviderRow(kind="vllm", base_url="http://10.0.0.9/v1", model="qwen4", settings_json={"max_output_tokens": 8192, "timeout_seconds": 600})
+    r = llm_client.probe(p)
+    assert p.settings_json == {"max_output_tokens": 8192, "timeout_seconds": 600}
+    return r, asked
+
+
+def _json(status, body):
+    import json as j
+
+    return status, {"content-type": "application/json"}, j.dumps(body).encode()
+
+
+LISTED = _json(200, {"data": [{"id": "qwen4"}]})
+ANSWER = _json(200, {"choices": [{"message": {"content": "OK"}}]})
+
+
+def test_the_connection_test_really_asks_the_model(monkeypatch):
+    import httpx
+
+    real = httpx.Response
+    monkeypatch.setattr(httpx, "Response", lambda s, h=None, c=None, **k: real(s, headers=h, content=c, **k))
+    r, asked = _probe(monkeypatch, LISTED, ANSWER)
+    assert r["ok"] and r["model_found"] and "answered" in r["message"]
+    assert len(asked) == 1 and asked[0]["max_tokens"] <= 16
+
+    r, _ = _probe(monkeypatch, LISTED, _json(500, {"error": "out of memory"}))
+    assert not r["ok"] and "out of memory" in r["message"] and r["models"] == ["qwen4"]
+
+    r, _ = _probe(monkeypatch, _json(404, {}), ANSWER)  # a gateway without a model list
+    assert r["ok"] and r["model_found"]
+
+    r, asked = _probe(monkeypatch, _json(401, {}), ANSWER)
+    assert not r["ok"] and "key" in r["message"] and asked == []
+
+    r, _ = _probe(monkeypatch, _json(200, {"data": [{"id": "other"}]}), _json(404, {"error": "no such model"}))
+    assert r["ok"] and not r["model_found"] and r["models"] == ["other"]  # the address is right: pick one of these

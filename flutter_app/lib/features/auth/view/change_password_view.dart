@@ -7,17 +7,26 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../view_model/session_view_model.dart';
 
-/// Hidden for the rest of this session once the person closes the banner.
-final _bannerClosed = ValueNotifier(false);
+/// Hidden for the rest of this session once the person closes the banner; the
+/// next person sees it again.
+class _BannerClosed extends Notifier<bool> {
+  @override
+  bool build() {
+    ref.watch(sessionViewModelProvider.select((s) => s.user?.id));
+    return false;
+  }
+
+  void close() => state = true;
+}
+
+final _bannerClosed = NotifierProvider<_BannerClosed, bool>(_BannerClosed.new);
 
 /// Shown on every page until a default or reset password is changed.
 class PasswordBanner extends ConsumerWidget {
   const PasswordBanner({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ValueListenableBuilder(valueListenable: _bannerClosed, builder: (context, closed, _) => _build(context, ref, closed));
-
-  Widget _build(BuildContext context, WidgetRef ref, bool closed) {
-    final must = !closed && ref.watch(sessionViewModelProvider.select((s) => s.user?.mustChangePassword ?? false));
+  Widget build(BuildContext context, WidgetRef ref) {
+    final must = !ref.watch(_bannerClosed) && ref.watch(sessionViewModelProvider.select((s) => s.user?.mustChangePassword ?? false));
     final c = StudioColors.of(context);
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),
@@ -35,7 +44,7 @@ class PasswordBanner extends ConsumerWidget {
                     StudioButton(label: 'Change password', dense: true, onPressed: () => context.push(Routes.changePassword)),
                   ]),
                 ),
-                StudioIconButton(icon: Icons.close, tooltip: 'Remind me later', onPressed: () => _bannerClosed.value = true),
+                StudioIconButton(icon: Icons.close, tooltip: 'Remind me later', onPressed: ref.read(_bannerClosed.notifier).close),
               ]),
             ),
     );

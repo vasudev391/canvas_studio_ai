@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/network/api_client.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
@@ -25,7 +26,8 @@ class HistoryView extends ConsumerWidget {
     return PageBody(maxWidth: 1100, children: [
       const PageHeading(kicker: 'History', title: 'All chats'),
       const SizedBox(height: 18),
-      TextField(
+      TextFormField(
+        initialValue: f.query, // still on from the last visit
         onChanged: vm.setQuery,
         style: const TextStyle(fontSize: 14),
         decoration: const InputDecoration(hintText: 'Search titles and messages', prefixIcon: Icon(Icons.search, size: 18)),
@@ -120,7 +122,7 @@ class _ChatRowState extends ConsumerState<_ChatRow> {
       ),
     );
     ctrl.dispose();
-    if (title != null) await ref.read(chatsViewModelProvider.notifier).rename(widget.chat.id, title);
+    if (title != null) await _try((chats) => chats.rename(widget.chat.id, title));
   }
 
   Future<void> _delete() async {
@@ -135,7 +137,17 @@ class _ChatRowState extends ConsumerState<_ChatRow> {
         ],
       ),
     );
-    if (ok == true) await ref.read(chatsViewModelProvider.notifier).delete(widget.chat.id);
+    if (ok == true) await _try((chats) => chats.delete(widget.chat.id));
+  }
+
+  /// Says so when the server refused; the row is then back as it was.
+  Future<void> _try(Future<void> Function(ChatsViewModel chats) change) async {
+    final messenger = ScaffoldMessenger.of(context); // the row may be gone by then
+    try {
+      await change(ref.read(chatsViewModelProvider.notifier));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e is ApiException ? e.message : 'That didn’t work: $e')));
+    }
   }
 
   @override
@@ -177,7 +189,7 @@ class _ChatRowState extends ConsumerState<_ChatRow> {
                 icon: Icon(Icons.more_horiz, size: 18, color: c.text2),
                 onSelected: (v) => switch (v) {
                   'rename' => _rename(),
-                  'archive' => ref.read(chatsViewModelProvider.notifier).toggleArchived(ch.id),
+                  'archive' => _try((chats) => chats.toggleArchived(ch.id)),
                   _ => _delete(),
                 },
                 itemBuilder: (_) => [

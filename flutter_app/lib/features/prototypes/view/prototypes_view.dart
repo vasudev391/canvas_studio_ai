@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../chat/view/screens_loader.dart';
 import '../../../core/di/providers.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
@@ -42,13 +43,15 @@ class PrototypesView extends ConsumerWidget {
                   }),
                 ]),
               )
-            : GridView.builder(
+            : ShowMore(
+                total: items.length,
+                builder: (count) => GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 300, mainAxisSpacing: 16, crossAxisSpacing: 16, mainAxisExtent: 470),
-                itemCount: items.length,
-                itemBuilder: (context, i) => _ProtoCard(chat: items[i]),
-              ),
+                itemCount: count,
+                itemBuilder: (context, i) => _ProtoCard(key: ValueKey(items[i].id), chat: items[i]),
+              )),
       ),
       const SizedBox(height: 20),
       if (local)
@@ -58,7 +61,7 @@ class PrototypesView extends ConsumerWidget {
 }
 
 class _ProtoCard extends ConsumerWidget {
-  const _ProtoCard({required this.chat});
+  const _ProtoCard({super.key, required this.chat});
   final Chat chat;
 
   @override
@@ -76,7 +79,7 @@ class _ProtoCard extends ConsumerWidget {
             Positioned.fill(
               child: ColoredBox(
                 color: Colors.white,
-                child: FittedBox(fit: BoxFit.cover, alignment: Alignment.topCenter, child: SizedBox(width: 360, height: 640, child: HtmlPreview(html: rev.html))),
+                child: FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, alignment: Alignment.topCenter, child: SizedBox(width: 360, height: 640, child: ScreensLoader(chatId: chat.id, child: HtmlPreview(html: rev.html)))),
               ),
             ),
             // Clicks open the chat instead of reaching the thumbnail.
@@ -98,9 +101,9 @@ class _ProtoCard extends ConsumerWidget {
                 icon: Icons.download_outlined,
                 tooltip: 'Download .html',
                 size: 32,
-                onPressed: () => files.saveText(fileName: '${FileService.safeName(chat.title)}_rev_${rev.id}.html', text: rev.html, mime: 'text/html'),
+                onPressed: chat.partial ? null : () => files.saveText(fileName: '${FileService.safeName(chat.title)}_rev_${rev.id}.html', text: rev.html, mime: 'text/html'),
               ),
-              StudioIconButton(icon: Icons.folder_zip_outlined, tooltip: 'Download all revisions (.zip)', size: 32, onPressed: () => files.saveChatZip(chat)),
+              StudioIconButton(icon: Icons.folder_zip_outlined, tooltip: 'Download all revisions (.zip)', size: 32, onPressed: chat.partial ? null : () => files.saveChatZip(chat)),
             ]),
           ]),
         ),

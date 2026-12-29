@@ -167,7 +167,7 @@ def test_requests_wait_their_turn(monkeypatch):
         return httpx.Response(200, json={"message": {"content": "ok"}})
 
     monkeypatch.setattr(httpx, "post", post)
-    p = LlmProviderRow(name="q", kind="ollama", base_url="http://turns/v1", model="q", settings_json={})
+    p = LlmProviderRow(name="q", kind="ollama", base_url="http://10.0.0.9/v1", model="q", settings_json={})
     ts = [threading.Thread(target=llm_client.complete, args=(p, [], 0.1)) for _ in range(4)]
     [t.start() for t in ts], [t.join() for t in ts]
     assert most == 1

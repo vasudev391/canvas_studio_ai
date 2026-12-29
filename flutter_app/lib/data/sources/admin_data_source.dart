@@ -11,6 +11,10 @@ abstract interface class AdminDataSource {
 
   Future<List<AdminUser>> users({AccountStatus? status, String query = ''});
   Future<AdminUserDetail> user(String id);
+
+  /// Adds a person who can sign in at once. Without a [password] one is made
+  /// and returned, to give to the person.
+  Future<String?> addUser({required String name, required String email, String department = '', Role role = Role.user, String password = ''});
   Future<AdminUser> approve(String id); // pending → active, emails the person
   Future<AdminUser> reject(String id);
   Future<AdminUser> setEnabled(String id, bool enabled); // disabling ends their sessions

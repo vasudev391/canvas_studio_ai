@@ -103,6 +103,12 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
 
   void edit(LlmProvider Function(LlmProvider) change) => state = state.copyWith(draft: change(state.draft));
 
+  /// Takes over pasted settings (the same model when one is being edited) and tests them.
+  Future<void> fill(LlmProvider p) {
+    state = state.copyWith(draft: p, test: null);
+    return test();
+  }
+
   /// Switching type fills that server's usual address (unless you typed one).
   void setKind(LlmKind k) {
     final d = state.draft;

@@ -14,6 +14,8 @@ if [ "${LOCAL_MODE:-false}" = true ]; then
 else
   python3 backend/start.py --port "$API_PORT" --web-port "$WEB_PORT" &
   API=$!
+  sleep 2
+  kill -0 $API 2>/dev/null || wait $API || exit 1  # refused to start: the reason is above
   trap 'kill $API 2>/dev/null || true; wait $API 2>/dev/null || true' EXIT  # wait: the port must be free again
   until curl -sf "http://127.0.0.1:$API_PORT/api/health" 2>/dev/null | grep -q nj-canvas-ai; do
     kill -0 $API 2>/dev/null || { echo "The backend didn't start; see the message above."; exit 1; }

@@ -19,8 +19,13 @@ class HttpAdminDataSource implements AdminDataSource {
 
   @override
   Future<List<AdminUser>> users({AccountStatus? status, String query = ''}) async {
-    final body = await _api.get('/api/admin/users', query: {if (status != null) 'status': status.name, if (query.trim().isNotEmpty) 'q': query.trim(), 'size': '100'});
-    return [for (final j in _items(body)) AdminUser.fromJson(j)];
+    final all = <AdminUser>[];
+    for (var page = 1;; page++) {
+      final body = await _api.get('/api/admin/users', query: {if (status != null) 'status': status.name, if (query.trim().isNotEmpty) 'q': query.trim(), 'size': '100', 'page': '$page'});
+      final items = _items(body);
+      all.addAll(items.map(AdminUser.fromJson));
+      if (items.isEmpty || all.length >= ((body as Map)['total'] as num? ?? 0)) return all;
+    }
   }
 
   @override
@@ -28,6 +33,10 @@ class HttpAdminDataSource implements AdminDataSource {
     final j = await _api.get('/api/admin/users/$id') as Map<String, dynamic>;
     return AdminUserDetail(user: AdminUser.fromJson(j), limit: UserLimit.fromJson(j['limits'] as Map<String, dynamic>? ?? const {}));
   }
+
+  @override
+  Future<String?> addUser({required String name, required String email, String department = '', Role role = Role.user, String password = ''}) async =>
+      (await _api.post('/api/admin/users', body: {'name': name, 'email': email, 'department': department, 'role': role.json, 'password': password}) as Map)['temp_password'] as String?;
 
   Future<AdminUser> _post(String path) async => AdminUser.fromJson(await _api.post(path) as Map<String, dynamic>);
 

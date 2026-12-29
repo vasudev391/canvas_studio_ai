@@ -3,6 +3,7 @@
 import base64
 import io
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -15,10 +16,10 @@ from app.db import utcnow
 from app.deps import current_user, get_session, get_settings
 from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, Revision, Style, User
 from app.routers.llm import get_provider
-from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, WidgetPatch
-from app.serializers import chat_json, project_json, revision_json
-from app.services import git_source, intake, limits
-from app.services.llm_client import CUT_OFF, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, CutOff, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, plan_text, system_prompt
+from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, RestoreIn, WidgetPatch
+from app.serializers import chat_json, chats_json, project_json, revision_json
+from app.services import git_source, intake, limits, running
+from app.services.llm_client import CUT_OFF, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, CutOff, as_list, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
@@ -46,9 +47,9 @@ def _own_project(session: Session, user: User, project_id: str) -> Project:
 
 
 @router.get("/chats")
-def list_chats(user: User = Depends(current_user), session: Session = Depends(get_session)):
+def list_chats(screens: bool = True, user: User = Depends(current_user), session: Session = Depends(get_session)):
     rows = session.scalars(select(Chat).where(Chat.user_id == user.id, Chat.deleted_at.is_(None)).order_by(Chat.updated_at.desc())).all()
-    return {"chats": [chat_json(session, c) for c in rows]}
+    return {"chats": chats_json(session, rows, screens=screens)}
 
 
 def _check_reference(session: Session, user: User, project_id: str | None, style_id: str | None) -> None:
@@ -95,6 +96,16 @@ def set_reference(chat_id: str, body: ReferenceIn, user: User = Depends(current_
     return chat_json(session, c, full=False)
 
 
+@router.post("/chats/{chat_id}/restore")
+def restore(chat_id: str, body: RestoreIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Adds a copy of an old revision as the newest one, so the next change builds on it."""
+    c = _own_chat(session, user, chat_id)
+    old = session.scalar(select(Revision).where(Revision.chat_id == c.id, Revision.label == body.revision))
+    if old is None:
+        raise HTTPException(404, "That revision wasn't found.")
+    return revision_json(_add_revision(session, c, user, note=f"Restored REV {old.label}", html=old.html, model=old.model))
+
+
 @router.delete("/chats/{chat_id}", status_code=204)
 def delete_chat(chat_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
     _own_chat(session, user, chat_id).deleted_at = utcnow()
@@ -109,13 +120,17 @@ def _save_files(session: Session, settings: Settings, user: User, message_id: st
     max_bytes = limits.default_plan(session).max_upload_mb * 1024 * 1024
     root = Path(settings.storage_dir)
     folder = root / "uploads" / user.id
+    checked = []  # all of them before the first is written
     for f in files:
-        raw = b""
-        if f.data_url and "," in f.data_url:
-            raw = base64.b64decode(f.data_url.split(",", 1)[1], validate=False)
+        try:
+            raw = base64.b64decode(f.data_url.split(",", 1)[1]) if f.data_url else b""
+        except ValueError:
+            raise HTTPException(422, f"{f.name} arrived damaged. Attach it again.")
         size = len(raw) or len((f.text or "").encode())
         if size > max_bytes:
             raise HTTPException(422, f"{f.name} is bigger than {max_bytes // (1024 * 1024)} MB.")
+        checked.append((f, raw, size))
+    for f, raw, size in checked:
         a = AttachmentRow(message_id=message_id, user_id=user.id, file_name=f.name, mime=f.mime, size_bytes=size, text_excerpt=(f.text or "")[:DOC_CHARS])
         session.add(a)
         if raw:
@@ -129,6 +144,24 @@ def _save_files(session: Session, settings: Settings, user: User, message_id: st
 
 def _label(n: int) -> str:
     return chr(ord("A") + n) if n < 26 else f"R{n + 1}"
+
+
+_labels = threading.Lock()
+
+
+def _add_revision(session: Session, chat: Chat, user: User, announced_by: Message | None = None, **fields) -> Revision:
+    """Saves the next revision, with the message that announces it. One at a time:
+    a restore during a build would get the same letter."""
+    with _labels:
+        count = session.scalar(select(func.count(Revision.id)).where(Revision.chat_id == chat.id)) or 0
+        new = Revision(chat_id=chat.id, label=_label(count), created_by=user.id, **fields)
+        session.add(new)
+        chat.updated_at = utcnow()
+        if announced_by is not None:
+            announced_by.revision_id = new.label
+            session.add(announced_by)
+        session.commit()
+    return new
 
 
 def _call(request: Request, settings: Settings, provider, messages, temperature):
@@ -161,7 +194,8 @@ def _content(text: str, files: list[FileIn], provider) -> list | str:
         images = images[:MAX_IMAGES]
     if images:
         docs += "Pictures shown, in this order: " + "; ".join(f.name for f in images) + "\n\n"
-    room = max(6000, doc_chars(provider) - IMAGE_CHARS * len(images))
+    # The text can hold the screen being changed, which takes room too.
+    room = max(6000, doc_chars(provider) - IMAGE_CHARS * len(images) - len(text))
     for f in files:
         if f.text:
             docs += f"--- {f.name} ---\n{f.text[:room]}"
@@ -185,6 +219,13 @@ def _stored_files(session: Session, settings: Settings, message_id: str) -> list
             data_url = f"data:{a.mime};base64," + base64.b64encode(path.read_bytes()).decode()
         out.append(FileIn(name=a.file_name, mime=a.mime, data_url=data_url, text=a.text_excerpt or None))
     return out
+
+
+def _distinct(files: list[FileIn]) -> list[FileIn]:
+    """After a failure people send the same files again. The model needs them
+    once: the newest document of each name, and each picture."""
+    out = {f.name if f.text else f.data_url: f for f in files}
+    return list(out.values())
 
 
 def _open_request(session: Session, chat: Chat) -> tuple[list[Message], dict | None, list[str]]:
@@ -219,7 +260,12 @@ def _say(session: Session, chat: Chat, text: str) -> Message:
 
 
 def _usage(usage: dict) -> dict:
-    return {"prompt_tokens": int(usage.get("prompt_tokens", 0)), "completion_tokens": int(usage.get("completion_tokens", 0))}
+    """Not every server fills these in, or with numbers."""
+    def n(key: str) -> int:
+        v = usage.get(key) if isinstance(usage, dict) else 0
+        return int(v) if isinstance(v, (int, float)) else 0
+
+    return {"prompt_tokens": n("prompt_tokens"), "completion_tokens": n("completion_tokens")}
 
 
 @router.post("/read-pdf")
@@ -246,7 +292,11 @@ def read_pdf(body: PdfIn, user: User = Depends(current_user), session: Session =
 def read_part(body: ReadPartIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     """Explains one part of an attached file. Saves nothing and doesn't count as a generation."""
     chat = _own_chat(session, user, body.chat_id)
-    limits.check(session, user)
+    with running.job(session, user):
+        return _read_part(body, request, chat, user, session, settings)
+
+
+def _read_part(body: ReadPartIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
     provider = get_provider(session, body.provider_id, user)
     files = [FileIn(name="picture", mime="image/png", data_url=u) for u in body.images]
     text = f"This part: {body.title}" + (f"\n\n{body.text}" if body.text.strip() else "\n\nIt has no text, only pictures.")
@@ -268,13 +318,17 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
     and questions; anything else gets a reply (plan = null) asking for what is
     missing. Builds nothing; the owner approves through /generate-ui."""
     chat = _own_chat(session, user, body.chat_id)
-    asked, waiting, talk = _open_request(session, chat)
     if not body.files and intake.small_talk(body.prompt):
-        reply = intake.small_talk_reply(body.prompt, waiting is not None)
+        reply = intake.small_talk_reply(body.prompt, _open_request(session, chat)[1] is not None)
         session.add(Message(chat_id=chat.id, sender="user", text=body.prompt))
         session.flush()
         return {"message_id": _say(session, chat, reply).id, "plan": None, "reply": reply, "steps": []}
-    limits.check(session, user)  # no point planning what can't be built
+    with running.job(session, user, chat_id=chat.id):  # it also checks the limit: no point planning what can't be built
+        return _plan(body, request, chat, user, session, settings)
+
+
+def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
+    asked, waiting, talk = _open_request(session, chat)
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
     vision = bool((provider.settings_json or {}).get("vision"))
@@ -289,7 +343,7 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
     if design := design_text(profile):
         text += f"\n\nThe screens must follow the reference \"{project_name}\":\n{design}"
     text = f"{text}\n\nTheir latest message: {body.prompt}" if asked else f"{text}\n\nRequest: {body.prompt}"
-    files = [f for m in asked for f in _stored_files(session, settings, m.id)] + body.files
+    files = _distinct([f for m in asked for f in _stored_files(session, settings, m.id)] + body.files)
     messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": _content(text, files, provider)}]
 
     user_msg = Message(chat_id=chat.id, sender="user", text=body.prompt)
@@ -340,17 +394,19 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
 @router.post("/generate-ui")
 def generate(body: GenerateIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     chat = _own_chat(session, user, body.chat_id)
-    limits.check(session, user)
-    provider = get_provider(session, body.provider_id, user)
-    profile, project_name = _reference(session, chat)
-
     if not body.plan_message_id and not body.files and intake.small_talk(body.prompt):
         session.add(Message(chat_id=chat.id, sender="user", text=body.prompt))
         session.flush()
         reply = intake.small_talk_reply(body.prompt)
         _say(session, chat, reply)
         return {"reply": reply, "revision": None}
+    with running.job(session, user, chat_id=chat.id, counted=True):
+        return _generate(body, request, chat, user, session, settings)
 
+
+def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
+    provider = get_provider(session, body.provider_id, user)
+    profile, project_name = _reference(session, chat)
     files, text, plan_msg = body.files, body.prompt, None
     if body.plan_message_id:
         plan_msg = session.get(Message, body.plan_message_id)
@@ -361,8 +417,8 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
         agreed = {**plan_msg.plan_json, "answers": [a[:500] for a in body.answers]}
         ids = agreed.get("request_ids") or [agreed.get("user_message_id") or ""]
         originals = [m for m in (session.get(Message, i) for i in ids) if m is not None]
-        files = [f for m in originals for f in _stored_files(session, settings, m.id)]
-        text = "\n\n".join(x for x in [*(m.text for m in originals), plan_text(agreed), body.prompt] if x.strip())
+        files = _distinct([f for m in originals for f in _stored_files(session, settings, m.id)])
+        text = "\n\n".join(x for x in [*dict.fromkeys(m.text for m in originals), plan_text(agreed), body.prompt] if x.strip())
         plan_msg.plan_json = {**agreed, "status": "approved"}
 
     previous = session.scalar(select(Revision).where(Revision.chat_id == chat.id).order_by(Revision.created_at.desc(), Revision.id.desc()))
@@ -398,15 +454,17 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
     seconds = time.perf_counter() - start
 
     html, note = extract_html(answer)
+    reply = note or ("Done." if html else answer[:2000])
+    msg = Message(chat_id=chat.id, sender="ai", text=reply, error="" if html or answer.strip() else "no html")
     revision = None
     if html:
-        count = session.scalar(select(func.count(Revision.id)).where(Revision.chat_id == chat.id)) or 0
-        revision = Revision(chat_id=chat.id, label=_label(count), note=(note or shown or "Built from the plan")[:255], html=html, model=provider.model, seconds=round(seconds, 1), created_by=user.id)
-        session.add(revision)
-    reply = note or ("Done." if html else answer[:2000])
-    session.add(Message(chat_id=chat.id, sender="ai", text=reply, revision_id=revision.label if revision else None, error="" if html or answer.strip() else "no html"))
-    chat.updated_at = utcnow()
-    session.commit()
+        revision = _add_revision(session, chat, user, msg, note=(note or shown or "Built from the plan")[:255], html=html, model=provider.model, seconds=round(seconds, 1))
+    else:
+        if plan_msg:  # it asked or refused instead of building: the plan still stands
+            plan_msg.plan_json = {**plan_msg.plan_json, "status": "waiting"}
+        session.add(msg)
+        chat.updated_at = utcnow()
+        session.commit()
     limits.record(
         session, user, kind="generate", provider_id=provider.id, model=provider.model, success=bool(html), error="" if html else "No HTML in the answer",
         seconds=seconds, chat_id=chat.id, **_usage(usage),
@@ -416,7 +474,11 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
 
 @router.post("/analyze-brd")
 def analyze(body: AnalyzeIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
-    limits.check(session, user)
+    with running.job(session, user, counted=True):
+        return _analyze(body, request, user, session, settings)
+
+
+def _analyze(body: AnalyzeIn, request: Request, user: User, session: Session, settings: Settings) -> dict:
     provider = get_provider(session, body.provider_id, user)
     messages = [{"role": "system", "content": SRS_SYSTEM}, {"role": "user", "content": f"--- {body.file.name} ---\n{(body.file.text or '')[:doc_chars(provider)]}"}]
     session.commit()  # see plan()
@@ -429,11 +491,13 @@ def analyze(body: AnalyzeIn, request: Request, user: User = Depends(current_user
     data = extract_json(answer)
     limits.record(
         session, user, kind="srs", provider_id=provider.id, model=provider.model, success=data is not None, error="" if data else "No JSON in the answer",
-        prompt_tokens=int(usage.get("prompt_tokens", 0)), completion_tokens=int(usage.get("completion_tokens", 0)), seconds=time.perf_counter() - start,
+        seconds=time.perf_counter() - start, **_usage(usage),
     )
     if data is None:
         raise HTTPException(502, "The model didn't answer with a screen list. Try again.")
-    return {"summary": data.get("summary", ""), "screens": data.get("screens", []), "questions": data.get("questions", [])}
+    screens = [{"name": s} if isinstance(s, str) else s for s in as_list(data.get("screens"))]
+    questions = [q.get("question") if isinstance(q, dict) else q for q in as_list(data.get("questions"))]
+    return {"summary": str(data.get("summary") or ""), "screens": [s for s in screens if isinstance(s, dict)], "questions": [str(q) for q in questions if q]}
 
 
 # -------------------------------------------------------------- projects
@@ -458,9 +522,11 @@ def create_project(body: ProjectIn, user: User = Depends(current_user), session:
 
 
 @router.post("/projects/clone")
-def clone_project(body: CloneIn, user: User = Depends(current_user)):
+def clone_project(body: CloneIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
     """The Dart files of a Git repository. The app reads the design from them; no code is kept here."""
-    name, files = git_source.read(body.url, body.branch, body.token)
+    with running.job(session, user, limited=False):
+        session.commit()  # copying takes a while; don't hold the database meanwhile
+        name, files = git_source.read(body.url, body.branch, body.token)
     return {"name": name, "files": files}
 
 

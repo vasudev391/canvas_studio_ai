@@ -27,6 +27,23 @@ class _PlanCardState extends ConsumerState<PlanCard> {
   late final List<bool> typing = List.filled(widget.plan.questions.length, false);
 
   @override
+  void initState() {
+    super.initState();
+    // This card is rebuilt after a failed build: show what was picked before.
+    final before = ref.read(workspaceViewModelProvider(widget.chatId).notifier).draftedAnswers(widget.index) ?? widget.plan.answers;
+    for (final (i, q) in widget.plan.questions.indexed) {
+      final a = i < before.length ? before[i].trim() : '';
+      if (a.isEmpty) continue;
+      if (q.options.contains(a)) {
+        answers[i] = a;
+      } else {
+        typing[i] = true;
+        other[i].text = a;
+      }
+    }
+  }
+
+  @override
   void dispose() {
     for (final c in other) {
       c.dispose();
@@ -152,7 +169,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
             padding: const EdgeInsets.only(top: 6),
             child: TextField(
               controller: other[i],
-              autofocus: true,
+              autofocus: other[i].text.isEmpty,
               onChanged: (_) => _changed(() {}),
               style: const TextStyle(fontSize: 13),
               decoration: const InputDecoration(isDense: true, hintText: 'Type your answer'),

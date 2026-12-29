@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/studio_colors.dart';
@@ -134,6 +135,23 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
   );
   return ok ?? false;
 }
+
+/// A first or reset password, shown once so the admin can pass it on.
+Future<void> showOneTimePassword(BuildContext context, String password) => showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('One-time password'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Give this to the person privately. It is shown only once. They are asked to choose a new one after signing in.'),
+          const SizedBox(height: 12),
+          SelectableText(password, style: mono(context, size: 16)),
+        ]),
+        actions: [
+          StudioButton(label: 'Copy', icon: Icons.copy, onPressed: () => Clipboard.setData(ClipboardData(text: password))),
+          StudioButton(label: 'Done', kind: BtnKind.primary, onPressed: () => Navigator.pop(context)),
+        ],
+      ),
+    );
 
 /// Runs an admin action and shows its error, if any.
 Future<void> runAction(BuildContext context, Future<String?> Function() action, {String? done}) async {

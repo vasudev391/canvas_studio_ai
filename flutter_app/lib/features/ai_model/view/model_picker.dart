@@ -114,9 +114,11 @@ class _ModelPickerChipState extends ConsumerState<ModelPickerChip> {
           const SizedBox(width: 8),
           Icon(Icons.memory, size: 14, color: c.text2),
           const SizedBox(width: 4),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 180),
-            child: Text(label, overflow: TextOverflow.ellipsis, style: mono(context, size: 11, color: active == null ? c.warning : c.text)),
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 180),
+              child: Text(label, overflow: TextOverflow.ellipsis, style: mono(context, size: 11, color: active == null ? c.warning : c.text)),
+            ),
           ),
           Icon(Icons.expand_more, size: 16, color: c.text3),
         ]),

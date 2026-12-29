@@ -43,46 +43,49 @@ def default_plan(session: Session) -> UsagePlan:
     return plan or UsagePlan(name="Default", monthly_generations=100, daily_generations=20, max_upload_mb=25, is_default=True)
 
 
-def _count(session: Session, user_id: str, since: datetime) -> int:
-    return session.scalar(
-        select(func.count(UsageEvent.id)).where(
-            UsageEvent.user_id == user_id,
-            UsageEvent.success.is_(True),
-            UsageEvent.kind.in_(COUNTED_KINDS),
-            UsageEvent.created_at >= since,
-        )
-    ) or 0
-
-
-def topups(session: Session, user_id: str, now: datetime) -> int:
-    return session.scalar(
-        select(func.coalesce(func.sum(UsageTopup.extra_generations), 0)).where(
-            UsageTopup.user_id == user_id, UsageTopup.month == month_key(now)
-        )
-    ) or 0
+def _counts(session: Session, user_ids: list[str], since: datetime) -> dict[str, int]:
+    rows = session.execute(
+        select(UsageEvent.user_id, func.count(UsageEvent.id))
+        .where(UsageEvent.user_id.in_(user_ids), UsageEvent.success.is_(True), UsageEvent.kind.in_(COUNTED_KINDS), UsageEvent.created_at >= since)
+        .group_by(UsageEvent.user_id)
+    )
+    return {uid: n for uid, n in rows}
 
 
 def usage_for(session: Session, user: User, now: datetime | None = None) -> UsageSummary:
+    return usage_for_all(session, [user], now)[user.id]
+
+
+def usage_for_all(session: Session, users: list[User], now: datetime | None = None) -> dict[str, UsageSummary]:
+    """The same few queries for any number of people (plus one for each whose day was reset)."""
     now = now or utcnow()
-    limit = session.get(UserLimit, user.id)
-    plan = session.get(UsagePlan, limit.plan_id) if limit and limit.plan_id else None
-    plan = plan or default_plan(session)
-    monthly = limit.monthly_override if limit and limit.monthly_override is not None else plan.monthly_generations
-    daily = limit.daily_override if limit and limit.daily_override is not None else plan.daily_generations
+    ids = [u.id for u in users]
+    own = {x.user_id: x for x in session.scalars(select(UserLimit).where(UserLimit.user_id.in_(ids)))}
+    plans = {p.id: p for p in session.scalars(select(UsagePlan))}
+    default = default_plan(session)
+    topups = select(UsageTopup.user_id, func.sum(UsageTopup.extra_generations)).where(UsageTopup.user_id.in_(ids), UsageTopup.month == month_key(now)).group_by(UsageTopup.user_id)
+    extra = {uid: n for uid, n in session.execute(topups)}
     month_start, day_start = _starts(now)
-    reset = as_utc(limit.day_reset_at) if limit else None
-    if reset and reset > day_start:
-        day_start = reset
-    return UsageSummary(
-        month_used=_count(session, user.id, month_start),
-        month_limit=monthly + topups(session, user.id, now),
-        day_used=_count(session, user.id, day_start),
-        day_limit=daily,
-    )
+    month, day = _counts(session, ids, month_start), _counts(session, ids, day_start)
+    out = {}
+    for uid in ids:
+        limit = own.get(uid)
+        plan = (plans.get(limit.plan_id) if limit and limit.plan_id else None) or default
+        reset = as_utc(limit.day_reset_at) if limit else None
+        out[uid] = UsageSummary(
+            month_used=month.get(uid, 0),
+            month_limit=(limit.monthly_override if limit and limit.monthly_override is not None else plan.monthly_generations) + (extra.get(uid) or 0),
+            day_used=_counts(session, [uid], reset).get(uid, 0) if reset and reset > day_start else day.get(uid, 0),
+            day_limit=limit.daily_override if limit and limit.daily_override is not None else plan.daily_generations,
+        )
+    return out
 
 
-def check(session: Session, user: User, now: datetime | None = None) -> UsageSummary:
+def check(session: Session, user: User, now: datetime | None = None, being_made: int = 0) -> UsageSummary:
+    """[being_made]: generations of this person that are running and not counted yet."""
     s = usage_for(session, user, now)
+    if being_made and (s.month_used + being_made >= s.month_limit > s.month_used or s.day_used + being_made >= s.day_limit > s.day_used):
+        raise HTTPException(429, "Your last generation is being made right now. Wait until it is finished.")
     if s.month_used >= s.month_limit:
         raise HTTPException(429, f"You've used {s.month_used} of {s.month_limit} generations this month. Ask an admin for more.")
     if s.day_used >= s.day_limit:

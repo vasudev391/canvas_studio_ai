@@ -7,6 +7,7 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import Engine
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)
 
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
     app.add_middleware(_CatchCrashes)  # added before CORS, so the app can read this answer too
 
     @app.exception_handler(StarletteHTTPException)
@@ -131,6 +133,7 @@ def _log_to_file(path: str) -> None:
 def _bootstrap() -> FastAPI:
     """Entry point for `uvicorn app.main:app`: creates tables if missing and seeds."""
     import app.models  # noqa: F401
+    from app import jobs
     from app.seed import run
 
     settings = get_settings()
@@ -138,8 +141,10 @@ def _bootstrap() -> FastAPI:
     engine = make_engine(settings.database_url)
     if settings.database_url.startswith("sqlite"):
         Base.metadata.create_all(engine)
-    with make_sessionmaker(engine)() as s:
+    sessions = make_sessionmaker(engine)
+    with sessions() as s:
         run(s, settings)
+    jobs.start(sessions, settings)
     return create_app(settings, engine)
 
 

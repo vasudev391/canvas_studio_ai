@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../view_model/session_view_model.dart';
@@ -76,6 +78,7 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(sessionViewModelProvider);
+    final canSignUp = ref.watch(signupOpenProvider).value ?? false; // until the server says so
     final local = ref.read(sessionViewModelProvider.notifier).isLocal;
     final c = StudioColors.of(context);
     return Padding(
@@ -177,9 +180,15 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
                               Text(
                                 local
                                     ? 'Demo mode: accounts live in this browser. Start the app with your dev_accounts.json to get the default admin and user.'
-                                    : 'Ask an admin for an account. Self sign-up with email approval is coming next.',
+                                    : canSignUp
+                                        ? 'Create an account and an admin will approve it, or ask an admin to add you.'
+                                        : 'Ask an admin to add you.',
                                 style: TextStyle(fontSize: 12, color: c.text2, height: 1.5),
                               ),
+                              if (canSignUp) ...[
+                                const SizedBox(height: 10),
+                                StudioButton(label: 'Create an account', dense: true, onPressed: () => context.go(Routes.signUp)),
+                              ],
                             ]),
                           ),
                         ]),

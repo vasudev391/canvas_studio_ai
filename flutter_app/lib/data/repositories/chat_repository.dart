@@ -9,6 +9,8 @@ class ChatRepository {
   final StudioDataSource _source;
 
   Future<List<Chat>> chats() => _source.chats();
+  Future<Chat> chat(String id) => _source.chat(id);
+  Future<Revision> restore(Chat chat, String revisionId) => _source.restoreRevision(chat, revisionId);
 
   Future<Chat> create({required String prompt, String? projectId, String? styleId, required InputKind input}) =>
       _source.createChat(title: titleFrom(prompt), projectId: projectId, styleId: styleId, input: input);

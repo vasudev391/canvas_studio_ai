@@ -12,6 +12,7 @@ import '../../../services/intake.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
+import '../../collab/view_model/collab_view_models.dart';
 
 // ------------------------------------------------------- Preview settings
 
@@ -110,6 +111,10 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
   /// Answers picked on a plan card so far, so a typed "yes" sends them too.
   final _drafts = <int, List<String>>{};
   void draftAnswers(int index, List<String> answers) => _drafts[index] = answers;
+  List<String>? draftedAnswers(int index) => _drafts[index];
+
+  /// The message being typed: kept while the chat box is off the screen.
+  String draft = '';
 
   final _sentAnswers = <int, String>{};
 
@@ -129,67 +134,116 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
           if (i < answers.length && answers[i].trim().isNotEmpty) '• ${q.question} ${answers[i].trim()}',
       ];
 
-  Future<void> send(String prompt) async {
-    if (_chats.savingReference(chatId) case final saving?) await saving;
-    if (!ref.mounted) return;
-    var text = prompt.trim();
-    final files = state.attachments.where((a) => a.bytes != null).toList();
-    final chat = _chat;
-    if ((text.isEmpty && files.isEmpty) || state.generating || chat == null) return;
-    if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Read this file, explain it, and plan the screens in it';
+  bool _starting = false;
 
-    final plan = planToConfirm(chat.messages, saying: text);
-    if (files.isEmpty && plan >= 0 && isYes(text)) return approve(plan, _drafts[plan] ?? const []);
-
-    final llm = await _llm();
-    if (llm == null) return;
-    final planFirst = _needsPlan(chat, files);
-    if (planFirst && !(files.isEmpty && isSmallTalk(text))) text += _newAnswers(chat.messages);
-
-    _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.user, text: text, attachments: files), _pending]));
-    state = state.copyWith(generating: true, received: 0, attachments: const [], error: null);
-
-    if (planFirst) {
-      await _plan(chat, text, files, llm);
-    } else {
-      await _build(ref.read(chatRepositoryProvider).generate(chat: chat, prompt: text, attachments: files, provider: llm));
+  /// One request at a time, also while the models are still loading. Whatever
+  /// goes wrong before the model is called is shown like any other error.
+  Future<bool> _once(Future<bool> Function() request) async {
+    if (_starting || state.generating) return false;
+    _starting = true;
+    state = state.copyWith(error: null);
+    try {
+      return await request();
+    } catch (e, st) {
+      reportError(e, st);
+      if (ref.mounted) state = state.copyWith(error: e is ApiException ? e.message : e.toString());
+      return false;
+    } finally {
+      _starting = false;
     }
   }
 
+  /// Returns whether a new screen came of it. [accepted] is called once the
+  /// message is in the chat; until then it must stay in the chat box.
+  Future<bool> send(String prompt, {void Function()? accepted}) => _once(() => _send(prompt, () {
+        if (draft == prompt) draft = '';
+        accepted?.call();
+      }));
+
   /// Approves the plan in message [index] and builds the screen from it.
   /// [answers] follow the plan's questions ('' = not answered).
-  Future<void> approve(int index, List<String> answers) async {
+  Future<bool> approve(int index, List<String> answers) => _once(() => _approve(index, answers));
+
+  /// Sends open comments as one request. They are done once a screen came of it.
+  Future<void> sendComments(String text, List<String> ids, {required bool resolve}) async {
+    if (!await send(text) || !resolve || !ref.mounted) return;
+    final comments = ref.listen(commentsViewModelProvider(chatId), (_, __) {}); // the panel may be closed by now
+    try {
+      await ref.read(commentsViewModelProvider(chatId).future);
+      final error = await ref.read(commentsViewModelProvider(chatId).notifier).resolveAll(ids);
+      if (error != null && ref.mounted) state = state.copyWith(error: error);
+    } catch (e, st) {
+      reportError(e, st);
+    } finally {
+      comments.close();
+    }
+  }
+
+  Future<bool> _send(String prompt, void Function() accepted) async {
     if (_chats.savingReference(chatId) case final saving?) await saving;
-    if (!ref.mounted) return;
+    if (!ref.mounted) return false;
+    var text = prompt.trim();
+    final files = state.attachments.where((a) => a.bytes != null).toList();
     final chat = _chat;
-    if (chat == null || state.generating || index >= chat.messages.length) return;
+    if ((text.isEmpty && files.isEmpty) || chat == null) return false;
+    if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Read this file, explain it, and plan the screens in it';
+
+    final plan = planToConfirm(chat.messages, saying: text);
+    if (files.isEmpty && plan >= 0 && isYes(text)) return _approve(plan, _drafts[plan] ?? const [], accepted);
+
+    final llm = await _llm();
+    if (llm == null) return false;
+    final planFirst = _needsPlan(chat, files);
+    if (planFirst && !(files.isEmpty && isSmallTalk(text))) text += _newAnswers(chat.messages);
+
+    _asked = ChatMessage(sender: Sender.user, text: text, attachments: files);
+    _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, _asked!, _pending]));
+    state = state.copyWith(generating: true, received: 0, attachments: [for (final a in state.attachments) if (!files.contains(a) && a.bytes != null) a]);
+    accepted();
+
+    if (planFirst) {
+      await _plan(chat, text, files, llm);
+      return false;
+    } else {
+      return _build(ref.read(chatRepositoryProvider).generate(chat: chat, prompt: text, attachments: files, provider: llm));
+    }
+  }
+
+  Future<bool> _approve(int index, List<String> answers, [void Function()? accepted]) async {
+    if (_chats.savingReference(chatId) case final saving?) await saving;
+    if (!ref.mounted) return false;
+    final chat = _chat;
+    if (chat == null || index >= chat.messages.length) return false;
     final msg = chat.messages[index];
     final plan = msg.plan;
-    if (plan == null || !plan.waiting) return;
+    if (plan == null || !plan.waiting) return false;
     final llm = await _llm();
-    if (llm == null) return;
+    if (llm == null) return false;
     // Everything I asked for since the last screen, and the files.
     final asked = openRequest(chat.messages.take(index)).asked;
     final agreed = plan.approved(answers);
     final summary = [approvedText, ..._answerLines(plan, answers)].join('\n');
 
+    _asked = ChatMessage(sender: Sender.user, text: summary);
     _chats.modify(chatId, (c) => c.copyWith(messages: [
           for (final (i, m) in c.messages.indexed) i == index ? m.copyWith(plan: agreed) : m,
-          ChatMessage(sender: Sender.user, text: summary),
+          _asked!,
           _pending,
         ]));
-    state = state.copyWith(generating: true, received: 0, error: null);
-    final ok = await _build(ref.read(chatRepositoryProvider).generate(
+    state = state.copyWith(generating: true, received: 0);
+    accepted?.call();
+    final built = await _build(ref.read(chatRepositoryProvider).generate(
           chat: chat,
           prompt: '',
           provider: llm,
           approval: PlanApproval(messageId: msg.id, plan: agreed, originalPrompt: asked.map((m) => m.text).join('\n\n'), originalAttachments: [for (final m in asked) ...m.attachments.where((a) => a.bytes != null || a.text != null)]),
         ));
-    if (!ok && ref.mounted) {
-      // Let them approve again.
+    if (!built && ref.mounted) {
+      // It failed, or the model asked something: let them approve again.
       _chats.modify(chatId, (c) => c.copyWith(messages: [for (final (i, m) in c.messages.indexed) i == index ? m.copyWith(plan: plan.reopened()) : m]));
       await _chats.persist(chatId);
     }
+    return built;
   }
 
   static const _pending = ChatMessage(sender: Sender.ai, text: '', pending: true);
@@ -201,8 +255,19 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     return llm;
   }
 
-  void _setLast(ChatMessage Function(ChatMessage) f) =>
-      _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages.take(c.messages.length - 1), f(c.messages.last)]));
+  ChatMessage? _asked; // the message being answered
+
+  /// Changes the answer being written. If the chats were loaded again
+  /// meanwhile, my message and the answer are put back first.
+  void _setLast(ChatMessage Function(ChatMessage) f) => _chats.modify(chatId, (c) {
+        var all = c.messages;
+        if (!all.any((m) => m.pending)) {
+          final there = all.lastWhere((m) => m.sender == Sender.user, orElse: () => _pending).text == _asked?.text;
+          all = [...all, if (!there && _asked != null) _asked!, _pending];
+        }
+        final at = all.lastIndexWhere((m) => m.pending);
+        return c.copyWith(messages: [for (final (i, m) in all.indexed) i == at ? f(m) : m]);
+      });
 
   void _step(String label) => _setLast((m) => m.copyWith(steps: [...m.steps.map((s) => s.finished()), GenStep(label)]));
 
@@ -238,8 +303,11 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
       if (!ref.mounted) return;
       if (files.isNotEmpty) {
         // Keep the notes with my message, so later questions and the build have them.
-        final at = _chat!.messages.length - 2;
-        _chats.modify(chatId, (c) => c.copyWith(messages: [for (final (i, m) in c.messages.indexed) i == at ? ChatMessage(id: m.id, sender: m.sender, text: m.text, attachments: read) : m]));
+        _asked = ChatMessage(sender: Sender.user, text: text, attachments: read);
+        _chats.modify(chatId, (c) {
+          final at = c.messages.lastIndexWhere((m) => m.sender == Sender.user);
+          return c.copyWith(messages: [for (final (i, m) in c.messages.indexed) i == at ? ChatMessage(id: m.id, sender: m.sender, text: m.text, attachments: read) : m]);
+        });
       }
       if (files.any((f) => f.kind == AttachmentKind.image) && !llm.vision) _step('Images skipped: ${llm.name} is not set to read images');
       _step('${llm.name} is checking your request');
@@ -254,8 +322,9 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     }
   }
 
-  /// Streams a build into the last (pending) message. Returns whether it worked.
+  /// Streams a build into the pending message. Returns whether a screen came.
   Future<bool> _build(Stream<GenerationEvent> stream) async {
+    var built = false;
     try {
       await for (final e in stream) {
         if (!ref.mounted) return false;
@@ -265,6 +334,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
           _step(e.step!);
         } else {
           final rev = e.revision;
+          built = rev != null;
           _setLast((m) => m.copyWith(text: e.reply, revision: rev?.id, steps: m.steps.map((s) => s.finished()).toList(), pending: false));
           _chats.modify(chatId, (c) => c.copyWith(
                 revisions: rev == null || c.revisions.any((r) => r.id == rev.id) ? c.revisions : [...c.revisions, rev],
@@ -273,7 +343,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
           state = state.copyWith(viewingRevisionId: null);
         }
       }
-      return true;
+      return built;
     } catch (e, st) {
       reportError(e, st);
       if (ref.mounted) _failed(e);
@@ -283,24 +353,52 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     }
   }
 
-  /// Restoring never overwrites: it adds a new revision copied from the old one.
-  Future<void> restore(String revisionId) async {
+  /// Restoring never overwrites: it adds a new revision copied from the old
+  /// one. Returns false when it has to wait for a build.
+  Future<bool> restore(String revisionId) async => await _restore(revisionId) != null;
+
+  Future<Revision?> _restore(String revisionId) async {
     final c = _chat;
-    if (c == null) return;
-    final from = c.revisions.firstWhere((r) => r.id == revisionId);
-    final used = c.revisions.where((r) => r.id.length == 1).map((r) => r.id.codeUnitAt(0));
-    final last = used.isEmpty ? 64 : used.reduce((a, b) => a > b ? a : b);
-    final id = last >= 90 ? 'R${c.revisions.length + 1}' : String.fromCharCode(last + 1);
-    final rev = Revision(id: id, note: 'Restored REV ${from.id}', time: DateTime.now(), html: from.html, model: from.model);
-    _chats.modify(chatId, (c) => c.copyWith(revisions: [...c.revisions, rev], updated: DateTime.now()));
-    state = state.copyWith(viewingRevisionId: null);
-    await _chats.persist(chatId);
+    if (c == null || state.generating || _starting || _restoring) return null;
+    _restoring = true;
+    try {
+      final rev = await ref.read(chatRepositoryProvider).restore(c, revisionId);
+      if (!ref.mounted) return null;
+      _chats.modify(chatId, (c) => c.copyWith(revisions: [...c.revisions, rev], updated: DateTime.now()));
+      state = state.copyWith(viewingRevisionId: null);
+      return rev;
+    } catch (e, st) {
+      reportError(e, st);
+      if (ref.mounted) state = state.copyWith(error: e is ApiException ? e.message : e.toString());
+      rethrow;
+    } finally {
+      _restoring = false;
+    }
   }
 
+  bool _restoring = false;
+
+  /// Revisions made by Undo, and the one each is a copy of: the next Undo goes
+  /// on from there instead of back to the screen just undone.
+  final _undone = <String, String>{};
+
   Future<void> undo() async {
-    final main = (_chat?.revisions ?? const <Revision>[]).where((r) => !r.alternative).toList();
-    if (main.length < 2) return;
-    await restore(main[main.length - 2].id);
+    final main = [for (final r in _chat?.revisions ?? const <Revision>[]) if (!r.alternative) r.id];
+    if (main.isEmpty) return;
+    var at = main.last;
+    while (_undone.containsKey(at)) {
+      at = _undone[at]!;
+    }
+    final before = main.indexOf(at) - 1;
+    if (before < 0) {
+      state = state.copyWith(error: null);
+      state = state.copyWith(error: 'This is the first screen; there is nothing before it.');
+      return;
+    }
+    try {
+      final made = await _restore(main[before]);
+      if (made != null) _undone[made.id] = main[before];
+    } catch (_) {} // the message is already on screen
   }
 
   Future<void> regenerate() => send('Make a different version of the last change');

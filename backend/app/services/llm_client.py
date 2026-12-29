@@ -12,6 +12,7 @@ import time
 import httpx
 
 from app.models import LlmProviderRow
+from app.services import addresses
 from app.services.secrets import decrypt
 
 
@@ -35,6 +36,13 @@ def _turn(url: str, provider: LlmProviderRow) -> threading.Semaphore:
         if _turns.get(url, (0,))[0] != n:
             _turns[url] = (n, threading.Semaphore(n))
         return _turns[url][1]
+
+
+def _check_address(provider: LlmProviderRow, url: str) -> None:
+    """Checked before every call, for everyone's models: the name may lead
+    somewhere else by now."""
+    if why := addresses.problem(url):
+        raise RuntimeError(why)
 
 
 def doc_chars(provider: LlmProviderRow) -> int:
@@ -64,6 +72,7 @@ def _ollama_body(provider: LlmProviderRow, messages: list[dict], temperature: fl
         "model": provider.model,
         "messages": out,
         "stream": False,
+        "keep_alive": "30m",  # loading it again takes longer than most answers; Ollama's own limit is 5 minutes
         # Small models can spend the whole answer thinking and never write the screen.
         "think": s.get("reasoning_effort", "low") not in ("off", "low"),
         "options": {"temperature": temperature, "num_ctx": int(s.get("context_window") or 16384), "num_predict": int(s.get("max_output_tokens") or 8192)},
@@ -95,6 +104,7 @@ def complete(provider: LlmProviderRow, messages: list[dict], temperature: float,
     if native:
         url = provider.base_url.rstrip("/").removesuffix("/v1") + "/api/chat"
         body = _ollama_body(provider, messages, temperature, as_json)
+    _check_address(provider, url)
     try:
         with _turn(url, provider):
             r = httpx.post(url, json=body, headers=_headers(provider, key_secret), timeout=float(s.get("timeout_seconds") or (600 if provider.kind == "ollama" else 180)))
@@ -110,24 +120,39 @@ def complete(provider: LlmProviderRow, messages: list[dict], temperature: float,
 
 
 def probe(provider: LlmProviderRow, *, key_secret: str = "") -> dict:
-    """GET {base}{models_path}: is the server up, and does it serve the model?"""
+    """GET {base}{models_path}, then a one-word question: is the server up, is
+    the key good, and does this model really answer?"""
     s = provider.settings_json or {}
     url = provider.base_url.rstrip("/") + (s.get("models_path") or "/models")
-    start = time.perf_counter()
+    result = {"ok": False, "models": [], "model_found": False}
+    try:
+        _check_address(provider, url)
+    except RuntimeError as e:
+        return {**result, "message": str(e)}
     try:
         r = httpx.get(url, headers=_headers(provider, key_secret), timeout=15)
-        r.raise_for_status()
-        models = [m.get("id", "") for m in r.json().get("data", [])]
+    except httpx.HTTPError as e:
+        return {**result, "message": f"Couldn't reach {url}: {e or type(e).__name__}"}
+    if r.status_code in (401, 403):
+        return {**result, "message": f"The server is there, but it refused the API key ({r.status_code})."}
+    try:  # a gateway may have no model list; the question below still tells
+        result["models"] = [m.get("id", "") for m in r.json().get("data") or []] if r.status_code == 200 else []
+    except (ValueError, AttributeError):
+        pass
+    listed = provider.model in result["models"]
+    short = LlmProviderRow(
+        owner_id=provider.owner_id, name=provider.name, kind=provider.kind, base_url=provider.base_url, model=provider.model, api_key_encrypted=provider.api_key_encrypted,
+        settings_json={**s, "max_output_tokens": 16, "timeout_seconds": 60},
+    )
+    start = time.perf_counter()
+    try:
+        complete(short, [{"role": "user", "content": "Answer with the word OK."}], 0, key_secret=key_secret)
     except Exception as e:  # noqa: BLE001 — any failure becomes a readable test result
-        return {"ok": False, "message": f"Couldn't reach {url}: {e}", "models": [], "model_found": False}
-    found = provider.model in models
-    return {
-        "ok": True,
-        "message": "Connected." if found else f"Connected, but '{provider.model}' isn't in the server's model list.",
-        "latency_ms": int((time.perf_counter() - start) * 1000),
-        "models": models,
-        "model_found": found,
-    }
+        if result["models"] and not listed:
+            return {**result, "ok": True, "message": f"Connected, but '{provider.model}' isn't in the server's model list. Pick one below."}
+        return {**result, "model_found": listed, "message": f"The model didn't answer: {e}"}
+    seconds = time.perf_counter() - start
+    return {**result, "ok": True, "model_found": True, "latency_ms": int(seconds * 1000), "message": f"Connected. The model answered in {seconds:.1f} s."}
 
 
 def strip_thinking(text: str) -> str:
@@ -209,26 +234,30 @@ def plan_text(plan: dict) -> str:
     return "\n".join(lines)
 
 
+def as_list(v) -> list:
+    """Small models forget the brackets around a single item."""
+    return v if isinstance(v, list) else [v] if v and isinstance(v, (str, dict)) else []
+
+
 def clean_plan(data: dict) -> dict:
     """Keeps only the fields the app shows, with safe types."""
     def s(v, n=2000):
         return str(v or "")[:n]
 
     questions = []
-    for q in (data.get("questions") or [])[:3]:
+    for q in as_list(data.get("questions"))[:3]:
         if isinstance(q, dict) and q.get("question"):
-            questions.append({"question": s(q["question"], 300), "options": [s(o, 80) for o in (q.get("options") or [])[:4] if str(o).strip()]})
+            questions.append({"question": s(q["question"], 300), "options": [s(o, 80) for o in as_list(q.get("options"))[:4] if str(o).strip()]})
         elif isinstance(q, str) and q.strip():
             questions.append({"question": s(q, 300), "options": []})
-    assumed = data.get("assumptions") or []
-    assumed = [assumed] if isinstance(assumed, str) else assumed
+    screens = [{"name": x} if isinstance(x, str) else x for x in as_list(data.get("screens"))]
     return {
         "summary": s(data.get("summary")),
         "from_docs": s(data.get("from_docs"), 4000),
         "from_images": s(data.get("from_images")),
-        "screens": [{"name": s(x.get("name"), 120), "purpose": s(x.get("purpose"), 300)} for x in (data.get("screens") or [])[:8] if isinstance(x, dict)],
+        "screens": [{"name": s(x.get("name"), 120), "purpose": s(x.get("purpose"), 300)} for x in screens[:8] if isinstance(x, dict)],
         "approach": s(data.get("approach")),
-        "assumptions": [s(a, 200) for a in assumed if a and str(a).strip()][:6] if isinstance(assumed, list) else [],
+        "assumptions": [s(a, 200) for a in as_list(data.get("assumptions")) if a and str(a).strip()][:6],
         "questions": questions,
         "status": "waiting",
         "answers": [],
@@ -274,7 +303,7 @@ def system_prompt(profile: dict | None, project_name: str | None) -> str:
 def extract_html(answer: str) -> tuple[str | None, str]:
     fence = re.search(r"```(?:html)?\s*([\s\S]*?)```", answer, re.IGNORECASE)
     html = fence.group(1).strip() if fence else None
-    if not html or "<" not in html:
+    if not html or not html.startswith("<"):  # other code (JSON, Dart) is no screen
         doc = re.search(r"(<!DOCTYPE html[\s\S]*</html>|<html[\s\S]*</html>)", answer, re.IGNORECASE)
         html = doc.group(1).strip() if doc else None
     if html and "<html" not in html.lower():

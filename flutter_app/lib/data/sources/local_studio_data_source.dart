@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../core/config/dev_accounts.dart';
 import '../../core/network/api_client.dart' show ApiException;
+import '../../core/storage/tab_storage.dart';
 import '../../services/llm_client.dart';
 import '../../services/project_scanner.dart';
 import '../../services/intake.dart';
@@ -23,7 +24,7 @@ class LocalStudioDataSource implements StudioDataSource {
   LocalStudioDataSource({required this.llm, required this.probe, KeyValueStore? store, LocalAdminStore? accounts, DevModel? envModel})
       : _prefs = store ?? PrefsStore(),
         _envModel = envModel ?? DevModel.fromEnvironment() {
-    this.accounts = accounts ?? LocalAdminStore(_prefs);
+    this.accounts = accounts ?? LocalAdminStore(_prefs, tab: openTabStorage());
     collab = LocalCollabStore(_prefs, this.accounts);
   }
 
@@ -73,6 +74,13 @@ class LocalStudioDataSource implements StudioDataSource {
   @override
   Future<(UserProfile, String)> signIn({required String email, required String password, required bool asAdmin}) async =>
       (await accounts.signIn(email: email, password: password, asAdmin: asAdmin), 'local');
+
+  @override
+  Future<bool> signupOpen() async => (await accounts.settings()).signupOpen;
+
+  @override
+  Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''}) =>
+      accounts.signUp(name: name, email: email, password: password, department: department, reason: reason);
 
   @override
   Future<void> signOut() => accounts.signOut();
@@ -150,6 +158,18 @@ class LocalStudioDataSource implements StudioDataSource {
   Future<List<Chat>> chats() async {
     final me = await _me();
     return [for (final j in await collab.decorate([for (final j in await _readList(_kChats)) if (_mine(j, me)) j])) Chat.fromJson(j)];
+  }
+
+  @override
+  Future<Chat> chat(String id) async =>
+      (await chats()).firstWhere((c) => c.id == id, orElse: () => throw const ApiException('That chat wasn’t found.', statusCode: 404));
+
+  @override
+  Future<Revision> restoreRevision(Chat chat, String revisionId) async {
+    final from = chat.revisions.firstWhere((r) => r.id == revisionId);
+    final rev = Revision(id: _nextRevisionId(chat), note: 'Restored REV ${from.id}', time: DateTime.now(), html: from.html, model: from.model);
+    await saveChat(chat.copyWith(revisions: [...chat.revisions, rev], updated: rev.time));
+    return rev;
   }
 
   @override
@@ -461,45 +481,62 @@ class LocalStudioDataSource implements StudioDataSource {
   Future<LlmSettings> llmSettings() async {
     await _syncEnvModel();
     final keys = await _keys();
-    final list = [for (final j in await _readList(_kLlms)) LlmProvider.fromJson(j)];
-    return LlmSettings(providers: [for (final p in list) p.copyWith(hasApiKey: keys.containsKey(p.id))], activeId: await _prefs.getString(_kActive));
+    final me = await accounts.currentUser();
+    final list = [
+      for (final j in await _readList(_kLlms))
+        if (j['owner'] == null || j['owner'] == _shared || j['owner'] == me?.id) LlmProvider.fromJson(j).copyWith(hasApiKey: keys.containsKey(j['id']), editable: _mayEdit(j, me)),
+    ];
+    // My choice, else the one chosen before choices were per person, else the first.
+    final chosen = [await _prefs.getString(_kMine(me)), await _prefs.getString(_kActive), list.firstOrNull?.id];
+    return LlmSettings(providers: list, activeId: chosen.where((id) => list.any((p) => p.id == id)).firstOrNull);
+  }
+
+  /// Who added a model: that person's id, or [_shared] when an admin did.
+  /// Nothing on models saved before this: everyone keeps those.
+  static const _shared = 'shared';
+  static String _kMine(UserProfile? me) => me == null ? _kActive : '$_kActive.${me.id}';
+  static bool _mayEdit(Map<String, dynamic> j, UserProfile? me) => j['owner'] == null || (j['owner'] == _shared ? me?.role.isAdmin ?? false : j['owner'] == me?.id);
+
+  Future<void> _checkMayEdit(Map<String, dynamic>? j) async {
+    if (j != null && !_mayEdit(j, await accounts.currentUser())) throw const ApiException('An admin looks after this model.', statusCode: 403);
   }
 
   @override
   Future<LlmProvider> saveLlmProvider(LlmProvider p) async {
+    if (!looksSelfHosted(p.baseUrl)) throw const ApiException(outsideAddress, statusCode: 422);
     final id = p.isNew ? _id('m') : p.id;
+    final list = await _readList(_kLlms);
+    final i = list.indexWhere((j) => j['id'] == id);
+    await _checkMayEdit(i < 0 ? null : list[i]);
     if (p.apiKey != null) {
       final keys = await _keys();
       p.apiKey!.isEmpty ? keys.remove(id) : keys[id] = p.apiKey!;
       await _prefs.setString(_kKeys, jsonEncode(keys));
     }
     final saved = p.copyWith(id: id, apiKey: null, hasApiKey: (await _keys()).containsKey(id));
-    final list = await _readList(_kLlms);
-    final i = list.indexWhere((j) => j['id'] == id);
-    final json = saved.toJson(includeId: true);
+    final me = await accounts.currentUser();
+    final owner = i >= 0 ? list[i]['owner'] : me?.role.isAdmin ?? false ? _shared : me?.id;
+    final json = {...saved.toJson(includeId: true), if (owner != null) 'owner': owner};
     if (i < 0) {
       list.add(json);
     } else {
       list[i] = json;
     }
     await _writeList(_kLlms, list);
-    if (await _prefs.getString(_kActive) == null) await _prefs.setString(_kActive, id);
     return saved;
   }
 
   @override
   Future<void> deleteLlmProvider(String id) async {
-    final list = [for (final j in await _readList(_kLlms)) if (j['id'] != id) j];
-    await _writeList(_kLlms, list);
+    final all = await _readList(_kLlms);
+    await _checkMayEdit(all.where((j) => j['id'] == id).firstOrNull);
+    await _writeList(_kLlms, [for (final j in all) if (j['id'] != id) j]);
     final keys = await _keys()..remove(id);
     await _prefs.setString(_kKeys, jsonEncode(keys));
-    if (await _prefs.getString(_kActive) == id) {
-      list.isEmpty ? await _prefs.remove(_kActive) : await _prefs.setString(_kActive, list.first['id'].toString());
-    }
   }
 
   @override
-  Future<void> setActiveLlm(String id) => _prefs.setString(_kActive, id);
+  Future<void> setActiveLlm(String id) async => _prefs.setString(_kMine(await accounts.currentUser()), id);
 
   @override
   Future<LlmTestResult> testLlm(LlmProvider p) async => probe.test(p, apiKey: p.apiKey ?? (p.isNew ? null : await _key(p.id)));

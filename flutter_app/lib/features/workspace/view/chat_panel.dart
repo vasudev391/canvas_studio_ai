@@ -26,9 +26,9 @@ enum _Tab { chat, code, files, comments }
 /// Right panel: AI chat (with files and the model picker), the HTML code,
 /// every file in this chat, and colleagues' comments.
 class ChatPanel extends ConsumerStatefulWidget {
-  const ChatPanel({super.key, required this.chatId, this.onSent});
+  const ChatPanel({super.key, required this.chatId, this.collapsible = true});
   final String chatId;
-  final VoidCallback? onSent; // narrow layout jumps back to the preview
+  final bool collapsible; // beside the preview, not instead of it
   @override
   ConsumerState<ChatPanel> createState() => _ChatPanelState();
 }
@@ -42,12 +42,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
     if (r == null || !mounted) return;
     final (text, resolve) = r;
     setState(() => tab = _Tab.chat);
-    ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text);
-    widget.onSent?.call();
-    if (resolve) {
-      final err = await ref.read(commentsViewModelProvider(widget.chatId).notifier).resolveAll(open.map((c) => c.id));
-      if (err != null && mounted) showStudioSnack(context, err);
-    }
+    await ref.read(workspaceViewModelProvider(widget.chatId).notifier).sendComments(text, [for (final c in open) c.id], resolve: resolve);
   }
 
   @override
@@ -76,14 +71,14 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
                 ]),
               ),
             ),
-            if (widget.onSent == null) StudioIconButton(icon: Icons.keyboard_double_arrow_right, tooltip: 'Collapse chat panel', size: 30, onPressed: ref.read(previewSettingsProvider.notifier).toggleChatPanel),
+            if (widget.collapsible) StudioIconButton(icon: Icons.keyboard_double_arrow_right, tooltip: 'Collapse chat panel', size: 30, onPressed: ref.read(previewSettingsProvider.notifier).toggleChatPanel),
           ]),
         ),
         Expanded(
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 180),
             child: switch (tab) {
-              _Tab.chat => _ChatTab(key: const ValueKey('chat'), chatId: widget.chatId, onSent: widget.onSent),
+              _Tab.chat => _ChatTab(key: const ValueKey('chat'), chatId: widget.chatId),
               _Tab.code => _CodeTab(key: const ValueKey('code'), chatId: widget.chatId),
               _Tab.files => _FilesTab(key: const ValueKey('files'), chatId: widget.chatId),
               _Tab.comments => CommentsPanel(
@@ -91,7 +86,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
                   chatId: widget.chatId,
                   revision: ref.watch(shownRevisionProvider(widget.chatId))?.id,
                   permission: SharePermission.owner,
-                  onTurnIntoPrompt: _commentsToPrompt,
+                  onTurnIntoPrompt: ref.watch(workspaceViewModelProvider(widget.chatId).select((s) => s.generating)) ? null : _commentsToPrompt,
                 ),
             },
           ),
@@ -139,22 +134,22 @@ Future<void> _download(BuildContext context, WidgetRef ref, Attachment a) async 
 // ---------------------------------------------------------------- Chat tab
 
 class _ChatTab extends ConsumerStatefulWidget {
-  const _ChatTab({super.key, required this.chatId, this.onSent});
+  const _ChatTab({super.key, required this.chatId});
   final String chatId;
-  final VoidCallback? onSent;
   @override
   ConsumerState<_ChatTab> createState() => _ChatTabState();
 }
 
 class _ChatTabState extends ConsumerState<_ChatTab> {
-  final _input = TextEditingController();
+  late final _vm = ref.read(workspaceViewModelProvider(widget.chatId).notifier);
+  late final _input = TextEditingController(text: _vm.draft);
   final _scroll = ScrollController();
   int _lastCount = 0;
 
   @override
   void initState() {
     super.initState();
-    _input.addListener(() => setState(() {}));
+    _input.addListener(() => setState(() => _vm.draft = _input.text));
   }
 
   @override
@@ -174,9 +169,9 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
     final ws = ref.read(workspaceViewModelProvider(widget.chatId));
     if ((_input.text.trim().isEmpty && ws.attachments.isEmpty) || ws.generating) return;
     final text = _input.text;
-    _input.clear();
-    ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text);
-    widget.onSent?.call();
+    ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text, accepted: () {
+      if (mounted && _input.text == text) _input.clear();
+    });
   }
 
   @override

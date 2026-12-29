@@ -1,14 +1,17 @@
+import secrets
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 import jwt
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.db import as_utc, utcnow
 from app.models import LoginEvent, RefreshToken, User
-from app.services.security import new_token, normalize_email, sha256, verify_password
+from app.services.security import check_password_rule, hash_password, new_token, normalize_email, sha256, verify_password
 
 ADMIN_ROLES = ("admin", "super_admin")
 LOCK_AFTER = 5
@@ -22,6 +25,30 @@ STATUS_MESSAGES = {
     "disabled": "This account is disabled. Ask an admin.",
     "rejected": "Your request for access was not approved.",
 }
+
+
+def new_account(session: Session, *, name: str, email: str, password: str, domains: list | None = None, **fields) -> User:
+    """Adds an account, or says what is wrong with it. The caller commits."""
+    name, email = name.strip(), normalize_email(email)
+    if not name:
+        raise HTTPException(422, "Enter a name.")
+    if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
+        raise HTTPException(422, "Enter a valid email address.")
+    if domains and email.rsplit("@", 1)[-1] not in domains:
+        raise HTTPException(422, f"Use your work email ({', '.join(domains)}).")
+    if (msg := check_password_rule(password)) is not None:
+        raise HTTPException(422, msg)
+    taken = HTTPException(409, "An account with this email already exists.")
+    if session.scalar(select(User).where(User.email == email)) is not None:
+        raise taken
+    user = User(email=email, name=name, password_hash=hash_password(password), **fields)
+    session.add(user)
+    try:
+        session.flush()
+    except IntegrityError:  # someone added the same email a moment ago
+        session.rollback()
+        raise taken
+    return user
 
 
 def access_token(user: User, settings: Settings, ends: datetime) -> str:
@@ -72,6 +99,11 @@ def status_error(user: User) -> HTTPException | None:
     return HTTPException(403, msg) if msg else None
 
 
+@lru_cache
+def _nobodys_hash() -> str:
+    return hash_password(secrets.token_hex(16))
+
+
 def login(session: Session, settings: Settings, email: str, password: str, as_admin: bool, ip: str = "", agent: str = "") -> tuple[User, str, str, datetime]:
     email = normalize_email(email)
     user = session.scalar(select(User).where(User.email == email))
@@ -83,16 +115,28 @@ def login(session: Session, settings: Settings, email: str, password: str, as_ad
         raise exc
 
     if user is None:
+        verify_password(password, _nobodys_hash())  # as slow as a real one, or the time tells who has an account
         fail("unknown email", HTTPException(401, WRONG))
     locked = as_utc(user.locked_until)
     if locked and locked > now:
         fail("locked", HTTPException(403, LOCKED))
+    # Counted before the password is checked, in one step of the database: tries
+    # sent side by side each get their own number.
+    tries = session.scalar(
+        update(User)
+        .where(User.id == user.id, or_(User.locked_until.is_(None), User.locked_until <= now))
+        .values(failed_logins=User.failed_logins + 1)
+        .returning(User.failed_logins),
+        execution_options={"synchronize_session": False},
+    )
+    session.commit()  # checking a password is slow; let the others in
+    if tries is None or tries > LOCK_AFTER:
+        fail("locked", HTTPException(403, LOCKED))
     if not verify_password(password, user.password_hash):
-        user.failed_logins += 1
-        if user.failed_logins >= LOCK_AFTER:
-            user.failed_logins = 0
-            user.locked_until = now + timedelta(minutes=LOCK_MINUTES)
+        if tries >= LOCK_AFTER:
+            session.execute(update(User).where(User.id == user.id).values(failed_logins=0, locked_until=now + timedelta(minutes=LOCK_MINUTES)))
         fail("wrong password", HTTPException(401, WRONG))
+    session.refresh(user)
     user.failed_logins = 0
     user.locked_until = None
     if (err := status_error(user)) is not None:

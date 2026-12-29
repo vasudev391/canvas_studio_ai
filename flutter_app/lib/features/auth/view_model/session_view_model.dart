@@ -76,6 +76,17 @@ class SessionViewModel extends Notifier<SessionState> {
     }
   }
 
+  /// Returns an error message, or null when the request was sent.
+  Future<String?> signUp({required String name, required String email, required String password, String department = '', String reason = ''}) async {
+    try {
+      await ref.read(authRepositoryProvider).signUp(name: name, email: email, password: password, department: department, reason: reason);
+      return null;
+    } catch (e, st) {
+      reportError(e, st);
+      return _message(e);
+    }
+  }
+
   /// Returns an error message, or null when the password was changed.
   Future<String?> changePassword(String current, String next) async {
     try {
@@ -111,6 +122,9 @@ class SessionViewModel extends Notifier<SessionState> {
 }
 
 final sessionViewModelProvider = NotifierProvider<SessionViewModel, SessionState>(SessionViewModel.new);
+
+/// Whether the sign-in page offers "Create an account".
+final signupOpenProvider = FutureProvider.autoDispose<bool>((ref) => ref.read(authRepositoryProvider).signupOpen(), retry: (_, __) => null);
 
 /// The signed-in person's usage meter. Refreshed after each generation.
 final myUsageProvider = FutureProvider.autoDispose<UsageSummary?>((ref) async {

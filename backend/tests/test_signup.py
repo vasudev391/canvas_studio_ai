@@ -28,7 +28,9 @@ def test_signup_creates_pending(client, session):
     assert login(client, "vrushti@njgroup.in", "Signup-pass-1").json()["detail"] == "Your account is waiting for admin approval."
 
 
-def test_signup_closed_403(client):
+def test_signup_closed_403(client, session):
+    session.add(AppSetting(key="signup_open", value_json=False))
+    session.commit()
     r = client.post("/api/auth/signup", json=FORM)
     assert r.status_code == 403
     assert r.json()["detail"] == "Sign-up is closed. Ask an admin for an account."

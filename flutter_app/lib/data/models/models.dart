@@ -552,16 +552,17 @@ class PlanApproval {
 
 /// One saved generation. Never overwritten; restoring makes a new one.
 class Revision {
-  const Revision({required this.id, required this.note, required this.time, required this.html, this.model = '', this.seconds, this.alternative = false});
+  const Revision({required this.id, required this.note, required this.time, required this.html, this.model = '', this.seconds, this.alternative = false, this.size});
   final String id;
   final String note;
   final DateTime time;
-  final String html; // the generated prototype
+  final String html; // the generated prototype ('' while its chat is partial)
+  final int? size; // of the HTML, when the HTML itself isn't here yet
   final String model; // which model made it
   final double? seconds; // how long the model took
   final bool alternative;
 
-  String get diff => '${(html.length / 1024).toStringAsFixed(1)} KB${seconds == null ? '' : ' · ${seconds!.toStringAsFixed(0)} s'}${model.isEmpty ? '' : ' · $model'}';
+  String get diff => '${((size ?? html.length) / 1024).toStringAsFixed(1)} KB${seconds == null ? '' : ' · ${seconds!.toStringAsFixed(0)} s'}${model.isEmpty ? '' : ' · $model'}';
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -578,6 +579,7 @@ class Revision {
         note: j['note'] as String? ?? '',
         time: _date(j['created_at']),
         html: j['html'] as String? ?? '',
+        size: j['html'] == null ? (j['size'] as num?)?.toInt() : null,
         model: j['model'] as String? ?? '',
         seconds: (j['seconds'] as num?)?.toDouble(),
         alternative: j['alternative'] as bool? ?? false,
@@ -597,7 +599,10 @@ class Chat {
     this.styleId,
     this.styleName = '',
     this.styleRemoved = false,
+    this.partial = false,
   });
+  /// The revisions are listed, but their HTML hasn't been fetched yet.
+  final bool partial;
   final String id;
   final String title;
   final String? projectId; // null = no reference project
@@ -613,7 +618,8 @@ class Chat {
   Revision? get current => revisions.isEmpty ? null : revisions.last;
   String get lastLine => messages.isEmpty ? '' : '${messages.last.sender == Sender.user ? 'You' : 'AI'}: ${messages.last.text}';
 
-  Chat copyWith({String? title, DateTime? updated, List<ChatMessage>? messages, List<Revision>? revisions, bool? archived}) => Chat(
+  Chat copyWith({String? title, DateTime? updated, List<ChatMessage>? messages, List<Revision>? revisions, bool? archived, bool? partial, bool? styleRemoved}) => Chat(
+        partial: partial ?? this.partial,
         id: id,
         title: title ?? this.title,
         projectId: projectId,
@@ -624,11 +630,12 @@ class Chat {
         archived: archived ?? this.archived,
         styleId: styleId,
         styleName: styleName,
-        styleRemoved: styleRemoved,
+        styleRemoved: styleRemoved ?? this.styleRemoved,
       );
 
   /// The same chat following a project, a shared style, or (both null) nothing.
   Chat withReference({String? projectId, String? styleId, String styleName = ''}) => Chat(
+        partial: partial,
         id: id,
         title: title,
         projectId: projectId,
@@ -665,6 +672,7 @@ class Chat {
         styleId: j['style_id']?.toString(),
         styleName: j['style_name'] as String? ?? '',
         styleRemoved: j['style_removed'] as bool? ?? false,
+        partial: j['partial'] == true && (j['revisions'] as List? ?? const []).isNotEmpty,
       );
 }
 
@@ -834,6 +842,7 @@ class LlmProvider {
     bool? vision,
     bool? jsonMode,
     Object? lastTest = _keep,
+    bool? editable,
   }) =>
       LlmProvider(
         id: id ?? this.id,
@@ -859,7 +868,7 @@ class LlmProvider {
         vision: vision ?? this.vision,
         jsonMode: jsonMode ?? this.jsonMode,
         lastTest: lastTest == _keep ? this.lastTest : lastTest as LlmTestResult?,
-        editable: editable,
+        editable: editable ?? this.editable,
         personal: personal,
       );
   static const _keep = Object();

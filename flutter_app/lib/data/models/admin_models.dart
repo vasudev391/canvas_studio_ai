@@ -281,7 +281,7 @@ class AdminOverview {
 
 /// Default plan and sign-up settings (Usage & limits, Settings screens).
 class AppSettingsData {
-  const AppSettingsData({this.signupOpen = false, this.allowedDomains = const [], this.retentionDays = 180, this.monthly = 100, this.daily = 20, this.maxUploadMb = 25});
+  const AppSettingsData({this.signupOpen = true, this.allowedDomains = const [], this.retentionDays = 180, this.monthly = 100, this.daily = 20, this.maxUploadMb = 25});
   final bool signupOpen;
   final List<String> allowedDomains;
   final int retentionDays;
@@ -308,7 +308,7 @@ class AppSettingsData {
       };
 
   factory AppSettingsData.fromJson(Map<String, dynamic> j) => AppSettingsData(
-        signupOpen: j['signup_open'] as bool? ?? false,
+        signupOpen: j['signup_open'] as bool? ?? true,
         allowedDomains: [for (final d in (j['allowed_domains'] as List? ?? const [])) d.toString()],
         retentionDays: (j['retention_days'] as num?)?.toInt() ?? 180,
         monthly: (j['monthly'] as num?)?.toInt() ?? 100,

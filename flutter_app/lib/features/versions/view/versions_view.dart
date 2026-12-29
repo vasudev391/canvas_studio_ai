@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../chat/view/screens_loader.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
@@ -27,7 +29,7 @@ class _VersionsViewState extends ConsumerState<VersionsView> {
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
     final chat = ref.watch(chatByIdProvider(widget.chatId));
-    if (chat == null) return const Center(child: SizedBox(width: 280, child: SkeletonLines(count: 5)));
+    if (chat == null) return const NoChat();
     if (chat.revisions.isEmpty) {
       return Center(child: StudioButton(label: 'Nothing generated yet — back to the chat', onPressed: () => context.go(Routes.chat(widget.chatId))));
     }
@@ -65,9 +67,13 @@ class _VersionsViewState extends ConsumerState<VersionsView> {
         Wrap(spacing: 8, runSpacing: 8, children: [
           StudioButton(
             label: 'Restore REV ${l.id}',
-            onPressed: () async {
-              await ref.read(workspaceViewModelProvider(widget.chatId).notifier).restore(l.id);
-              if (context.mounted) showStudioSnack(context, 'Restored REV ${l.id} as a new revision');
+            onPressed: ref.watch(workspaceViewModelProvider(widget.chatId).select((s) => s.generating)) ? null : () async {
+              try {
+                final done = await ref.read(workspaceViewModelProvider(widget.chatId).notifier).restore(l.id);
+                if (context.mounted) showStudioSnack(context, done ? 'Restored REV ${l.id} as a new revision' : 'Wait until the screen being made is finished.');
+              } catch (e) {
+                if (context.mounted) showStudioSnack(context, e is ApiException ? e.message : 'That didn’t work: $e');
+              }
             },
           ),
           StudioButton(label: 'Open REV ${l.id} in workspace', kind: BtnKind.ghost, onPressed: () {
@@ -104,7 +110,7 @@ class _VersionsViewState extends ConsumerState<VersionsView> {
                       decoration: BoxDecoration(border: Border.all(color: const Color(0xFF23272D), width: 6), borderRadius: BorderRadius.circular(24)),
                       clipBehavior: Clip.antiAlias,
                       child: FittedBox(
-                        child: SizedBox(width: 360, height: 720, child: HtmlPreview(html: x.html)),
+                        child: SizedBox(width: 360, height: 720, child: ScreensLoader(chatId: widget.chatId, child: HtmlPreview(html: x.html))),
                       ),
                     ),
                   ]),

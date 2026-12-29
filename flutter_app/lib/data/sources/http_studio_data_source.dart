@@ -52,6 +52,13 @@ class HttpStudioDataSource implements StudioDataSource {
   }
 
   @override
+  Future<bool> signupOpen() async => (await _api.get('/api/auth/options') as Map)['signup_open'] as bool? ?? true;
+
+  @override
+  Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''}) =>
+      _api.post('/api/auth/signup', body: {'name': name, 'email': email, 'password': password, 'department': department, 'reason': reason});
+
+  @override
   Future<void> signOut() async {
     final refresh = _tokens.refresh;
     _tokens.refresh = null;
@@ -102,7 +109,14 @@ class HttpStudioDataSource implements StudioDataSource {
 
   // ------------------------------------------------------------- Chats
   @override
-  Future<List<Chat>> chats() async => [for (final j in _list(await _api.get('/api/chats'), 'chats')) Chat.fromJson(j)];
+  Future<List<Chat>> chats() async => [for (final j in _list(await _api.get('/api/chats?screens=false'), 'chats')) Chat.fromJson(j)];
+
+  @override
+  Future<Chat> chat(String id) async => Chat.fromJson(await _api.get('/api/chats/$id') as Map<String, dynamic>);
+
+  @override
+  Future<Revision> restoreRevision(Chat chat, String revisionId) async =>
+      Revision.fromJson(await _api.post('/api/chats/${chat.id}/restore', body: {'revision': revisionId}) as Map<String, dynamic>);
 
   @override
   Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input}) async => Chat.fromJson(

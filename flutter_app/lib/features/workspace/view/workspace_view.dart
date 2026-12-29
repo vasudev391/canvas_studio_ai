@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../core/router/routes.dart';
+import '../../chat/view/screens_loader.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../chat/view_model/chats_view_model.dart';
@@ -38,22 +37,19 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
       if (err != null) showStudioSnack(context, err);
     });
 
-    if (chats.isLoading && chat == null) return const Center(child: SizedBox(width: 280, child: SkeletonLines(count: 6)));
-    if (chats.hasError) return ErrorPanel(error: chats.error!, onRetry: () => ref.invalidate(chatsViewModelProvider));
-    if (chat == null) {
-      return Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('This chat doesn’t exist any more.', style: TextStyle(color: c.text2)),
-          const SizedBox(height: 12),
-          StudioButton(label: 'Start a new chat', onPressed: () => context.go(Routes.newChat)),
-        ]),
-      );
-    }
+    // On a phone, a new screen is worth leaving the chat for; a question isn't.
+    ref.listen(chatByIdProvider(widget.chatId).select((c) => c?.current?.id), (_, id) {
+      if (id != null && pane != _Pane.preview) setState(() => pane = _Pane.preview);
+    });
+
+    if (chat == null || chats.hasError) return const NoChat();
 
     // Until a plan is approved there is nothing to preview: just talk. If a build
     // fails, the conversation is back with the plan and what went wrong.
     final approved = !(chat.messages.where((m) => m.plan != null).lastOrNull?.plan?.waiting ?? true);
     if (chat.revisions.isEmpty && !(generating && approved)) return ConversationView(chatId: widget.chatId);
+
+    if (chat.partial) return ScreensLoader(chatId: widget.chatId, child: const SizedBox.shrink());
 
     return LayoutBuilder(builder: (context, box) {
       if (box.maxWidth >= 900) {
@@ -103,7 +99,7 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
                 : ColoredBox(
                     key: const ValueKey('c'),
                     color: c.bg1,
-                    child: ChatPanel(chatId: widget.chatId, onSent: () => setState(() => pane = _Pane.preview)),
+                    child: ChatPanel(chatId: widget.chatId, collapsible: false),
                   ),
           ),
         ),

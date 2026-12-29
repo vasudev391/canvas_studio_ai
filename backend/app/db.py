@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, String, create_engine
+from sqlalchemy import DateTime, String, create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
@@ -24,7 +24,17 @@ class IdMixin:
 
 def make_engine(url: str) -> Engine:
     args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=args, pool_pre_ping=True)
+    engine = create_engine(url, connect_args=args, pool_pre_ping=True)
+    if url.startswith("sqlite"):
+        event.listen(engine, "connect", _sqlite_settings)
+    return engine
+
+
+def _sqlite_settings(connection, _) -> None:
+    """WAL: people can read while someone saves, and saving doesn't wait for the
+    disk every time. To copy the file by hand, stop the server first."""
+    for p in ("busy_timeout = 15000", "journal_mode = WAL", "synchronous = NORMAL"):
+        connection.execute(f"PRAGMA {p}").close()
 
 
 def make_sessionmaker(engine: Engine) -> sessionmaker:

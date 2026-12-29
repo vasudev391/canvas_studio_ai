@@ -160,19 +160,59 @@ class _StudioButtonState extends State<StudioButton> {
       button: true,
       enabled: enabled,
       label: widget.label,
-      child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: enabled ? widget.onPressed : null,
-          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 30), child: child),
-        ),
+      child: _Pressable(
+        onTap: enabled ? widget.onPressed : null,
+        onHover: (on) => setState(() => _hover = on),
+        child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 30), child: child),
       ),
     );
     if (widget.tooltip != null) child = Tooltip(message: widget.tooltip!, child: child);
     return child;
+  }
+}
+
+/// Something to press: with the mouse, a finger, or Tab and then Enter or Space
+/// (it gets a ring while it has the keyboard).
+class _Pressable extends StatefulWidget {
+  const _Pressable({required this.onTap, required this.onHover, required this.child, this.onSecondary});
+  final VoidCallback? onTap;
+  final VoidCallback? onSecondary; // right click or long press
+  final ValueChanged<bool> onHover;
+  final Widget child;
+  @override
+  State<_Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<_Pressable> {
+  bool _focused = false;
+
+  void _press(Intent _) => widget.onTap?.call();
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return MouseRegion(
+      onEnter: (_) => widget.onHover(true),
+      onExit: (_) => widget.onHover(false),
+      child: FocusableActionDetector(
+        enabled: enabled,
+        mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowFocusHighlight: (on) => setState(() => _focused = on),
+        // Enter is a ButtonActivateIntent in browsers.
+        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: _press), ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: _press)},
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onSecondaryTap: widget.onSecondary,
+          onLongPress: widget.onSecondary,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: _focused ? Border.all(color: StudioColors.of(context).reference, width: 2) : null),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -211,23 +251,19 @@ class _StudioIconButtonState extends State<StudioIconButton> {
         button: true,
         selected: on,
         label: widget.tooltip,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: GestureDetector(
-            onTap: widget.onPressed,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              width: widget.size,
-              height: widget.size,
-              decoration: BoxDecoration(
-                color: _hover || (on && !widget.leftMarker) ? c.bg2 : Colors.transparent,
-                borderRadius: BorderRadius.circular(6),
-                border: widget.leftMarker && on ? Border(left: BorderSide(color: c.accent, width: 2)) : null,
-              ),
-              child: Icon(widget.icon, size: 18, color: on || _hover ? c.text : c.text2),
+        child: _Pressable(
+          onTap: widget.onPressed,
+          onHover: (on) => setState(() => _hover = on),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: widget.size,
+            height: widget.size,
+            decoration: BoxDecoration(
+              color: _hover || (on && !widget.leftMarker) ? c.bg2 : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: widget.leftMarker && on ? Border(left: BorderSide(color: c.accent, width: 2)) : null,
             ),
+            child: Icon(widget.icon, size: 18, color: on || _hover ? c.text : c.text2),
           ),
         ),
       ),
@@ -264,11 +300,34 @@ class Panel extends StatelessWidget {
             ]),
             const SizedBox(height: 14),
           ],
-          child,
+          Material(type: MaterialType.transparency, child: child), // switches and list rows draw their highlight on it
         ],
       ),
     );
   }
+}
+
+/// Builds the first [step] items and more on request, for items that each cost
+/// a lot (a live preview runs a whole page).
+class ShowMore extends StatefulWidget {
+  const ShowMore({super.key, required this.total, required this.builder, this.step = 12});
+  final int total;
+  final int step;
+  final Widget Function(int count) builder;
+  @override
+  State<ShowMore> createState() => _ShowMoreState();
+}
+
+class _ShowMoreState extends State<ShowMore> {
+  late int shown = widget.step;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        widget.builder(widget.total < shown ? widget.total : shown),
+        if (widget.total > shown) ...[
+          const SizedBox(height: 16),
+          Center(child: StudioButton(label: 'Show more (${widget.total - shown} left)', onPressed: () => setState(() => shown += widget.step))),
+        ],
+      ]);
 }
 
 /// Segmented control (Mobile / Tablet / Desktop, etc.).
@@ -477,7 +536,7 @@ String timeAgo(DateTime t) {
 void showStudioSnack(BuildContext context, String text) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 2), width: MediaQuery.sizeOf(context).width < 480 ? null : 420));
+    ..showSnackBar(SnackBar(content: Text(text), duration: Duration(milliseconds: (text.length * 60).clamp(2000, 8000)), width: MediaQuery.sizeOf(context).width < 480 ? null : 420));
 }
 
 /// One row in a sidebar list, with hover and an optional left marker.
@@ -501,16 +560,11 @@ class _NavRowState extends State<NavRow> {
   @override
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
-    Widget row = MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onSecondaryTap: widget.onSecondary,
-        onLongPress: widget.onSecondary,
-        child: AnimatedContainer(
+    Widget row = _Pressable(
+      onTap: widget.onTap,
+      onSecondary: widget.onSecondary,
+      onHover: (on) => setState(() => _hover = on),
+      child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
           constraints: const BoxConstraints(minHeight: 36),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -531,7 +585,6 @@ class _NavRowState extends State<NavRow> {
             if (widget.trailing != null) widget.trailing!,
           ]),
         ),
-      ),
     );
     if (widget.tooltip != null) row = Tooltip(message: widget.tooltip!, waitDuration: const Duration(milliseconds: 800), child: row);
     return Semantics(button: true, selected: widget.selected || widget.marker, child: row);

@@ -53,12 +53,12 @@ class SettingsView extends ConsumerWidget {
         const SizedBox(height: 12),
         if (!config.localMode) row('Department', Text(user?.department ?? '')),
         row('Role', Text(user?.role.label ?? '')),
-        row('Signed in with', Text(config.localMode ? 'Local mode (this device)' : 'NJGroup SSO', style: TextStyle(color: c.reference)), last: true),
+        row('Signed in with', Text(config.localMode ? 'Local mode (this device)' : 'Email and password', style: TextStyle(color: c.reference)), last: true),
         const SizedBox(height: 8),
         Text(
           config.localMode
               ? 'Local mode keeps your chats, projects and model settings in this browser or app. Signing out keeps them; clearing browser data removes them.'
-              : 'Name, email, department and role come from the company directory and can’t be edited here.',
+              : 'Ask an admin to change your name, email, department or role.',
           style: TextStyle(fontSize: 12, height: 1.5, color: c.text3),
         ),
         const SizedBox(height: 16),

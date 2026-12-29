@@ -4,14 +4,14 @@ The repository is copied to a temporary folder, read and deleted at once. Nothin
 in it is run, and the access token is used for this one request only."""
 
 import base64
-import io
 import ipaddress
 import os
 import re
+import signal
 import socket
 import subprocess
-import tarfile
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
@@ -19,10 +19,12 @@ from fastapi import HTTPException
 SECONDS = 180
 MAX_FILE = 1024 * 1024  # bigger files are data, not design
 MAX_TOTAL = 60 * 1024 * 1024
-WANTED = ["*.dart", "*pubspec.yaml"]
+MAX_DISK = 1024 * 1024 * 1024  # the copy, while it is being read
+WANTED = (".dart", "pubspec.yaml")
 
 BAD_ADDRESS = "Enter the repository's web address, such as https://github.com/team/app.git."
 CANT_REACH = "Couldn't open that repository. Check the address, and that the server can reach it."
+TOO_BIG = "That repository is too big to copy. Choose its folder on your computer instead."
 NEEDS_TOKEN = "That repository is private or doesn't exist. Check the address and enter an access token that can read it."
 
 
@@ -62,6 +64,7 @@ def read(url: str, branch: str = "", token: str = "") -> tuple[str, list[dict]]:
         "http.followRedirects": "false",  # it could lead to an address that isn't allowed
         "core.hooksPath": os.devnull,
         "core.symlinks": "false",
+        "core.bigFileThreshold": "2m",  # bigger ones go straight to disk, not through memory
         "credential.helper": "",
     }
     if token:  # GitHub and GitLab take any name with a token
@@ -75,40 +78,68 @@ def read(url: str, branch: str = "", token: str = "") -> tuple[str, list[dict]]:
         for i, (k, v) in enumerate(config.items()):
             env |= {f"GIT_CONFIG_KEY_{i}": k, f"GIT_CONFIG_VALUE_{i}": v}
 
-        def git(*args: str) -> subprocess.CompletedProcess:
+        def git(*args: str, given: bytes = b"") -> tuple[int, bytes, str]:
+            """Its exit code, output and errors. Stopped when it takes too long or fills the disk."""
             try:
-                return subprocess.run(["git", *args], cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS)
+                p = subprocess.Popen(["git", *args], cwd=tmp, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             except FileNotFoundError:
                 raise HTTPException(503, "Git isn't installed on the Studio server. Ask an admin.")
-            except subprocess.TimeoutExpired:
-                raise HTTPException(422, "That repository took too long to copy. Choose its folder on your computer instead.")
+            ends = time.monotonic() + SECONDS
+            try:
+                while True:
+                    try:
+                        out, err = p.communicate(given, timeout=0.3)
+                        break
+                    except subprocess.TimeoutExpired:
+                        given = None  # it already has it
+                    if time.monotonic() > ends:
+                        raise HTTPException(422, "That repository took too long to copy. Choose its folder on your computer instead.")
+                    if _size(tmp) > MAX_DISK:
+                        raise HTTPException(422, TOO_BIG)
+            finally:
+                if p.poll() is None:
+                    os.killpg(p.pid, signal.SIGKILL)  # git starts helpers of its own
+                    p.communicate()
+            return p.returncode, out, err.decode(errors="replace")
 
         target = ["--branch", branch] if branch else []
-        done = git("clone", "--quiet", "--bare", "--depth", "1", "--single-branch", "--no-tags", *target, "--", url, "repo")
-        if done.returncode:
-            raise _explain(done.stderr.decode(errors="replace"), branch)
-        tar = git("-C", "repo", "archive", "--format=tar", "HEAD", *WANTED)
-        if tar.returncode:  # one of the two patterns matches nothing
-            for pattern in WANTED:
-                tar = git("-C", "repo", "archive", "--format=tar", "HEAD", pattern)
-                if tar.returncode == 0:
-                    break
-        files = _files(tar.stdout) if tar.returncode == 0 else []
+        code, _, err = git("clone", "--quiet", "--bare", "--depth", "1", "--single-branch", "--no-tags", *target, "--", url, "repo")
+        if code:
+            raise _explain(err, branch)
+        if _size(tmp) > MAX_DISK:
+            raise HTTPException(422, TOO_BIG)
+        # The sizes first, so that a huge file is never opened.
+        found, total = [], 0
+        for line in git("-C", "repo", "ls-tree", "-r", "-l", "-z", "HEAD")[1].split(b"\0"):
+            about, _, path = line.decode(errors="replace").partition("\t")
+            if not path.endswith(WANTED):
+                continue
+            mode, _, sha, size = about.split()
+            if not mode.startswith("100") or int(size) > MAX_FILE:  # links and submodules aren't files
+                continue
+            total += int(size)
+            found.append((path, sha, int(size)))
+        if total > MAX_TOTAL:
+            raise HTTPException(422, "That repository has too much code to read at once.")
+        content = git("-C", "repo", "cat-file", "--batch", given="".join(f"{sha}\n" for _, sha, _ in found).encode())[1] if found else b""
+        files, at = [], 0
+        for path, _, size in found:  # each: "<sha> blob <size>\n<content>\n"
+            at = content.index(b"\n", at) + 1
+            files.append({"path": path, "text": content[at : at + size].decode("utf-8", errors="replace")})
+            at += size + 1
     name = parts.path.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
     return name, files
 
 
-def _files(tar: bytes) -> list[dict]:
-    out, total = [], 0
-    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
-        for m in t:
-            if not m.isfile() or m.size > MAX_FILE:
-                continue
-            total += m.size
-            if total > MAX_TOTAL:
-                raise HTTPException(422, "That repository has too much code to read at once.")
-            out.append({"path": m.name, "text": t.extractfile(m).read().decode("utf-8", errors="replace")})
-    return out
+def _size(folder: str) -> int:
+    total = 0
+    for where, _, names in os.walk(folder):
+        for n in names:
+            try:
+                total += os.lstat(os.path.join(where, n)).st_size
+            except FileNotFoundError:
+                pass  # git moved it meanwhile
+    return total
 
 
 def _explain(error: str, branch: str) -> HTTPException:

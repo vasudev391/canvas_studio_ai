@@ -55,21 +55,7 @@ class _Detail extends ConsumerWidget {
       final (temp, err) = await a.resetPassword(p.id);
       if (!context.mounted) return;
       if (err != null) return showStudioSnack(context, err);
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('One-time password'),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Give this to the person privately. It works once; they choose a new one after signing in.'),
-            const SizedBox(height: 12),
-            SelectableText(temp!, style: mono(context, size: 16)),
-          ]),
-          actions: [
-            StudioButton(label: 'Copy', icon: Icons.copy, onPressed: () => Clipboard.setData(ClipboardData(text: temp))),
-            StudioButton(label: 'Done', kind: BtnKind.primary, onPressed: () => Navigator.pop(context)),
-          ],
-        ),
-      );
+      await showOneTimePassword(context, temp!);
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

@@ -22,12 +22,13 @@ class ConversationView extends ConsumerStatefulWidget {
 }
 
 class _ConversationViewState extends ConsumerState<ConversationView> {
-  final _input = TextEditingController();
+  late final _vm = ref.read(workspaceViewModelProvider(widget.chatId).notifier);
+  late final _input = TextEditingController(text: _vm.draft);
 
   @override
   void initState() {
     super.initState();
-    _input.addListener(() => setState(() {}));
+    _input.addListener(() => setState(() => _vm.draft = _input.text));
   }
 
   @override
@@ -38,8 +39,9 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
 
   void _send() {
     final text = _input.text;
-    _input.clear();
-    ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text);
+    ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text, accepted: () {
+      if (mounted && _input.text == text) _input.clear();
+    });
   }
 
   @override

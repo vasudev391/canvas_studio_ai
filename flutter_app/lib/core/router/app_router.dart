@@ -14,6 +14,7 @@ import '../../features/ai_model/view/ai_models_view.dart';
 import '../../features/analysis/view/analysis_view.dart';
 import '../../features/auth/view/change_password_view.dart';
 import '../../features/auth/view/login_view.dart';
+import '../../features/auth/view/sign_up_view.dart';
 import '../../features/auth/view_model/session_view_model.dart';
 import '../../features/collab/view/shared_views.dart';
 import '../../features/collab/view/styles_view.dart';
@@ -56,7 +57,8 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     redirect: (context, state) {
       final session = ref.read(sessionViewModelProvider);
-      final atLogin = state.matchedLocation == Routes.login;
+      final atLogin = state.matchedLocation == Routes.login || state.matchedLocation == Routes.signUp;
+      if (!session.signedIn && state.matchedLocation == Routes.signUp) return null;
       if (!session.signedIn && session.someoneLeft) return state.uri.toString() == Routes.login ? null : Routes.login;
       if (!session.signedIn) return atLogin ? null : '${Routes.login}?from=${Uri.encodeComponent(state.uri.toString())}';
       final from = state.uri.queryParameters['from'];
@@ -68,6 +70,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     errorBuilder: (context, state) => _NotFound(path: state.uri.toString()),
     routes: [
       GoRoute(path: Routes.login, pageBuilder: (c, s) => _page(s, const LoginView())),
+      GoRoute(path: Routes.signUp, pageBuilder: (c, s) => _page(s, const SignUpView())),
       GoRoute(path: '/', redirect: (_, __) => Routes.newChat),
       GoRoute(path: Routes.changePassword, pageBuilder: (c, s) => _page(s, const ChangePasswordView())),
       ShellRoute(

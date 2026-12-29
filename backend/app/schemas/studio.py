@@ -1,13 +1,27 @@
-from typing import Any
+import re
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
+
+from app.services.privacy import hide_personal_data
+
+
+def _inline(url: str) -> str:
+    """The file itself, never an address: the model server would open it."""
+    if not re.match(r"data:[^,\s]{0,200};base64,", url):
+        raise ValueError("Attach the file itself, not a link to it.")
+    return url
+
+
+FileText = Annotated[str, AfterValidator(hide_personal_data)]
+DataUrl = Annotated[str, AfterValidator(_inline)]
 
 
 class FileIn(BaseModel):
     name: str = Field(max_length=255)
     mime: str = Field(default="application/octet-stream", max_length=120)
-    text: str | None = None
-    data_url: str | None = None
+    text: FileText | None = None
+    data_url: DataUrl | None = None
 
 
 class ChatIn(BaseModel):
@@ -20,6 +34,10 @@ class ChatIn(BaseModel):
 class ChatPatch(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     archived: bool | None = None
+
+
+class RestoreIn(BaseModel):
+    revision: str = Field(max_length=20)
 
 
 class ReferenceIn(BaseModel):
@@ -65,8 +83,8 @@ class ReadPartIn(BaseModel):
     chat_id: str
     provider_id: str | None = None
     title: str = Field(max_length=300)
-    text: str = Field(default="", max_length=60000)
-    images: list[str] = Field(default=[], max_length=4)  # data URLs
+    text: FileText = Field(default="", max_length=60000)
+    images: list[DataUrl] = Field(default=[], max_length=4)  # data URLs
 
 
 class PdfIn(BaseModel):

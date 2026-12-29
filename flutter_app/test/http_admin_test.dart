@@ -56,6 +56,19 @@ void main() {
     );
   });
 
+  test('every person is listed, not only the first hundred', () async {
+    final pages = <String?>[];
+    final client = MockClient((req) async {
+      pages.add(req.url.queryParameters['page']);
+      final from = (int.parse(req.url.queryParameters['page'] ?? '1') - 1) * 100;
+      return json({'total': 230, 'items': [for (var i = from; i < from + 100 && i < 230; i++) {'id': 'u$i', 'email': '$i@b.c', 'name': '$i', 'role': 'user', 'status': 'active'}]});
+    });
+    final tokens = TokenStore()..token = 't';
+    final users = await HttpAdminDataSource(ApiClient(client: client, config: config, tokens: tokens)).users();
+    expect({for (final u in users) u.id}.length, 230);
+    expect(pages, ['1', '2', '3']);
+  });
+
   test('admin users list parses items and sends filters', () async {
     late Uri asked;
     final client = MockClient((req) async {
@@ -70,7 +83,7 @@ void main() {
     final admin = HttpAdminDataSource(ApiClient(client: client, config: config, tokens: TokenStore()..token = 't'));
     final users = await admin.users(status: AccountStatus.pending, query: 'mee');
     expect(asked.path, '/api/admin/users');
-    expect(asked.queryParameters, {'status': 'pending', 'q': 'mee', 'size': '100'});
+    expect(asked.queryParameters, {'status': 'pending', 'q': 'mee', 'size': '100', 'page': '1'});
     expect(users.single.profile.status, AccountStatus.pending);
     expect(users.single.reason, 'Partner app');
     expect(users.single.usage.monthLimit, 100);

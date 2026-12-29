@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../chat/view/screens_loader.dart';
 import '../../../core/di/providers.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
@@ -41,7 +42,7 @@ class PreviewView extends ConsumerWidget {
                   StudioButton(label: 'Exit full screen', icon: Icons.close, dense: true, onPressed: exit, tooltip: 'Esc'),
                   Segmented<PreviewDevice>(values: PreviewDevice.values, selected: settings.device, label: (d) => d.label, onChanged: ref.read(previewSettingsProvider.notifier).setDevice),
                   Text('${chat?.title ?? ''} · REV ${rev?.id ?? '—'}', style: mono(context, color: c.text3)),
-                  if (chat != null && rev != null)
+                  if (chat != null && rev != null && !chat.partial)
                     StudioButton(
                       label: 'Download',
                       icon: Icons.download_outlined,
@@ -70,7 +71,7 @@ class PreviewView extends ConsumerWidget {
                                 boxShadow: const [BoxShadow(color: Color(0x80000000), blurRadius: 40, offset: Offset(0, 16))],
                               ),
                               clipBehavior: Clip.antiAlias,
-                              child: HtmlPreview(html: rev.html),
+                              child: ScreensLoader(chatId: chatId, child: HtmlPreview(html: rev.html)),
                             ),
                           ),
                         ),

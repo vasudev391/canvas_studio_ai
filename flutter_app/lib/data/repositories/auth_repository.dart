@@ -31,6 +31,11 @@ class AuthRepository {
     return user;
   }
 
+  Future<bool> signupOpen() => _source.signupOpen();
+
+  Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''}) =>
+      _source.signUp(name: name, email: email, password: password, department: department, reason: reason);
+
   Future<void> changePassword(String current, String next) => _source.changePassword(current, next);
 
   Future<UsageSummary> myUsage() => _source.myUsage();

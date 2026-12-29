@@ -6,6 +6,9 @@ cd "$(dirname "$0")"
 API_PORT="${API_PORT:-8100}"
 ACCOUNTS=flutter_app/dev_accounts.env
 [ -f flutter_app/build/web/index.html ] || { echo "No web build yet. Run: bash build-web.sh"; exit 1; }
+if [ -n "$(find flutter_app/lib flutter_app/pubspec.yaml -newer flutter_app/build/web/main.dart.js -print -quit)" ]; then
+  echo "Note: this web build is older than the code. To see the latest changes, stop and run: bash build-web.sh"
+fi
 if [ ! -f "$ACCOUNTS" ]; then
   echo "First start: choose a password for the two starting accounts (typing is hidden)."
   ask() {

@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -10,9 +10,11 @@ from app.deps import client_ip, current_user, get_session, get_settings
 from app.models import EmailOutbox, User
 from app.schemas.auth import ChangePasswordIn, LoginIn, RefreshIn, SignupIn, TokensOut, UserOut
 from app.services import app_settings, audit, auth
-from app.services.security import check_password_rule, hash_password, normalize_email, verify_password
+from app.services.security import check_password_rule, hash_password, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+MAX_WAITING = 100  # anyone can ask for an account without signing in
 
 
 def _tokens(user: User, access: str, refresh: str, ends: datetime) -> TokensOut:
@@ -55,26 +57,23 @@ def change_password(
     return _tokens(user, auth.access_token(user, settings, ends), refresh, ends)
 
 
+@router.get("/options")
+def options(session: Session = Depends(get_session)):
+    """What the sign-in page shows before anyone is signed in."""
+    return {"signup_open": bool(app_settings.get(session, "signup_open"))}
+
+
 @router.post("/signup", status_code=202)
 def signup(body: SignupIn, request: Request, session: Session = Depends(get_session)):
     if not app_settings.get(session, "signup_open"):
         raise HTTPException(403, "Sign-up is closed. Ask an admin for an account.")
-    email = normalize_email(body.email)
-    if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
-        raise HTTPException(422, "Enter a valid email address.")
-    domains = app_settings.get(session, "allowed_domains") or []
-    if domains and email.rsplit("@", 1)[-1] not in domains:
-        raise HTTPException(422, f"Use your work email ({', '.join(domains)}).")
-    if (msg := check_password_rule(body.password)) is not None:
-        raise HTTPException(422, msg)
-    if session.scalar(select(User).where(User.email == email)) is not None:
-        raise HTTPException(409, "An account with this email already exists.")
-    user = User(email=email, name=body.name.strip(), password_hash=hash_password(body.password), status="pending", role="user",
-                department=body.department.strip(), reason=body.reason.strip())
-    session.add(user)
+    waiting = session.scalar(select(func.count(User.id)).where(User.status == "pending", User.deleted_at.is_(None))) or 0
+    if waiting >= MAX_WAITING:
+        raise HTTPException(429, "Too many people are waiting for approval. Ask an admin.")
+    user = auth.new_account(session, name=body.name, email=body.email, password=body.password, domains=app_settings.get(session, "allowed_domains"),
+                            status="pending", role="user", department=body.department.strip(), reason=body.reason.strip())
     for admin in session.scalars(select(User).where(User.role.in_(auth.ADMIN_ROLES), User.status == "active")):
-        session.add(EmailOutbox(to_email=admin.email, template="signup_pending", payload_json={"name": user.name, "email": email, "reason": user.reason}))
-    session.flush()
-    audit.log(session, None, "user.signup", "user", user.id, after={"email": email}, ip=client_ip(request))
+        session.add(EmailOutbox(to_email=admin.email, template="signup_pending", payload_json={"name": user.name, "email": user.email, "reason": user.reason}))
+    audit.log(session, None, "user.signup", "user", user.id, after={"email": user.email}, ip=client_ip(request))
     session.commit()
     return {"detail": "Thanks. An admin will review your request and email you."}

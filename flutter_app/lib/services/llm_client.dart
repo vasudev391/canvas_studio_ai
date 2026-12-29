@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../core/network/api_client.dart' show ApiException;
+import '../data/sources/llm_probe.dart' show looksSelfHosted, outsideAddress;
 import '../data/models/models.dart';
 
 /// Talks to any OpenAI-compatible model server (vLLM, Ollama, LM Studio,
@@ -30,6 +31,7 @@ class LlmClient {
     final native = provider.kind == LlmKind.ollama && base.endsWith('/v1') && path == '/chat/completions';
     final uri = Uri.tryParse(native ? '${base.substring(0, base.length - 3)}/api/chat' : '$base$path');
     if (uri == null || uri.host.isEmpty) throw const ApiException('The model address is not valid. Check Settings → AI model.');
+    if (!looksSelfHosted(base)) throw const ApiException(outsideAddress);
     if (provider.model.trim().isEmpty) throw const ApiException('No model name is set. Check Settings → AI model.');
 
     final key = apiKey ?? provider.apiKey;

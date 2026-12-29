@@ -7,6 +7,7 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../view_model/admin_view_model.dart';
+import 'add_user_dialog.dart';
 import 'admin_widgets.dart';
 
 /// People and access: approve, reject, enable, disable. A table on wide
@@ -35,12 +36,14 @@ class AdminUsersView extends ConsumerWidget {
           ),
         SizedBox(
           width: 260,
-          child: TextField(
+          child: TextFormField(
+            initialValue: filter.query, // still on from the last visit
             onChanged: ref.read(usersFilterProvider.notifier).query,
             style: const TextStyle(fontSize: 13),
             decoration: const InputDecoration(hintText: 'Search name or email', prefixIcon: Icon(Icons.search, size: 16), isDense: true),
           ),
         ),
+        StudioButton(label: 'Add user', icon: Icons.person_add_alt, kind: BtnKind.primary, dense: true, onPressed: () => showAddUser(context)),
       ]),
       const SizedBox(height: 16),
       AsyncBody(

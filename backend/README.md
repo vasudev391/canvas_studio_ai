@@ -66,16 +66,12 @@ flutter run -d chrome --web-port 8080 --dart-define=LOCAL_MODE=false --dart-defi
 ```
 
 Then sign in as an admin, open **Admin → AI models** and add the Qwen server (the backend calls it, not the browser).
+Its address must lead to this computer or a private network address; any other one is refused.
 
 ### Housekeeping (emails, deleting old data)
 
-Run every 5 minutes from cron or a systemd timer:
-
-```bash
-*/5 * * * * cd /opt/nj-canvas/backend && .venv/bin/python -m app.jobs
-```
-
-It sends queued emails and deletes prompts and uploads older than the retention setting (default 180 days).
+The server does it itself while it runs: it sends queued emails every 5 minutes, and once a day it deletes prompts and
+uploads older than the retention setting (default 180 days).
 
 ### Run as a service (backend VM)
 
@@ -88,13 +84,15 @@ After=network.target postgresql.service
 
 [Service]
 WorkingDirectory=/opt/nj-canvas/backend
-ExecStart=/opt/nj-canvas/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+ExecStart=/opt/nj-canvas/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 Restart=always
 User=njcanvas
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+Keep it at one worker: usage limits, waiting requests and housekeeping are looked after inside that one process.
 
 ## Tests
 

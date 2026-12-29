@@ -2,12 +2,12 @@ from sqlalchemy.orm import Session
 
 from app.models import AppSetting
 
-DEFAULTS: dict = {"signup_open": False, "allowed_domains": [], "retention_days": 180}
+DEFAULTS: dict = {"signup_open": True, "allowed_domains": [], "retention_days": 180}
 
 
 def get_all(session: Session) -> dict:
     out = dict(DEFAULTS)
-    for row in session.query(AppSetting).all():
+    for row in session.query(AppSetting).filter(AppSetting.key.in_(DEFAULTS)):  # other rows are the server's own notes
         out[row.key] = row.value_json
     return out
 

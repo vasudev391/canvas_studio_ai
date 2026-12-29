@@ -1,6 +1,14 @@
 from pydantic import BaseModel, Field
 
 
+class UserIn(BaseModel):
+    name: str = Field(max_length=120)
+    email: str = Field(max_length=254)
+    department: str = Field(default="", max_length=120)
+    role: str = Field(default="user", pattern="^(user|admin|super_admin)$")
+    password: str = Field(default="", max_length=256)  # empty = the server makes one
+
+
 class UserPatch(BaseModel):
     role: str | None = Field(default=None, pattern="^(user|admin|super_admin)$")
     name: str | None = Field(default=None, min_length=1, max_length=120)

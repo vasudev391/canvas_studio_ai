@@ -19,6 +19,12 @@ abstract interface class StudioDataSource {
 
   /// [asAdmin]: the Admin login tab — refused for accounts that aren't admins.
   Future<(UserProfile, String token)> signIn({required String email, required String password, required bool asAdmin});
+
+  /// Whether new people may ask for an account. A super admin decides.
+  Future<bool> signupOpen();
+
+  /// Asks for an account. An admin approves it before the first sign-in.
+  Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''});
   Future<void> signOut();
   Future<void> changePassword(String current, String next);
 
@@ -37,13 +43,20 @@ abstract interface class StudioDataSource {
   Future<void> deleteProject(String id);
 
   // Chats
+  /// May leave the HTML of the screens out (see [Chat.partial]).
   Future<List<Chat>> chats();
+
+  /// One chat with everything in it.
+  Future<Chat> chat(String id);
   /// [styleId]: build on a shared style instead of a reference project.
   Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input});
 
   /// What the chat's next answers follow: a project, a shared style, or nothing.
   Future<Chat> setReference(Chat chat, {String? projectId, String? styleId});
   Future<void> saveChat(Chat chat);
+
+  /// Adds a new revision with the HTML of an old one, and returns it.
+  Future<Revision> restoreRevision(Chat chat, String revisionId);
   Future<void> deleteChat(String id);
 
   /// Streams progress, then a final event with the reply and new revision.

@@ -1,6 +1,7 @@
 /// All paths in one place, so screens never type a URL by hand.
 class Routes {
   static const login = '/login';
+  static const signUp = '/signup';
   static const newChat = '/new';
   static const screenshot = '/new/screenshot';
   static const srs = '/new/srs';

@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 
 import '../../core/config/dev_accounts.dart';
 import '../../core/network/api_client.dart' show ApiException, LimitReached;
+import '../../core/storage/tab_storage.dart';
 import '../models/models.dart';
 import 'admin_data_source.dart';
 import 'key_value_store.dart';
@@ -17,11 +18,16 @@ export '../../core/network/api_client.dart' show LimitReached;
 ///
 /// Messages and rules match backend/app/services/auth.py and limits.py.
 class LocalAdminStore implements AdminDataSource {
-  LocalAdminStore(this._kv, {DevAccounts? seed, DateTime Function()? now})
-      : _seed = seed ?? DevAccounts.fromEnvironment(),
+  LocalAdminStore(this._kv, {DevAccounts? seed, DateTime Function()? now, TabStorage? tab})
+      : _tab = tab,
+        _seed = seed ?? DevAccounts.fromEnvironment(),
         _now = now ?? DateTime.now;
 
   final KeyValueStore _kv;
+
+  /// Who is signed in is kept here, so closing the tab signs out as it does
+  /// with the server. Without one it is kept with everything else.
+  final TabStorage? _tab;
   final DevAccounts _seed;
   final DateTime Function() _now;
   final _random = Random.secure();
@@ -114,12 +120,45 @@ class LocalAdminStore implements AdminDataSource {
     if (changed) await _save(kUsers, users);
   }
 
+  String _tempPassword() => 'Nj-${base64Url.encode(List<int>.generate(6, (_) => _random.nextInt(256)))}-${10 + _random.nextInt(90)}';
+
+  /// Adds an account, or says what is wrong with it. The server has the same rules.
+  Future<Map<String, dynamic>> _newAccount({required String name, required String email, required String password, required Map<String, dynamic> fields, List<String> domains = const []}) async {
+    final users = await _users();
+    final e = normalizeEmail(email);
+    final domain = e.split('@').last;
+    final problem = name.trim().isEmpty
+        ? 'Enter a name.'
+        : !e.contains('@') || !domain.contains('.')
+            ? 'Enter a valid email address.'
+            : domains.isNotEmpty && !domains.contains(domain)
+                ? 'Use your work email (${domains.join(', ')}).'
+                : checkPasswordRule(password);
+    if (problem != null) throw ApiException(problem, statusCode: 422);
+    if (users.any((u) => u['email'] == e)) throw const ApiException('An account with this email already exists.', statusCode: 409);
+    final u = {'id': _id(), 'email': e, 'name': name.trim(), 'failed': 0, 'created_at': _iso(_now()), ...fields, ..._newHash(password)};
+    await _save(kUsers, [...users, u]);
+    return u;
+  }
+
+  Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''}) async {
+    final s = await settings();
+    if (!s.signupOpen) throw const ApiException('Sign-up is closed. Ask an admin for an account.', statusCode: 403);
+    await _newAccount(
+      name: name,
+      email: email,
+      password: password,
+      domains: s.allowedDomains,
+      fields: {'role': Role.user.json, 'status': 'pending', 'department': department.trim(), 'reason': reason.trim(), 'must_change_password': false},
+    );
+  }
+
   UserProfile _profile(Map<String, dynamic> u) => UserProfile.fromJson(u);
 
   // ------------------------------------------------------------ session
 
   Future<UserProfile?> currentUser() async {
-    final id = await _kv.getString(kSession);
+    final id = await _session(kSession);
     if (id == null) return null;
     if (!((await sessionEnds())?.isAfter(_now()) ?? false)) {
       await signOut();
@@ -127,7 +166,7 @@ class LocalAdminStore implements AdminDataSource {
     }
     final u = (await _users()).where((u) => u['id'] == id).firstOrNull;
     if (u == null || u['status'] != 'active') {
-      await _kv.remove(kSession);
+      await _setSession(kSession, null);
       return null;
     }
     return _profile(u);
@@ -166,21 +205,28 @@ class LocalAdminStore implements AdminDataSource {
     u['last_login_at'] = u['last_active_at'] = _iso(now);
     await _save(kUsers, users);
     await _log(kLogins, {'user_id': u['id'], 'email': e, 'success': true, 'reason': asAdmin ? 'admin' : 'user'});
-    await _kv.setString(kSession, u['id'] as String);
+    await _setSession(kSession, u['id'] as String);
     await _startHour();
     return _profile(u);
   }
 
   Future<void> signOut() async {
-    await _kv.remove(kSession);
-    await _kv.remove(kSessionEnds);
+    await _setSession(kSession, null);
+    await _setSession(kSessionEnds, null);
+  }
+
+  Future<String?> _session(String key) async => _tab == null ? _kv.getString(key) : _tab.read(key);
+
+  Future<void> _setSession(String key, String? value) async {
+    if (_tab != null) return _tab.write(key, value);
+    value == null ? await _kv.remove(key) : await _kv.setString(key, value);
   }
 
   /// A sign-in lasts one hour, as on the server.
-  Future<void> _startHour() => _kv.setString(kSessionEnds, '${_now().add(const Duration(hours: 1)).millisecondsSinceEpoch}');
+  Future<void> _startHour() => _setSession(kSessionEnds, '${_now().add(const Duration(hours: 1)).millisecondsSinceEpoch}');
 
   Future<DateTime?> sessionEnds() async {
-    final ms = int.tryParse(await _kv.getString(kSessionEnds) ?? '');
+    final ms = int.tryParse(await _session(kSessionEnds) ?? '');
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
@@ -336,6 +382,21 @@ class LocalAdminStore implements AdminDataSource {
   }
 
   @override
+  Future<String?> addUser({required String name, required String email, String department = '', Role role = Role.user, String password = ''}) async {
+    final me = await _admin();
+    if (role.isAdmin && !me.isSuperAdmin) throw const ApiException('Only a super admin can add an admin.', statusCode: 403);
+    final made = password.isEmpty ? _tempPassword() : null;
+    final u = await _newAccount(
+      name: name,
+      email: email,
+      password: made ?? password,
+      fields: {'role': role.json, 'status': 'active', 'department': department.trim(), 'must_change_password': true},
+    );
+    await _audit(me, 'user.create', u, 'role ${role.json}');
+    return made;
+  }
+
+  @override
   Future<AdminUser> approve(String id) => setStatus(id, AccountStatus.active);
 
   @override
@@ -359,7 +420,7 @@ class LocalAdminStore implements AdminDataSource {
       _ => 'user.disable',
     };
     await _audit(me, action, u, '$before → ${status.name}');
-    if (status != AccountStatus.active && await _kv.getString(kSession) == id) await signOut();
+    if (status != AccountStatus.active && await _session(kSession) == id) await signOut();
     return _row(u);
   }
 
@@ -387,7 +448,7 @@ class LocalAdminStore implements AdminDataSource {
     final me = await _admin();
     final (users, u) = await _target(id);
     _guard(me, u);
-    final temp = 'Nj-${base64Url.encode(List<int>.generate(6, (_) => _random.nextInt(256)))}-${10 + _random.nextInt(90)}';
+    final temp = _tempPassword();
     u.addAll(_newHash(temp));
     u['must_change_password'] = true;
     u['failed'] = 0;

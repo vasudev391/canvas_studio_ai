@@ -13,10 +13,10 @@ from app.deps import client_ip, get_session, require_admin, require_super_admin
 from app.models import (
     AttachmentRow, AuditLog, Chat, EmailOutbox, LoginEvent, Message, Project, Revision, UsageEvent, UsagePlan, UsageTopup, User, UserLimit,
 )
-from app.schemas.admin import LimitsIn, PlanIn, SettingsIn, TopupIn, UserPatch
-from app.serializers import attachment_json, chat_json, iso, project_json
+from app.schemas.admin import LimitsIn, PlanIn, SettingsIn, TopupIn, UserIn, UserPatch
+from app.serializers import attachment_json, chats_json, iso, project_json
 from app.services import app_settings, audit, limits
-from app.services.auth import ADMIN_ROLES, revoke_all
+from app.services.auth import ADMIN_ROLES, new_account, revoke_all
 from app.services.limits import COUNTED_KINDS, TZ
 from app.services.security import hash_password, temp_password
 
@@ -57,8 +57,8 @@ def _keeps_a_super_admin(session: Session, target: User) -> None:
         raise HTTPException(422, LAST_SUPER)
 
 
-def user_row(session: Session, u: User) -> dict:
-    s = limits.usage_for(session, u)
+def user_row(session: Session, u: User, usage: limits.UsageSummary | None = None) -> dict:
+    s = usage or limits.usage_for(session, u)
     return {
         "id": u.id, "name": u.name, "email": u.email, "role": u.role, "status": u.status, "department": u.department,
         "reason": u.reason, "must_change_password": u.must_change_password, "last_active_at": iso(u.last_active_at),
@@ -143,8 +143,22 @@ def list_users(
     if q:
         like = f"%{q.strip().lower()}%"
         stmt = stmt.where(or_(func.lower(User.email).like(like), func.lower(User.name).like(like)))
-    rows, total = _page(session, stmt.order_by(User.status != "pending", User.created_at.desc()), page, size)
-    return {"items": [user_row(session, r[0]) for r in rows], "total": total}
+    rows, total = _page(session, stmt.order_by(User.status != "pending", User.created_at.desc(), User.id), page, size)
+    usage = limits.usage_for_all(session, [r[0] for r in rows])
+    return {"items": [user_row(session, r[0], usage[r[0].id]) for r in rows], "total": total}
+
+
+@router.post("/users", status_code=201)
+def add_user(body: UserIn, request: Request, actor: User = Depends(require_admin), session: Session = Depends(get_session)):
+    """No approval needed. The password is a first one: the person is asked to change it."""
+    if body.role in ADMIN_ROLES and actor.role != "super_admin":
+        raise HTTPException(403, "Only a super admin can add an admin.")
+    temp = None if body.password else temp_password()
+    u = new_account(session, name=body.name, email=body.email, password=body.password or temp, role=body.role, status="active",
+                    department=body.department.strip(), must_change_password=True, approved_by=actor.id, approved_at=utcnow())
+    audit.log(session, actor, "user.create", "user", u.id, after={"email": u.email, **_snapshot(u)}, ip=client_ip(request))
+    session.commit()
+    return {"user": user_row(session, u), "temp_password": temp}
 
 
 @router.get("/users/{uid}")
@@ -295,7 +309,7 @@ def user_chats(uid: str, request: Request, page: int = Query(1, ge=1), size: int
     _target(session, uid)
     rows, total = _page(session, select(Chat).where(Chat.user_id == uid).order_by(Chat.updated_at.desc()), page, size)
     _viewed(session, actor, uid, "chats", request)
-    return {"items": [{**chat_json(session, r[0]), "deleted": r[0].deleted_at is not None} for r in rows], "total": total}
+    return {"items": [{**j, "deleted": r[0].deleted_at is not None} for r, j in zip(rows, chats_json(session, [r[0] for r in rows], screens=False))], "total": total}
 
 
 def _designs_stmt(uid: str | None = None) -> Select:

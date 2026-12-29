@@ -1,20 +1,38 @@
-"""Housekeeping, run every few minutes from cron or a systemd timer:
+"""Housekeeping, done by the server itself: sends waiting e-mails every few
+minutes, and deletes what is older than the retention setting."""
 
-    cd backend && .venv/bin/python -m app.jobs
-"""
+import logging
+import threading
+import time
 
-from app.config import get_settings
-from app.db import make_engine, make_sessionmaker, utcnow
+from sqlalchemy.orm import sessionmaker
+
+from app.config import Settings
+from app.db import utcnow
 from app.services import app_settings, email, retention
 
+EVERY = 300  # seconds
+CLEAN_EVERY = 24 * 3600
 
-def main() -> None:
-    settings = get_settings()
-    with make_sessionmaker(make_engine(settings.database_url))() as s:
-        sent = email.send_pending(s, settings)
-        removed = retention.purge_old(s, int(app_settings.get(s, "retention_days") or 180), utcnow(), settings.storage_dir)
-    print(f"emails sent: {sent}, old rows removed: {removed}")
+log = logging.getLogger("nj.jobs")
 
 
-if __name__ == "__main__":
-    main()
+def start(sessions: sessionmaker, settings: Settings) -> threading.Event:
+    """Runs in the background until the server stops, or the returned event is set."""
+    stop = threading.Event()
+
+    def work() -> None:
+        cleaned = None
+        while not stop.is_set():
+            try:
+                with sessions() as s:
+                    email.send_pending(s, settings)
+                    if cleaned is None or time.monotonic() - cleaned > CLEAN_EVERY:
+                        retention.purge_old(s, int(app_settings.get(s, "retention_days") or 180), utcnow(), settings.storage_dir)
+                        cleaned = time.monotonic()
+            except Exception:  # noqa: BLE001 — tried again next time
+                log.exception("Housekeeping failed")
+            stop.wait(EVERY)
+
+    threading.Thread(target=work, name="housekeeping", daemon=True).start()
+    return stop

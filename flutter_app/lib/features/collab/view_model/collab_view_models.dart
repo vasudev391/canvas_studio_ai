@@ -52,7 +52,7 @@ class StylesViewModel extends AsyncNotifier<List<DesignStyle>> {
         await ref.read(collabRepositoryProvider).deleteStyle(id);
         state = AsyncData([for (final x in state.value ?? const <DesignStyle>[]) if (x.id != id) x]);
         if (ref.read(activeStyleIdProvider) == id) ref.read(activeStyleIdProvider.notifier).clear();
-        ref.invalidate(chatsViewModelProvider); // chats on it now say "style removed"
+        if (ref.read(chatsViewModelProvider.exists)) ref.read(chatsViewModelProvider.notifier).styleGone(id); // they now say "style removed"
       });
 }
 
