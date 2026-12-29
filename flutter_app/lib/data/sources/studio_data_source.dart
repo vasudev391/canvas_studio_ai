@@ -61,13 +61,13 @@ abstract interface class StudioDataSource {
 
   /// Streams progress, then a final event with the reply and new revision.
   /// With [approval], builds from an approved plan (and its answers).
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, PlanApproval? approval});
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, PlanApproval? approval, bool retry});
 
   /// Reads the request, documents and screenshots. A proper request gets a plan
   /// with questions; a greeting or an unclear one gets a reply asking for more.
   /// Builds nothing. [chat] is the chat before this message.
   /// [findings]: what was found in the files, to show with the answer.
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, List<Finding> findings});
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, List<Finding> findings, bool retry});
 
   /// The text of each page, when the server can read PDFs better than the app.
   Future<List<String>?> pdfPages(Attachment pdf);

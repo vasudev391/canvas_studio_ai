@@ -164,6 +164,50 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
   /// [answers] follow the plan's questions ('' = not answered).
   Future<bool> approve(int index, List<String> answers) => _once(() => _approve(index, answers));
 
+  /// Asks again for the last answer when it failed: the same message, files
+  /// and answers. The new answer takes the place of the error.
+  Future<bool> retry() => _once(_retry);
+
+  Future<bool> _retry() async {
+    if (_chats.savingReference(chatId) case final saving?) await saving;
+    if (!ref.mounted) return false;
+    final now = _chat;
+    if (now == null || !canRetry(now.messages)) return false;
+    final before = _withoutFailure(now.messages);
+    final asked = now.messages[before.length];
+    if (asked.text.startsWith(approvedText)) {
+      final plan = planToConfirm(before);
+      return plan >= 0 && await _approve(plan, _drafts[plan] ?? before[plan].plan!.answers, retry: true);
+    }
+
+    final read = _read;
+    final files = read?.files ?? asked.attachments.where((a) => a.bytes != null).toList();
+    if (ref.read(authRepositoryProvider).isLocal && files.length < asked.attachments.length) {
+      // The server keeps the files; without one they are gone after a refresh.
+      final lost = asked.attachments.where((a) => !files.contains(a)).map((a) => a.name).join(', ');
+      state = state.copyWith(error: 'Attach $lost again: files aren’t kept after a refresh.');
+      return false;
+    }
+    final llm = await _llm();
+    if (llm == null) return false;
+    final chat = now.copyWith(messages: before);
+    _asked = asked;
+    _chats.modify(chatId, (c) => c.copyWith(messages: [..._withoutFailure(c.messages), asked, _pending]));
+    state = state.copyWith(generating: true, received: 0);
+    if (_needsPlan(chat, asked.attachments)) {
+      await _plan(chat, asked.text, files, llm, retry: true);
+      return false;
+    }
+    return _build(ref.read(chatRepositoryProvider).generate(chat: chat, prompt: asked.text, attachments: files, provider: llm, retry: true));
+  }
+
+  /// Without the last question and the error it got.
+  static List<ChatMessage> _withoutFailure(List<ChatMessage> messages) => canRetry(messages) ? messages.sublist(0, messages.length - 2) : messages;
+
+  /// The files of the last message as the model read them, so that Retry
+  /// needn't read them again: a long document takes minutes.
+  ({List<Attachment> files, List<Finding> findings})? _read;
+
   /// Sends open comments as one request. They are done once a screen came of it.
   Future<void> sendComments(String text, List<String> ids, {required bool resolve}) async {
     if (!await send(text) || !resolve || !ref.mounted) return;
@@ -189,13 +233,14 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     if (text.isEmpty) text = files.any((f) => f.kind == AttachmentKind.image) ? 'Recreate this screen' : 'Read this file, explain it, and plan the screens in it';
 
     final plan = planToConfirm(chat.messages, saying: text);
-    if (files.isEmpty && plan >= 0 && isYes(text)) return _approve(plan, _drafts[plan] ?? const [], accepted);
+    if (files.isEmpty && plan >= 0 && isYes(text)) return _approve(plan, _drafts[plan] ?? chat.messages[plan].plan!.answers, accepted: accepted);
 
     final llm = await _llm();
     if (llm == null) return false;
     final planFirst = _needsPlan(chat, files);
     if (planFirst && !(files.isEmpty && isSmallTalk(text))) text += _newAnswers(chat.messages);
 
+    _read = null;
     _asked = ChatMessage(sender: Sender.user, text: text, attachments: files);
     _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, _asked!, _pending]));
     state = state.copyWith(generating: true, received: 0, attachments: [for (final a in state.attachments) if (!files.contains(a) && a.bytes != null) a]);
@@ -209,7 +254,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     }
   }
 
-  Future<bool> _approve(int index, List<String> answers, [void Function()? accepted]) async {
+  Future<bool> _approve(int index, List<String> answers, {void Function()? accepted, bool retry = false}) async {
     if (_chats.savingReference(chatId) case final saving?) await saving;
     if (!ref.mounted) return false;
     final chat = _chat;
@@ -219,6 +264,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     if (plan == null || !plan.waiting) return false;
     final llm = await _llm();
     if (llm == null) return false;
+    _drafts[index] = answers;
     // Everything I asked for since the last screen, and the files.
     final asked = openRequest(chat.messages.take(index)).asked;
     final agreed = plan.approved(answers);
@@ -226,7 +272,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
 
     _asked = ChatMessage(sender: Sender.user, text: summary);
     _chats.modify(chatId, (c) => c.copyWith(messages: [
-          for (final (i, m) in c.messages.indexed) i == index ? m.copyWith(plan: agreed) : m,
+          for (final (i, m) in (retry ? _withoutFailure(c.messages) : c.messages).indexed) i == index ? m.copyWith(plan: agreed) : m,
           _asked!,
           _pending,
         ]));
@@ -236,6 +282,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
           chat: chat,
           prompt: '',
           provider: llm,
+          retry: retry,
           approval: PlanApproval(messageId: msg.id, plan: agreed, originalPrompt: asked.map((m) => m.text).join('\n\n'), originalAttachments: [for (final m in asked) ...m.attachments.where((a) => a.bytes != null || a.text != null)]),
         ));
     if (!built && ref.mounted) {
@@ -285,33 +332,13 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     await _chats.persist(chatId);
   }
 
-  Future<void> _plan(Chat chat, String text, List<Attachment> files, LlmProvider llm) async {
+  Future<void> _plan(Chat chat, String text, List<Attachment> files, LlmProvider llm, {bool retry = false}) async {
     try {
-      if (files.isNotEmpty) _step('Opening ${files.length} file${files.length == 1 ? '' : 's'}');
-      final repo = ref.read(chatRepositoryProvider);
-      final opened = <Attachment>[];
-      for (final f in files) {
-        final pages = f.extension == 'pdf' ? await repo.pdfPages(f) : null;
-        opened.add(pages == null || pages.join().trim().isEmpty ? f : DocumentReader.withDocumentText(f, [for (final (i, p) in pages.indexed) 'Page ${i + 1}:\n$p'].join('\n\n')));
-      }
+      final (files: read, :findings) = _read ??= await _readFiles(chat, files, llm);
       if (!ref.mounted) return;
-      final (files: read, :findings) = await FileAnalyst(
-        vision: llm.vision,
-        read: (title, text, pictures) => repo.readPart(chat: chat, title: title, text: text, pictures: pictures, provider: llm),
-        onStep: (s) => ref.mounted ? _step(s) : null,
-      ).analyse(opened);
-      if (!ref.mounted) return;
-      if (files.isNotEmpty) {
-        // Keep the notes with my message, so later questions and the build have them.
-        _asked = ChatMessage(sender: Sender.user, text: text, attachments: read);
-        _chats.modify(chatId, (c) {
-          final at = c.messages.lastIndexWhere((m) => m.sender == Sender.user);
-          return c.copyWith(messages: [for (final (i, m) in c.messages.indexed) i == at ? ChatMessage(id: m.id, sender: m.sender, text: m.text, attachments: read) : m]);
-        });
-      }
       if (files.any((f) => f.kind == AttachmentKind.image) && !llm.vision) _step('Images skipped: ${llm.name} is not set to read images');
       _step('${llm.name} is checking your request');
-      final (:id, :plan, text: reply) = await repo.plan(chat: chat, prompt: text, attachments: read, provider: llm, findings: findings);
+      final (:id, :plan, text: reply) = await ref.read(chatRepositoryProvider).plan(chat: chat, prompt: text, attachments: read, provider: llm, findings: findings, retry: retry);
       if (!ref.mounted) return;
       _setLast((m) => m.copyWith(id: id, text: reply, plan: plan, pending: false, steps: m.steps.map((s) => s.finished()).toList()));
     } catch (e, st) {
@@ -320,6 +347,32 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> {
     } finally {
       await _finish();
     }
+  }
+
+  /// Opens the files and has the model read them part by part.
+  Future<({List<Attachment> files, List<Finding> findings})> _readFiles(Chat chat, List<Attachment> files, LlmProvider llm) async {
+    if (files.isEmpty) return (files: files, findings: const <Finding>[]);
+    _step('Opening ${files.length} file${files.length == 1 ? '' : 's'}');
+    final repo = ref.read(chatRepositoryProvider);
+    final opened = <Attachment>[];
+    for (final f in files) {
+      final pages = f.extension == 'pdf' ? await repo.pdfPages(f) : null;
+      opened.add(pages == null || pages.join().trim().isEmpty ? f : DocumentReader.withDocumentText(f, [for (final (i, p) in pages.indexed) 'Page ${i + 1}:\n$p'].join('\n\n')));
+    }
+    final result = await FileAnalyst(
+      vision: llm.vision,
+      read: (title, text, pictures) => repo.readPart(chat: chat, title: title, text: text, pictures: pictures, provider: llm),
+      onStep: (s) => ref.mounted ? _step(s) : null,
+    ).analyse(opened);
+    if (ref.mounted) {
+      // Keep the notes with my message, so later questions and the build have them.
+      _asked = ChatMessage(sender: Sender.user, text: _asked!.text, attachments: result.files);
+      _chats.modify(chatId, (c) {
+        final at = c.messages.lastIndexWhere((m) => m.sender == Sender.user);
+        return c.copyWith(messages: [for (final (i, m) in c.messages.indexed) i == at ? ChatMessage(id: m.id, sender: m.sender, text: m.text, attachments: result.files) : m]);
+      });
+    }
+    return result;
   }
 
   /// Streams a build into the pending message. Returns whether a screen came.

@@ -6,6 +6,7 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../auth/view/change_password_view.dart';
+import '../../auth/view/log_out_button.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../view_model/admin_view_model.dart';
 
@@ -68,10 +69,9 @@ class AdminShell extends ConsumerWidget {
         if (user != null)
           PopupMenuButton<String>(
             tooltip: 'Account',
-            onSelected: (v) => v == 'out' ? ref.read(sessionViewModelProvider.notifier).signOut() : context.push(Routes.changePassword),
+            onSelected: (_) => context.push(Routes.changePassword),
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'pw', child: Text('Change password')),
-              PopupMenuItem(value: 'out', child: Text('Sign out')),
             ],
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Initials(user.initials, size: 26),
@@ -82,6 +82,7 @@ class AdminShell extends ConsumerWidget {
               ]),
             ]),
           ),
+        const LogOutButton(),
       ]),
     );
 

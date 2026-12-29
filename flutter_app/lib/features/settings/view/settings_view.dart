@@ -57,14 +57,14 @@ class SettingsView extends ConsumerWidget {
         const SizedBox(height: 8),
         Text(
           config.localMode
-              ? 'Local mode keeps your chats, projects and model settings in this browser or app. Signing out keeps them; clearing browser data removes them.'
+              ? 'Local mode keeps your chats, projects and model settings in this browser or app. Logging out keeps them; clearing browser data removes them.'
               : 'Ask an admin to change your name, email, department or role.',
           style: TextStyle(fontSize: 12, height: 1.5, color: c.text3),
         ),
         const SizedBox(height: 16),
         Align(
           alignment: Alignment.centerLeft,
-          child: StudioButton(label: 'Sign out', icon: Icons.logout, kind: BtnKind.danger, onPressed: ref.read(sessionViewModelProvider.notifier).signOut),
+          child: StudioButton(label: 'Log out', icon: Icons.logout, kind: BtnKind.danger, onPressed: ref.read(sessionViewModelProvider.notifier).signOut),
         ),
       ]),
     );

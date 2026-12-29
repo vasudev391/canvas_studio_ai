@@ -223,7 +223,7 @@ class LocalStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const []}) async {
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false}) async {
     final (:asked, :waiting, :talk) = openRequest(chat.messages);
     if (attachments.isEmpty && isSmallTalk(prompt)) return (id: null, plan: null, text: smallTalkReply(prompt, waiting: waiting != null));
     final problem = cantRead(attachments, vision: provider.vision, text: prompt);
@@ -331,7 +331,7 @@ class LocalStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) async* {
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false}) async* {
     if (approval == null && attachments.isEmpty && isSmallTalk(prompt)) {
       yield GenerationEvent.done(reply: smallTalkReply(prompt));
       return;

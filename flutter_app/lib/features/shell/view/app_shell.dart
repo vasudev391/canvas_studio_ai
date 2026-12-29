@@ -6,6 +6,7 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../auth/view/change_password_view.dart';
+import '../../auth/view/log_out_button.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
@@ -134,7 +135,7 @@ class _TopBar extends ConsumerWidget {
                 child: Text(_crumb(ref), textAlign: compact ? TextAlign.start : TextAlign.center, overflow: TextOverflow.ellipsis, style: mono(context, color: c.text2)),
               ),
             ),
-            if (!compact) const SizedBox(width: 140),
+            LogOutButton(compact: compact),
           ]),
         ),
       ),

@@ -11,6 +11,7 @@ import '../../ai_model/view/model_picker.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view/chat_composer.dart';
+import '../../chat/view/file_drop_area.dart';
 import '../../projects/view/reference_picker.dart';
 import '../view_model/welcome_view_model.dart';
 import 'start_chat.dart';
@@ -93,7 +94,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
     });
 
     // The chat box sits at the bottom with empty space above it. On a short window the page scrolls instead.
-    return LayoutBuilder(builder: (context, box) {
+    return FileDropArea(onFiles: notifier.addAttachments, child: LayoutBuilder(builder: (context, box) {
       final pad = box.maxWidth < Breakpoints.phone ? 16.0 : 40.0;
       return SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(pad, pad * 0.8, pad, pad * 0.6),
@@ -111,7 +112,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
           ),
         ),
       );
-    });
+    }));
   }
 }
 

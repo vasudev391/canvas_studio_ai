@@ -6,6 +6,7 @@ import '../../../data/models/models.dart';
 import '../../../services/intake.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../chat/view/chat_composer.dart';
+import '../../chat/view/file_drop_area.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view/reference_picker.dart';
 import '../view_model/workspace_view_model.dart';
@@ -54,7 +55,7 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
     final waiting = planToConfirm(msgs) >= 0;
     final hasText = _input.text.trim().isNotEmpty || ws.attachments.isNotEmpty;
 
-    return LayoutBuilder(builder: (context, box) {
+    return FileDropArea(onFiles: vm.addAttachments, child: LayoutBuilder(builder: (context, box) {
       final pad = box.maxWidth < Breakpoints.phone ? 16.0 : 40.0;
       Widget line(Widget child) => Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1440), child: child));
       return Column(children: [
@@ -100,6 +101,6 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
           )),
         ),
       ]);
-    });
+    }));
   }
 }

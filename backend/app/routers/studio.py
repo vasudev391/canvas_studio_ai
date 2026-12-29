@@ -228,12 +228,28 @@ def _distinct(files: list[FileIn]) -> list[FileIn]:
     return list(out.values())
 
 
-def _open_request(session: Session, chat: Chat) -> tuple[list[Message], dict | None, list[str]]:
+def _failed_request(session: Session, chat: Chat, text: str) -> Message | None:
+    """For a retry: my message [text] that got only an error, without that error.
+    None when the chat doesn't end that way, as the request may have failed
+    before it was saved."""
+    newest = session.scalars(select(Message).where(Message.chat_id == chat.id).order_by(Message.created_at.desc(), Message.id.desc()).limit(2)).all()
+    if len(newest) < 2:
+        return None
+    answer, mine = newest
+    if answer.sender != "ai" or not answer.error or mine.sender != "user" or mine.text != text:
+        return None
+    session.delete(answer)
+    return mine
+
+
+def _open_request(session: Session, chat: Chat, before: Message | None = None) -> tuple[list[Message], dict | None, list[str]]:
     """My messages since the last screen was built, the plan still waiting, and
     the conversation of both sides. A reply to a plan or a question only makes
-    sense together with these."""
+    sense together with these. [before]: only up to this message."""
     asked, waiting, talk, chatting = [], None, [], False
     for m in session.scalars(select(Message).where(Message.chat_id == chat.id).order_by(Message.created_at, Message.id)):
+        if m is before:
+            break
         if m.revision_id:
             asked, waiting, talk = [], None, []
         elif m.sender == "user":
@@ -328,7 +344,10 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
 
 
 def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
-    asked, waiting, talk = _open_request(session, chat)
+    again = _failed_request(session, chat, body.prompt) if body.retry else None
+    if again and not body.files:  # the app doesn't keep files after a refresh
+        body.files = _stored_files(session, settings, again.id)
+    asked, waiting, talk = _open_request(session, chat, again)
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
     vision = bool((provider.settings_json or {}).get("vision"))
@@ -346,10 +365,11 @@ def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Sessi
     files = _distinct([f for m in asked for f in _stored_files(session, settings, m.id)] + body.files)
     messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": _content(text, files, provider)}]
 
-    user_msg = Message(chat_id=chat.id, sender="user", text=body.prompt)
-    session.add(user_msg)
-    session.flush()
-    _save_files(session, settings, user, user_msg.id, body.files)
+    user_msg = again or Message(chat_id=chat.id, sender="user", text=body.prompt)
+    if not again:
+        session.add(user_msg)
+        session.flush()
+        _save_files(session, settings, user, user_msg.id, body.files)
     # Before the model is called: an open change locks the whole SQLite file, and
     # nobody could save anything until the model has answered.
     session.commit()
@@ -407,6 +427,11 @@ def generate(body: GenerateIn, request: Request, user: User = Depends(current_us
 def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
+    shown = body.prompt.strip() or (APPROVED if body.plan_message_id else "")
+    user_msg = _failed_request(session, chat, shown) if body.retry else None
+    again = user_msg is not None
+    if again and not body.files:  # the app doesn't keep files after a refresh
+        body.files = _stored_files(session, settings, user_msg.id)
     files, text, plan_msg = body.files, body.prompt, None
     if body.plan_message_id:
         plan_msg = session.get(Message, body.plan_message_id)
@@ -426,12 +451,12 @@ def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, sessio
         text = f"Current prototype (change it as asked, keep the rest):\n```html\n{previous.html}\n```\n\n{text}"
     messages = [{"role": "system", "content": system_prompt(profile, project_name)}, {"role": "user", "content": _content(text, files, provider)}]
 
-    shown = body.prompt.strip() or (APPROVED if plan_msg else "")
-    user_msg = Message(chat_id=chat.id, sender="user", text=shown)
-    session.add(user_msg)
-    session.flush()
-    if not plan_msg:
-        _save_files(session, settings, user, user_msg.id, body.files)
+    if not again:
+        user_msg = Message(chat_id=chat.id, sender="user", text=shown)
+        session.add(user_msg)
+        session.flush()
+        if not plan_msg:
+            _save_files(session, settings, user, user_msg.id, body.files)
     session.commit()  # see plan(): never hold the database while the model works
 
     temp = float(((provider.settings_json or {}).get("temperature") or {}).get("html", 0.15))

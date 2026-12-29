@@ -102,6 +102,9 @@ int planToConfirm(List<ChatMessage> messages, {String saying = 'start'}) {
   return isStart(saying) || !after.last.text.trimRight().endsWith('?') ? at : -1;
 }
 
+/// The last answer is an error, so my message before it can be sent again.
+bool canRetry(List<ChatMessage> messages) => messages.length > 1 && messages.last.error && !messages.last.pending && messages[messages.length - 2].sender == Sender.user;
+
 /// What to say when an attachment gives the model nothing to work with.
 String? cantRead(List<Attachment> files, {required bool vision, required String text}) {
   final images = files.where((a) => a.kind == AttachmentKind.image);

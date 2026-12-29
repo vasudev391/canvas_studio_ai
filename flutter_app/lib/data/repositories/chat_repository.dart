@@ -20,11 +20,11 @@ class ChatRepository {
   Future<void> save(Chat chat) => _source.saveChat(chat);
   Future<void> delete(String id) => _source.deleteChat(id);
 
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) =>
-      _source.generate(chat: chat, prompt: prompt, attachments: attachments, provider: provider, approval: approval);
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false}) =>
+      _source.generate(chat: chat, prompt: prompt, attachments: attachments, provider: provider, approval: approval, retry: retry);
 
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const []}) =>
-      _source.plan(chat: chat, prompt: prompt, attachments: attachments, provider: provider, findings: findings);
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false}) =>
+      _source.plan(chat: chat, prompt: prompt, attachments: attachments, provider: provider, findings: findings, retry: retry);
 
   Future<List<String>?> pdfPages(Attachment pdf) => _source.pdfPages(pdf);
 

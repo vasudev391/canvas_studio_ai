@@ -22,8 +22,10 @@ class WelcomeViewModel extends Notifier<WelcomeState> {
 
   Future<void> pickFiles(PickKind kind) async {
     final files = await ref.read(fileServiceProvider).pick(kind: kind);
-    if (ref.mounted) state = state.copyWith(attachments: [...state.attachments, ...files]);
+    if (ref.mounted) addAttachments(files);
   }
+
+  void addAttachments(List<Attachment> files) => state = state.copyWith(attachments: [...state.attachments, ...files]);
 
   void removeAttachment(String id) => state = state.copyWith(attachments: [for (final a in state.attachments) if (a.id != id) a]);
 

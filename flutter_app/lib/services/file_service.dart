@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 
+import '../core/monitoring/error_reporter.dart';
 import '../data/models/models.dart';
 import 'document_reader.dart';
+import 'file_drop.dart';
 
 enum PickKind { any, images, documents }
 
@@ -26,18 +28,31 @@ class FileService {
       type: switch (kind) { PickKind.images => FileType.image, PickKind.documents => FileType.custom, PickKind.any => FileType.any },
       allowedExtensions: kind == PickKind.documents ? documentExtensions : null,
     );
-    final out = <Attachment>[];
-    for (final f in files) {
-      final id = 'f${DateTime.now().microsecondsSinceEpoch}-${_ids++}';
-      final known = f.lengthSync();
-      if (known != null && known > maxBytes) {
-        out.add(Attachment(id: id, name: f.name, mime: DocumentReader.mimeFor(f.extension ?? ''), size: known, note: 'Too large (over 25 MB), not sent.'));
-        continue;
+    return [for (final f in files) await _open(f.name, f.lengthSync(), f.readAsBytes)];
+  }
+
+  /// Reads files dropped on the window. One that can't be read doesn't stop the others.
+  Future<({List<Attachment> files, List<String> unreadable})> readDropped(List<DroppedFile> dropped) async {
+    final files = <Attachment>[];
+    final unreadable = <String>[];
+    for (final f in dropped) {
+      try {
+        files.add(await _open(f.name, f.size, f.read));
+      } catch (e, st) {
+        reportError(e, st);
+        unreadable.add(f.name);
       }
-      final bytes = await f.readAsBytes();
-      out.add(DocumentReader.read(id: id, name: f.name, bytes: bytes));
     }
-    return out;
+    return (files: files, unreadable: unreadable);
+  }
+
+  Future<Attachment> _open(String name, int? size, Future<Uint8List> Function() read) async {
+    final id = 'f${DateTime.now().microsecondsSinceEpoch}-${_ids++}';
+    if (size != null && size > maxBytes) {
+      final extension = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+      return Attachment(id: id, name: name, mime: DocumentReader.mimeFor(extension), size: size, note: 'Too large (over 25 MB), not sent.');
+    }
+    return DocumentReader.read(id: id, name: name, bytes: await read());
   }
 
   /// Save dialog on desktop/mobile, a download on the web.

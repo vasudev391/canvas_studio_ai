@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/di/providers.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/view_model/session_view_model.dart';
@@ -35,6 +36,7 @@ class _StudioAppState extends ConsumerState<StudioApp> {
   @override
   void initState() {
     super.initState();
+    ref.read(fileDropsProvider); // from the start: a file dropped on any page must not replace the app
     ref.listenManual(sessionViewModelProvider.select((s) => s.signedIn ? s.ends : null), (_, ends) => _watch(ends), fireImmediately: true);
   }
 

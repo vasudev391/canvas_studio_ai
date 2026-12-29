@@ -135,7 +135,7 @@ class HttpStudioDataSource implements StudioDataSource {
   Future<void> deleteChat(String id) => _api.delete('/api/chats/$id');
 
   @override
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval}) async* {
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false}) async* {
     yield GenerationEvent.step(approval == null ? 'Sent to ${provider.name} through the Studio server' : 'Building from the approved plan with ${provider.name}');
     final body = await _api.post('/api/generate-ui', body: {
       'chat_id': chat.id,
@@ -144,6 +144,7 @@ class HttpStudioDataSource implements StudioDataSource {
       'files': approval == null ? [for (final a in attachments) _file(a)] : const [],
       if (approval != null) 'plan_message_id': approval.messageId,
       if (approval != null) 'answers': approval.plan.answers,
+      if (retry) 'retry': true,
     }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
     if (body['revision'] is Map) yield const GenerationEvent.step('Checked output with the validator');
     yield GenerationEvent.done(
@@ -153,13 +154,14 @@ class HttpStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const []}) async {
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false}) async {
     final body = await _api.post('/api/plan-ui', body: {
       'chat_id': chat.id,
       'prompt': prompt,
       'provider_id': provider.id,
       'files': [for (final a in attachments) _file(a)],
       if (findings.isNotEmpty) 'findings': [for (final f in findings) f.toJson()],
+      if (retry) 'retry': true,
     }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
     final plan = body['plan'] is Map ? DesignPlan.fromJson(Map<String, dynamic>.from(body['plan'] as Map)) : null;
     return (id: body['message_id']?.toString(), plan: plan, text: plan?.summary ?? body['reply']?.toString() ?? '');

@@ -2,6 +2,14 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 29 December 2026, Retry, drag and drop, paste, Log out
+
+- **Retry** under an answer that failed: sends the same message, files and answers again. The new answer takes the place of the error, and files that were already read are not read again.
+- **Drag and drop:** drop screenshots, Excel, Word, PDF or other files anywhere on the window, also on the prototype, in a new or existing chat. They wait in the chat box until you send.
+- **Copy and paste:** press Ctrl+V to attach a screenshot, a copied picture or copied files. Copied text and Excel cells are still pasted as text.
+- **Log out** is in the top bar of every page, and in the admin panel.
+- After a refresh, typing "yes" on a plan also sends the answers picked before a failed build.
+
 ## 29 December 2026, accounts and on-premises models
 
 - **Admin → Users → Add user:** an admin adds a person with a name, email and first password. Without a password, one is made and shown once. Only a super admin can add an admin.

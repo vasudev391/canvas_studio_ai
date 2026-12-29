@@ -14,6 +14,7 @@ import '../../data/sources/http_studio_data_source.dart';
 import '../../data/sources/llm_probe.dart';
 import '../../data/sources/local_studio_data_source.dart';
 import '../../data/sources/studio_data_source.dart';
+import '../../services/file_drop.dart';
 import '../../services/file_service.dart';
 import '../../services/llm_client.dart';
 import '../../services/project_folder.dart';
@@ -49,6 +50,17 @@ final llmClientProvider = Provider<LlmClient>((ref) => LlmClient(ref.watch(httpC
 
 /// Project folders on this person's computer (tests put a fake one here).
 final projectFoldersProvider = Provider<ProjectFolders>((ref) => openProjectFolders());
+
+/// Files dragged onto the window.
+final fileDropsProvider = Provider<FileDrops>((ref) {
+  final drops = FileDrops();
+  final stop = listenForFiles(drops);
+  ref.onDispose(() {
+    stop();
+    drops.dispose();
+  });
+  return drops;
+});
 
 final fileServiceProvider = Provider<FileService>((ref) => FileService());
 

@@ -10,8 +10,10 @@ import '../../../core/widgets/attachment_chip.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../../services/file_service.dart';
+import '../../../services/intake.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
+import '../../chat/view/file_drop_area.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../collab/view/comments_panel.dart';
 import '../../collab/view_model/collab_view_models.dart';
@@ -36,6 +38,12 @@ class ChatPanel extends ConsumerStatefulWidget {
 class _ChatPanelState extends ConsumerState<ChatPanel> {
   _Tab tab = _Tab.chat;
 
+  /// Shows the chat box, where the files now are.
+  void _dropped(List<Attachment> files) {
+    setState(() => tab = _Tab.chat);
+    ref.read(workspaceViewModelProvider(widget.chatId).notifier).addAttachments(files);
+  }
+
   /// Sends open comments to the model as one request (after the owner checks it).
   Future<void> _commentsToPrompt(List<ChatComment> open) async {
     final r = await confirmCommentsPrompt(context, open);
@@ -51,7 +59,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
     final openComments = ref.watch(openCommentsProvider(widget.chatId)).length;
     return LayoutBuilder(builder: (context, box) {
       if (box.maxWidth < 200) return const SizedBox.shrink(); // mid-animation
-      return Column(children: [
+      return FileDropArea(onFiles: _dropped, child: Column(children: [
         Container(
           height: 44,
           padding: const EdgeInsets.only(left: 8, right: 6),
@@ -91,7 +99,7 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
             },
           ),
         ),
-      ]);
+      ]));
     });
   }
 }
@@ -394,7 +402,8 @@ class MessageView extends ConsumerWidget {
         ],
         if (msg.error) ...[
           const SizedBox(height: 10),
-          Wrap(spacing: 6, children: [
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            if (ref.watch(chatByIdProvider(chatId).select((c) => c != null && index == c.messages.length - 1 && canRetry(c.messages)))) PanelChip(label: 'Retry', icon: Icons.refresh, onTap: vm.retry),
             PanelChip(label: 'Check model settings', icon: Icons.tune, onTap: () => context.go(Routes.aiModels)),
           ]),
         ],
