@@ -111,7 +111,7 @@ def test_the_screen_being_changed_counts_against_the_room_for_documents():
     from app.routers.studio import _content
     from app.schemas.studio import FileIn
 
-    p = LlmProviderRow(kind="vllm", base_url="http://q/v1", model="q", settings_json={"context_window": 16000})  # room for 30000
+    p = LlmProviderRow(kind="vllm", base_url="http://q/v1", model="q", settings_json={"context_window": 24000, "max_output_tokens": 5500})  # room for 30000
     files = [FileIn(name="srs.txt", mime="text/plain", text="x" * 28000)]
     assert "too long" not in _content("hi", files, p)
     long = _content("hi" + "h" * 12000, files, p)

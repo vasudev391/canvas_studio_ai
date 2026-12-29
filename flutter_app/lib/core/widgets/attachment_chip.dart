@@ -26,7 +26,13 @@ class AttachmentChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = StudioColors.of(context);
-    final thumb = file.kind == AttachmentKind.image && file.bytes != null && file.extension != 'svg'
+    final thumb = file.loading
+        ? SizedBox.square(
+            key: ValueKey('loading ${file.name}'),
+            dimension: dense ? 28 : 36,
+            child: Padding(padding: EdgeInsets.all(dense ? 6 : 8), child: CircularProgressIndicator(strokeWidth: 2, color: c.accent, semanticsLabel: 'Reading ${file.name}')),
+          )
+        : file.kind == AttachmentKind.image && file.bytes != null && file.extension != 'svg'
         ? ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: Image.memory(file.bytes!, width: dense ? 28 : 36, height: dense ? 28 : 36, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => Icon(iconForAttachment(file), size: 18, color: c.text2)),
@@ -38,7 +44,7 @@ class AttachmentChip extends StatelessWidget {
             decoration: BoxDecoration(color: c.bg0, borderRadius: BorderRadius.circular(4)),
             child: Icon(iconForAttachment(file), size: 18, color: c.text2),
           );
-    final detail = file.note ?? (file.kind == AttachmentKind.document ? '${file.sizeLabel} · text read' : file.sizeLabel);
+    final detail = file.loading ? 'Reading… ${file.sizeLabel}' : file.note ?? (file.kind == AttachmentKind.document ? '${file.sizeLabel} · text read' : file.sizeLabel);
     return Tooltip(
       message: file.note ?? file.name,
       child: Container(

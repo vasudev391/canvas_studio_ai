@@ -31,23 +31,13 @@ class HttpStudioDataSource implements StudioDataSource {
   @override
   Future<UserProfile?> restoreSession() async {
     if (_tokens.token == null && _tokens.refresh == null) return null;
-    // No end = saved by an older version, which kept people signed in for days.
-    if (!(_tokens.ends?.isAfter(DateTime.now()) ?? false)) {
-      _tokens.clear();
-      throw const ApiException('Your session has ended. Sign in again.', statusCode: 401);
-    }
     return UserProfile.fromJson(await _api.get('/api/me') as Map<String, dynamic>);
   }
 
   @override
-  Future<DateTime?> sessionEnds() async => _tokens.ends;
-
-  @override
   Future<(UserProfile, String)> signIn({required String email, required String password, required bool asAdmin}) async {
     final body = await _api.post('/api/auth/login', body: {'email': email, 'password': password, 'as_admin': asAdmin}) as Map<String, dynamic>;
-    _tokens
-      ..refresh = body['refresh'] as String?
-      ..endsIn(body['expires_in'] as int?);
+    _tokens.refresh = body['refresh'] as String?;
     return (UserProfile.fromJson(body['user'] as Map<String, dynamic>), body['access'] as String);
   }
 
@@ -71,8 +61,7 @@ class HttpStudioDataSource implements StudioDataSource {
     final body = await _api.post('/api/auth/change-password', body: {'current': current, 'new': next}) as Map<String, dynamic>;
     _tokens
       ..token = body['access'] as String?
-      ..refresh = body['refresh'] as String?
-      ..endsIn(body['expires_in'] as int?);
+      ..refresh = body['refresh'] as String?;
   }
 
   @override
@@ -135,7 +124,7 @@ class HttpStudioDataSource implements StudioDataSource {
   Future<void> deleteChat(String id) => _api.delete('/api/chats/$id');
 
   @override
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false}) async* {
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false, String? edit}) async* {
     yield GenerationEvent.step(approval == null ? 'Sent to ${provider.name} through the Studio server' : 'Building from the approved plan with ${provider.name}');
     final body = await _api.post('/api/generate-ui', body: {
       'chat_id': chat.id,
@@ -145,6 +134,7 @@ class HttpStudioDataSource implements StudioDataSource {
       if (approval != null) 'plan_message_id': approval.messageId,
       if (approval != null) 'answers': approval.plan.answers,
       if (retry) 'retry': true,
+      if (edit != null) 'edit': edit,
     }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
     if (body['revision'] is Map) yield const GenerationEvent.step('Checked output with the validator');
     yield GenerationEvent.done(
@@ -154,7 +144,7 @@ class HttpStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false}) async {
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false, String? edit}) async {
     final body = await _api.post('/api/plan-ui', body: {
       'chat_id': chat.id,
       'prompt': prompt,
@@ -162,10 +152,25 @@ class HttpStudioDataSource implements StudioDataSource {
       'files': [for (final a in attachments) _file(a)],
       if (findings.isNotEmpty) 'findings': [for (final f in findings) f.toJson()],
       if (retry) 'retry': true,
+      if (edit != null) 'edit': edit,
     }, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
     final plan = body['plan'] is Map ? DesignPlan.fromJson(Map<String, dynamic>.from(body['plan'] as Map)) : null;
     return (id: body['message_id']?.toString(), plan: plan, text: plan?.summary ?? body['reply']?.toString() ?? '');
   }
+
+  @override
+  Future<WorkProgress?> progress(String chatId, {int seen = 0}) async {
+    final j = await _api.get('/api/chats/$chatId/progress?seen=$seen') as Map<String, dynamic>;
+    if (j['working'] != true) return null;
+    return (
+      building: j['kind'] == 'build',
+      screens: [for (final s in _list(j, 'screens')) (name: s['name']?.toString() ?? '', state: s['state']?.toString() ?? '')],
+      revision: j['revision'] is Map ? Revision.fromJson(j['revision'] as Map<String, dynamic>) : null,
+    );
+  }
+
+  @override
+  Future<bool> stop(String chatId) async => (await _api.post('/api/chats/$chatId/stop') as Map)['stopped'] == true;
 
   @override
   Future<List<String>?> pdfPages(Attachment pdf) async {

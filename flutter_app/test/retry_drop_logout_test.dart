@@ -19,7 +19,6 @@ import 'package:nj_ui_studio/features/chat/view_model/chats_view_model.dart';
 import 'package:nj_ui_studio/features/welcome/view_model/welcome_view_model.dart';
 import 'package:nj_ui_studio/features/workspace/view_model/workspace_view_model.dart';
 import 'package:nj_ui_studio/services/file_drop.dart';
-import 'package:nj_ui_studio/services/file_service.dart';
 import 'package:nj_ui_studio/services/llm_client.dart';
 
 import 'hardening_test.dart' show Server, chatOf, online, settle, show;
@@ -57,20 +56,20 @@ Future<(ProviderContainer, List<String>)> local(List<String> answers) async {
 DroppedFile dropped(String name, String text) => DroppedFile(name: name, size: text.length, read: () async => Uint8List.fromList(utf8.encode(text)));
 
 void main() {
-  group('Retry', () {
+  group('Resend', () {
     testWidgets('is offered on a failed answer, and replaces it', (tester) async {
       final s = Server()..build = failed;
       final c = await show(tester, s, Routes.chat('c0'));
-      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Resend'), findsNothing);
       await tester.runAsync(() => c.read(workspaceViewModelProvider('c0').notifier).send('Make it green'));
       await settle(tester);
       s.build = screen('D');
-      await tester.ensureVisible(find.text('Retry'));
-      await tester.tap(find.text('Retry'));
+      await tester.ensureVisible(find.text('Resend'));
+      await tester.tap(find.text('Resend'));
       await settle(tester);
       expect([for (final m in chatOf(c).messages) m.text], ['loan screen', 'old answer', 'Make it green', 'Done']);
       expect([for (final b in s.built) (b['prompt'], b['retry'])], [('Make it green', null), ('Make it green', true)]);
-      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Resend'), findsNothing);
       await tester.pump(const Duration(seconds: 10));
     });
 
@@ -204,18 +203,6 @@ void main() {
     testWidgets('is not wanted on a page without a chat box', (tester) async {
       final c = await show(tester, Server(), Routes.settings);
       expect(c.read(fileDropsProvider).wanted, isFalse);
-    });
-
-    test('a huge file is not read', () async {
-      var read = false;
-      final (:files, :unreadable) = await FileService().readDropped([
-        DroppedFile(name: 'big.pdf', size: FileService.maxBytes + 1, read: () async {
-          read = true;
-          return Uint8List(0);
-        }),
-      ]);
-      expect((read, files.single.bytes, unreadable.length), (false, null, 0));
-      expect(files.single.note, contains('Too large'));
     });
   });
 

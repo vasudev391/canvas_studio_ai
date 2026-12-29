@@ -73,7 +73,7 @@ class FileAnalyst {
     }
     if (error != null && failed == jobs.take(maxParts).length) throw error;
     if (jobs.length > maxParts) {
-      notes.putIfAbsent(jobs[maxParts].$1.id, () => []).add(Finding('Not read yet', 'I read the first $maxParts parts. ${jobs.length - maxParts} more were left out: ${jobs.skip(maxParts).map((j) => j.$2.title).take(12).join(', ')}. Send those separately if they matter.'));
+      notes.putIfAbsent(jobs[maxParts].$1.id, () => []).add(Finding('Without notes', 'I took notes on the first $maxParts parts. The text of ${jobs.length - maxParts} more goes along without notes, and their pictures don’t: ${jobs.skip(maxParts).map((j) => j.$2.title).take(12).join(', ')}. If those matter most, send them in a message of their own.'));
     }
     return (
       files: [

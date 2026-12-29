@@ -2,6 +2,34 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 30 December 2026, several files, one screen at a time, and chat basics
+
+- **Several SRS files at once.** The plan says what each file asks for, lists all screens with the file each one comes from, and asks once: "Shall I make the UI for all 6 screens?"
+- **Screens are built one by one** and joined into one prototype. Each finished screen shows at once, the list says which one is being made, and it counts as one use of the daily limit. If one screen fails, the finished ones stay and **Go on** makes the rest.
+- **Stop** takes the place of Send while the AI works. What is finished stays.
+- **Resend** is now under your own message when its answer failed or was stopped (it was Retry, under the error).
+- **Edit** your last message and send it again. The new answer takes the place of the old one, and its files stay attached.
+- **Copy** is under every message.
+- **Files show at once with a round progress** while they are read. Send waits until all are ready.
+- **A .zip with a Flutter project** can be attached, dropped or chosen under Add project. It becomes the reference project of that chat. A .zip without Flutter code is refused with a message.
+- **After a refresh** the chat goes on showing the work, and the browser asks before you close the page while the AI works.
+- **Jump to latest** in long chats, and light or dark theme is remembered in this browser.
+
+## 30 December 2026, changes in the same chat, big screens, no timed sign-out
+
+- **Changes in the same chat work again and again.** The AI now sends only the parts that change, and the rest of the page stays exactly as it is. It also gets the last messages, so "no, darker" makes sense.
+- **Nothing is called done when it isn't.** If the page didn't change, the AI is asked once more. If it still didn't, the chat says so and no new version is saved. If one part of a change found no place, the answer says that too.
+- **Big screens are finished.** When an answer is cut off, the AI goes on where it stopped, up to 8 times. It counts as one use of the daily limit. If a screen still can't be finished, the message names the right setting: Max output tokens.
+- **All your files are used.** The app uses the model's whole context window instead of 60,000 letters. Several files share the room fairly, and the plan says when a file didn't fit.
+- **A new SRS in a chat with a screen:** the plan compares it with the screen that is there and lists what is new and what changes. An HTML page you attach to a new chat is changed, not written again.
+- Long answers in words are shown whole.
+- **No sign-out after one hour.** You stay signed in while the tab is open, also after a refresh. Closing the tab or Log out signs you out. A sign-in nobody uses ends after 30 days.
+
+## 29 December 2026, struck-through text
+
+- **Struck-through text is left out** when Excel, Word, PowerPoint, LibreOffice and Markdown files are read: whole cells, words inside a cell, shapes, and text deleted with Track Changes. The AI no longer sees removed requirements.
+- In screenshots, the AI is told to ignore what is crossed out. In a PDF the app can't tell which text is struck through, so use the Word or Excel file.
+
 ## 29 December 2026, Retry, drag and drop, paste, Log out
 
 - **Retry** under an answer that failed: sends the same message, files and answers again. The new answer takes the place of the error, and files that were already read are not read again.
@@ -74,7 +102,7 @@ Newest first. Shown on the download page after the password is entered.
 ### Changed
 - The AI asks 0 to 3 questions, and not about things you, your files or the project already answered.
 - The sidebar always shows all your chats. Clicking a project there opens its design.
-- You stay signed in for one hour, also after refreshing the page. Then you are signed out and sign in again. Closing the tab signs you out too.
+- You stay signed in for one hour, also after refreshing the page. Then you are signed out and sign in again. Closing the tab signs you out too. (Changed on 29 December 2026: the one-hour limit is gone.)
 - A new chat starts without a project. Choose one with the button beside the paperclip.
 - Settings no longer has a default reference project.
 

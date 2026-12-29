@@ -14,9 +14,6 @@ abstract interface class StudioDataSource {
   // Auth
   Future<UserProfile?> restoreSession();
 
-  /// When this sign-in ends by itself.
-  Future<DateTime?> sessionEnds();
-
   /// [asAdmin]: the Admin login tab — refused for accounts that aren't admins.
   Future<(UserProfile, String token)> signIn({required String email, required String password, required bool asAdmin});
 
@@ -61,13 +58,21 @@ abstract interface class StudioDataSource {
 
   /// Streams progress, then a final event with the reply and new revision.
   /// With [approval], builds from an approved plan (and its answers).
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, PlanApproval? approval, bool retry});
+  /// [edit]: what my last message said; this one takes its place.
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, PlanApproval? approval, bool retry, String? edit});
+
+  /// How far the server is with this chat; null when it isn't working on it.
+  /// [seen]: how many finished screens are here already.
+  Future<WorkProgress?> progress(String chatId, {int seen});
+
+  /// Ends the work in this chat. Returns whether there was any.
+  Future<bool> stop(String chatId);
 
   /// Reads the request, documents and screenshots. A proper request gets a plan
   /// with questions; a greeting or an unclear one gets a reply asking for more.
   /// Builds nothing. [chat] is the chat before this message.
   /// [findings]: what was found in the files, to show with the answer.
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, List<Finding> findings, bool retry});
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments, required LlmProvider provider, List<Finding> findings, bool retry, String? edit});
 
   /// The text of each page, when the server can read PDFs better than the app.
   Future<List<String>?> pdfPages(Attachment pdf);

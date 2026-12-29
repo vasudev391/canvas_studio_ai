@@ -16,6 +16,7 @@ import '../../data/sources/local_studio_data_source.dart';
 import '../../data/sources/studio_data_source.dart';
 import '../../services/file_drop.dart';
 import '../../services/file_service.dart';
+import '../../services/leave_guard.dart';
 import '../../services/llm_client.dart';
 import '../../services/project_folder.dart';
 import '../config/app_config.dart';
@@ -32,6 +33,9 @@ import '../storage/tab_storage.dart';
 /// ViewModels (in each feature's view_model folder).
 
 final appConfigProvider = Provider<AppConfig>((ref) => AppConfig.fromEnvironment());
+
+/// Choices kept on this device, also after the browser is closed.
+final deviceStorageProvider = Provider<TabStorage>((ref) => openDeviceStorage());
 
 final tokenStoreProvider = Provider<TokenStore>((ref) => TokenStore(openTabStorage()));
 
@@ -60,6 +64,13 @@ final fileDropsProvider = Provider<FileDrops>((ref) {
     drops.dispose();
   });
   return drops;
+});
+
+/// Asks before the page is closed while the AI works.
+final leaveGuardProvider = Provider<LeaveGuard>((ref) {
+  final guard = LeaveGuard();
+  ref.onDispose(watchLeaving(guard));
+  return guard;
 });
 
 final fileServiceProvider = Provider<FileService>((ref) => FileService());

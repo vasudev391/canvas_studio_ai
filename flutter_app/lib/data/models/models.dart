@@ -93,7 +93,7 @@ enum AttachmentKind { image, document, other }
 /// [bytes] live in memory for this session; [text] is what was read out of
 /// a document and sent to the model.
 class Attachment {
-  const Attachment({required this.id, required this.name, required this.mime, required this.size, this.bytes, this.text, this.note, this.parts = const []});
+  const Attachment({required this.id, required this.name, required this.mime, required this.size, this.bytes, this.text, this.note, this.parts = const [], this.loading = false});
   final String id;
   final String name;
   final String mime;
@@ -102,6 +102,7 @@ class Attachment {
   final String? text; // extracted document text (may be cut to fit the model)
   final String? note; // e.g. "Text could not be read from this PDF"
   final List<FilePart> parts; // what to read one at a time: tabs, pages, pictures
+  final bool loading; // chosen, but not read yet
 
   Attachment withText(String text) => Attachment(id: id, name: name, mime: mime, size: size, bytes: bytes, text: text, note: note);
 
@@ -350,9 +351,10 @@ class DesignProfile {
 // ------------------------------------------------------------------ Chats
 
 class GenStep {
-  const GenStep(this.label, {this.done = false});
+  const GenStep(this.label, {this.done = false, this.waiting = false});
   final String label;
   final bool done;
+  final bool waiting; // not started yet
   GenStep finished() => GenStep(label, done: true);
 }
 
@@ -407,6 +409,9 @@ class ChatMessage {
         plan: plan ?? this.plan,
       );
 
+  ChatMessage withFiles(List<Attachment> files) =>
+      ChatMessage(id: id, sender: sender, text: text, revision: revision, attachments: files, steps: steps, pending: pending, error: error, plan: plan);
+
   Map<String, dynamic> toJson() => {
         if (id != null) 'id': id,
         'sender': sender.name,
@@ -445,10 +450,11 @@ class PlanQuestion {
 }
 
 class PlanScreen {
-  const PlanScreen(this.name, this.purpose);
+  const PlanScreen(this.name, this.purpose, {this.from = ''});
   final String name;
   final String purpose;
-  Map<String, dynamic> toJson() => {'name': name, 'purpose': purpose};
+  final String from; // the file it comes from
+  Map<String, dynamic> toJson() => {'name': name, 'purpose': purpose, if (from.isNotEmpty) 'from': from};
 }
 
 enum PlanStatus { waiting, approved }
@@ -467,7 +473,11 @@ class DesignPlan {
     this.answers = const [],
     this.findings = const [],
     this.assumptions = const [],
+    this.files = const [],
+    this.built = const [],
   });
+  final List<Finding> files; // with several files: what each one asks for
+  final List<int> built; // positions of the screens made before the build stopped
   final List<String> assumptions; // decided by the model, not asked
   final List<Finding> findings; // what each part of the files says
   final String summary;
@@ -481,11 +491,23 @@ class DesignPlan {
 
   bool get waiting => status == PlanStatus.waiting;
 
-  DesignPlan approved(List<String> answers) => DesignPlan(
-      summary: summary, fromDocs: fromDocs, fromImages: fromImages, screens: screens, approach: approach, questions: questions, status: PlanStatus.approved, answers: answers, findings: findings, assumptions: assumptions);
-  DesignPlan reopened() => _open(findings);
-  DesignPlan withFindings(List<Finding> f) => _open(f);
-  DesignPlan _open(List<Finding> f) => DesignPlan(summary: summary, fromDocs: fromDocs, fromImages: fromImages, screens: screens, approach: approach, questions: questions, findings: f, assumptions: assumptions);
+  DesignPlan approved(List<String> answers) => _with(PlanStatus.approved, answers, findings);
+  DesignPlan reopened() => _with(PlanStatus.waiting, const [], findings);
+  DesignPlan withFindings(List<Finding> f) => _with(PlanStatus.waiting, const [], f);
+  DesignPlan _with(PlanStatus status, List<String> answers, List<Finding> findings) => DesignPlan(
+        summary: summary,
+        fromDocs: fromDocs,
+        fromImages: fromImages,
+        screens: screens,
+        approach: approach,
+        questions: questions,
+        status: status,
+        answers: answers,
+        findings: findings,
+        assumptions: assumptions,
+        files: files,
+        built: built,
+      );
 
   Map<String, dynamic> toJson() => {
         'summary': summary,
@@ -497,6 +519,8 @@ class DesignPlan {
         'status': status.name,
         'answers': answers,
         if (assumptions.isNotEmpty) 'assumptions': assumptions,
+        if (files.isNotEmpty) 'files': [for (final f in files) {'name': f.title, 'summary': f.text}],
+        if (built.isNotEmpty) 'built': built,
         if (findings.isNotEmpty) 'findings': [for (final f in findings) f.toJson()],
       };
 
@@ -506,7 +530,7 @@ class DesignPlan {
         fromImages: j['from_images']?.toString() ?? '',
         screens: [
           for (final s in (j['screens'] as List? ?? const []))
-            if (s is Map) PlanScreen(s['name']?.toString() ?? '', (s['purpose'] ?? s['summary'])?.toString() ?? ''),
+            if (s is Map) PlanScreen(s['name']?.toString() ?? '', (s['purpose'] ?? s['summary'])?.toString() ?? '', from: s['from']?.toString() ?? ''),
         ],
         approach: j['approach']?.toString() ?? '',
         questions: [for (final q in (j['questions'] as List? ?? const [])) PlanQuestion.fromJson(q)].where((q) => q.question.isNotEmpty).take(6).toList(),
@@ -517,15 +541,30 @@ class DesignPlan {
             .take(6)
             .map((a) => a.length > 200 ? a.substring(0, 200) : a)
             .toList(),
+        files: [for (final f in (j['files'] as List? ?? const [])) if (f is Map) Finding(f['name']?.toString() ?? '', f['summary']?.toString() ?? '')],
+        built: [for (final i in (j['built'] as List? ?? const [])) if (i is int) i],
         findings: [for (final f in (j['findings'] as List? ?? const [])) if (f is Map) Finding(f['title']?.toString() ?? '', f['text']?.toString() ?? '')],
       );
+
+  /// What the plan says, to copy it.
+  String toText() => [
+        for (final f in findings) '${f.title}\n${f.text}',
+        summary,
+        if (files.isNotEmpty) [for (final f in files) '${f.title}: ${f.text}'].join('\n'),
+        if (fromDocs.isNotEmpty) fromDocs,
+        if (fromImages.isNotEmpty) fromImages,
+        if (screens.isNotEmpty) [for (final (i, s) in screens.indexed) '${i + 1}. ${s.name}${s.purpose.isEmpty ? '' : ' — ${s.purpose}'}${s.from.isEmpty ? '' : ' (from ${s.from})'}'].join('\n'),
+        if (approach.isNotEmpty) approach,
+        if (assumptions.isNotEmpty) [for (final a in assumptions) '- $a'].join('\n'),
+        if (questions.isNotEmpty) [for (final (i, q) in questions.indexed) '${q.question}${i < answers.length && answers[i].trim().isNotEmpty ? ' ${answers[i].trim()}' : ''}'].join('\n'),
+      ].join('\n\n');
 
   /// The agreed plan, written into the build request (same as the backend).
   String toPrompt() {
     final b = StringBuffer('Agreed design plan (follow it):\nSummary: $summary');
     if (fromDocs.isNotEmpty) b.write('\nFrom the document: $fromDocs');
     if (fromImages.isNotEmpty) b.write('\nFrom the screenshots: $fromImages');
-    if (screens.isNotEmpty) b.write('\nScreens: ${screens.map((s) => '${s.name} – ${s.purpose}').join('; ')}');
+    if (screens.isNotEmpty) b.write('\nScreens: ${screens.map((s) => '${s.name}${s.from.isEmpty ? '' : ' (from ${s.from})'} – ${s.purpose}').join('; ')}');
     if (approach.isNotEmpty) b.write('\nApproach: $approach');
     if (assumptions.isNotEmpty) b.write('\nAssumptions: ${assumptions.join('; ')}');
     final qa = [
@@ -561,6 +600,8 @@ class Revision {
   final String model; // which model made it
   final double? seconds; // how long the model took
   final bool alternative;
+
+  Revision replaced() => Revision(id: id, note: note, time: time, html: html, size: size, model: model, seconds: seconds, alternative: true);
 
   String get diff => '${((size ?? html.length) / 1024).toStringAsFixed(1)} KB${seconds == null ? '' : ' · ${seconds!.toStringAsFixed(0)} s'}${model.isEmpty ? '' : ' · $model'}';
 
@@ -615,7 +656,8 @@ class Chat {
   final List<Revision> revisions;
   final bool archived;
 
-  Revision? get current => revisions.isEmpty ? null : revisions.last;
+  /// The newest screen that wasn't replaced by editing a message.
+  Revision? get current => revisions.where((r) => !r.alternative).lastOrNull ?? revisions.lastOrNull;
   String get lastLine => messages.isEmpty ? '' : '${messages.last.sender == Sender.user ? 'You' : 'AI'}: ${messages.last.text}';
 
   Chat copyWith({String? title, DateTime? updated, List<ChatMessage>? messages, List<Revision>? revisions, bool? archived, bool? partial, bool? styleRemoved}) => Chat(
@@ -701,6 +743,10 @@ class SrsAnalysis {
 }
 
 /// Progress events while the AI generates a screen.
+/// How far the server is with a chat. [screens] of an approved plan;
+/// [revision]: the page with the finished ones, when it has new ones.
+typedef WorkProgress = ({bool building, List<({String name, String state})> screens, Revision? revision});
+
 class GenerationEvent {
   const GenerationEvent.step(this.step)
       : revision = null,

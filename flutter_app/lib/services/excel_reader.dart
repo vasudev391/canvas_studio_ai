@@ -7,6 +7,7 @@ import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
 import 'document_reader.dart' show hidePersonalData;
+import 'struck_text.dart' show struckRun;
 
 /// One cell with what is needed to read it and to draw it.
 class SheetCell {
@@ -108,8 +109,9 @@ class ExcelReader {
     return out.join('/');
   }
 
-  late final List<String> _strings = [
-    for (final si in _all(_xml('xl/sharedStrings.xml'), 'si')) _words(si),
+  /// The words of each text, and what is left of them in a struck-through cell.
+  late final List<(String, String)> _strings = [
+    for (final si in _all(_xml('xl/sharedStrings.xml'), 'si')) (_words(si), _words(si, struck: true)),
   ];
 
   late final List<Color> _theme = [
@@ -139,6 +141,7 @@ class ExcelReader {
             fill: pattern == null || const {null, 'none', 'gray125'}.contains(_attr(pattern, 'patternType')) ? null : _color(_child(pattern, 'fgColor')),
             ink: font == null ? null : _color(_child(font, 'color')),
             bold: font != null && _child(font, 'b') != null,
+            struck: struckRun(font) ?? false,
             border: pick(borders, xf, 'borderId')?.childElements.any((e) => _attr(e, 'style') != null) ?? false,
           );
         }(),
@@ -205,13 +208,18 @@ class ExcelReader {
     return out;
   }
 
+  /// Without struck-through text: in an SRS that was removed.
   String _value(XmlElement c, _Style st) {
     final v = _child(c, 'v')?.innerText ?? '';
     switch (_attr(c, 't')) {
       case 's':
-        return _strings.elementAtOrNull(int.tryParse(v) ?? -1) ?? '';
+        final words = _strings.elementAtOrNull(int.tryParse(v) ?? -1);
+        return (st.struck ? words?.$2 : words?.$1) ?? '';
       case 'inlineStr':
-        return _words(c);
+        return _words(c, struck: st.struck);
+    }
+    if (st.struck) return '';
+    switch (_attr(c, 't')) {
       case 'b':
         return v == '1' ? 'TRUE' : 'FALSE';
       case 'str' || 'e':
@@ -283,15 +291,26 @@ class ExcelReader {
   static XmlElement? _first(XmlElement? e, String name) => _all(e, name).firstOrNull;
   static XmlElement? _child(XmlElement? e, String name) => e?.childElements.where((x) => x.name.local == name).firstOrNull;
   static String? _attr(XmlElement? e, String name) => e?.attributes.where((x) => x.name.local == name).firstOrNull?.value;
-  static String _words(XmlElement e) => _all(e, 't').where((t) => t.parentElement?.name.local != 'rPh').map((t) => t.innerText).join().replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  /// [struck]: the cell is. A part with its own look decides for itself.
+  static String _words(XmlElement e, {bool struck = false}) => _all(e, 't')
+      .where((t) {
+        final run = t.parentElement, look = _child(run, 'rPr');
+        return run?.name.local != 'rPh' && !(look == null ? struck : struckRun(look) ?? false);
+      })
+      .map((t) => t.innerText)
+      .join()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
 }
 
 class _Style {
-  const _Style({this.date = false, this.percent = false, this.fill, this.ink, this.bold = false, this.border = false});
+  const _Style({this.date = false, this.percent = false, this.fill, this.ink, this.bold = false, this.border = false, this.struck = false});
   final bool date;
   final bool percent;
   final Color? fill;
   final Color? ink;
   final bool bold;
   final bool border;
+  final bool struck;
 }

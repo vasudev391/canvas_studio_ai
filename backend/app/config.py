@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     jwt_secret: str = ""
     key_encryption_key: str = ""  # Fernet key for model-server API keys; derived from jwt_secret if empty
     access_minutes: int = 15
-    session_minutes: int = 60  # then everyone signs in again
+    session_minutes: int = 30 * 24 * 60  # a sign-in ends when nobody used it for this long
 
     default_admin_email: str = "johndeo@gmail.com"
     default_admin_password: str = ""

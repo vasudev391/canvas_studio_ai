@@ -105,6 +105,16 @@ int planToConfirm(List<ChatMessage> messages, {String saying = 'start'}) {
 /// The last answer is an error, so my message before it can be sent again.
 bool canRetry(List<ChatMessage> messages) => messages.length > 1 && messages.last.error && !messages.last.pending && messages[messages.length - 2].sender == Sender.user;
 
+/// The answer says that I pressed Stop.
+bool wasStopped(String answer) => answer.startsWith('You stopped this');
+
+/// Where my last message is, when I can still change it. -1: there is none, or
+/// it said yes to a plan.
+int lastEditable(List<ChatMessage> messages) {
+  final at = messages.lastIndexWhere((m) => m.sender == Sender.user);
+  return at < 0 || messages[at].text.startsWith(approvedText) || messages.last.pending ? -1 : at;
+}
+
 /// What to say when an attachment gives the model nothing to work with.
 String? cantRead(List<Attachment> files, {required bool vision, required String text}) {
   final images = files.where((a) => a.kind == AttachmentKind.image);

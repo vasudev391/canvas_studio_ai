@@ -153,6 +153,7 @@ def test_one_chat_builds_one_screen_at_a_time(client, session, admin_token, user
         slow.go.set()
         assert first.result().status_code == 200
         assert second.result().status_code == 409 and "still working" in second.result().json()["detail"]
+    slow.answer = slow.answer.replace("Login", "Sign in")
     assert _generate(client, user_token, chat).json()["revision"]["id"] == "B"  # free again
 
 

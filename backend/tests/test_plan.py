@@ -11,7 +11,7 @@ from app.config import Settings
 from app.models import LlmProviderRow, UsageEvent
 from app.seed import run as seed
 from app.services import intake
-from app.services.llm_client import PLAN_SYSTEM, clean_plan, design_text, plan_text
+from app.services.llm_client import PLAN_SYSTEM, READ_SYSTEM, SYSTEM, clean_plan, design_text, plan_text
 from app.services.secrets import decrypt
 
 from .conftest import bearer
@@ -273,3 +273,8 @@ def test_a_new_plan_has_few_questions_and_says_what_it_assumed():
 def test_an_old_plan_keeps_all_its_answers():
     old = {"summary": "x", "questions": [{"question": f"q{i}"} for i in range(6)], "answers": [f"a{i}" for i in range(6)]}
     assert "q5 → a5" in plan_text(old)
+
+
+def test_the_model_is_told_to_leave_out_what_is_crossed_out():
+    for prompt in (READ_SYSTEM, PLAN_SYSTEM, SYSTEM):
+        assert "crossed out in a picture" in prompt

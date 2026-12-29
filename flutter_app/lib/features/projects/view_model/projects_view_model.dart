@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
 import '../../../data/models/models.dart';
+import '../../../services/file_drop.dart';
 import '../../../services/project_folder.dart';
 import '../../../services/project_scanner.dart';
+import '../../../services/project_zip.dart';
 import '../../analysis/view_model/analysis_view_model.dart';
 
 /// Reference projects. Starts empty; the user imports their own.
@@ -22,6 +24,12 @@ class ProjectsViewModel extends AsyncNotifier<List<ReferenceProject>> {
     final folder = await _folders.pick();
     if (folder == null) return null;
     return _add(await _scan(folder), folder);
+  }
+
+  /// The same for a .zip with the project in it.
+  Future<ReferenceProject?> addZip(DroppedFile zip) async {
+    if (zip.size > maxZipBytes) throw FolderException('${zip.name} is over 100 MB. Leave out folders such as build and node_modules.');
+    return _add(await _scan(readProjectZip(zip.name, await zip.read())));
   }
 
   /// The same for a Git repository, which the Studio server copies for us.

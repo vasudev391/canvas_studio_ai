@@ -82,7 +82,8 @@ def test_second_generation_is_revision_b_and_sends_previous_html(client, admin_t
     client.app.state.llm = fake
     pid = _provider(client, admin_token)
     chat = _chat(client, user_token)
-    for _ in range(2):
+    for title in ("Login", "Sign in"):
+        fake.answer = HTML_ANSWER.replace("Login", title)
         r = client.post("/api/generate-ui", json={"chat_id": chat["id"], "prompt": "x", "provider_id": pid, "files": []}, headers=bearer(user_token))
     assert r.json()["revision"]["id"] == "B"
     assert "<h1>Login</h1>" in str(fake.calls[1])

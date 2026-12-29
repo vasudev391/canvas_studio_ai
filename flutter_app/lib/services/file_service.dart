@@ -4,12 +4,11 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 
-import '../core/monitoring/error_reporter.dart';
 import '../data/models/models.dart';
 import 'document_reader.dart';
 import 'file_drop.dart';
 
-enum PickKind { any, images, documents }
+enum PickKind { any, images, documents, zip }
 
 /// Upload and download on every platform (file_picker): native dialogs on
 /// desktop and mobile, the browser's file chooser and downloads on the web.
@@ -21,39 +20,27 @@ class FileService {
 
   static const documentExtensions = ['pdf', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'txt', 'md', 'csv', 'json', 'xml', 'html', 'rtf'];
 
-  /// Opens the file chooser and reads each file. Returns [] when cancelled.
-  /// Files over [maxBytes] come back with a note instead of their content.
-  Future<List<Attachment>> pick({PickKind kind = PickKind.any}) async {
+  /// Opens the file chooser. Returns [] when cancelled; nothing is read yet.
+  Future<List<DroppedFile>> choose({PickKind kind = PickKind.any}) async {
     final files = await FilePicker.pickFiles(
-      type: switch (kind) { PickKind.images => FileType.image, PickKind.documents => FileType.custom, PickKind.any => FileType.any },
-      allowedExtensions: kind == PickKind.documents ? documentExtensions : null,
+      type: switch (kind) { PickKind.images => FileType.image, PickKind.documents || PickKind.zip => FileType.custom, PickKind.any => FileType.any },
+      allowedExtensions: switch (kind) { PickKind.documents => documentExtensions, PickKind.zip => const ['zip'], _ => null },
     );
-    return [for (final f in files) await _open(f.name, f.lengthSync(), f.readAsBytes)];
+    return [for (final f in files) DroppedFile(name: f.name, size: f.lengthSync() ?? 0, read: f.readAsBytes)];
   }
 
-  /// Reads files dropped on the window. One that can't be read doesn't stop the others.
-  Future<({List<Attachment> files, List<String> unreadable})> readDropped(List<DroppedFile> dropped) async {
-    final files = <Attachment>[];
-    final unreadable = <String>[];
-    for (final f in dropped) {
-      try {
-        files.add(await _open(f.name, f.size, f.read));
-      } catch (e, st) {
-        reportError(e, st);
-        unreadable.add(f.name);
-      }
-    }
-    return (files: files, unreadable: unreadable);
-  }
+  /// Opens the file chooser and reads each file. Returns [] when cancelled.
+  Future<List<Attachment>> pick({PickKind kind = PickKind.any}) async => [for (final f in await choose(kind: kind)) await open(f, id: waiting(f).id)];
 
-  Future<Attachment> _open(String name, int? size, Future<Uint8List> Function() read) async {
-    final id = 'f${DateTime.now().microsecondsSinceEpoch}-${_ids++}';
-    if (size != null && size > maxBytes) {
-      final extension = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-      return Attachment(id: id, name: name, mime: DocumentReader.mimeFor(extension), size: size, note: 'Too large (over 25 MB), not sent.');
-    }
-    return DocumentReader.read(id: id, name: name, bytes: await read());
-  }
+  /// Stands for a file until it is read.
+  Attachment waiting(DroppedFile f) => _unread(f, id: 'f${DateTime.now().microsecondsSinceEpoch}-${_ids++}', loading: true);
+
+  /// Reads a file. One over [maxBytes] gets a note instead of its content.
+  Future<Attachment> open(DroppedFile f, {required String id}) async =>
+      f.size > maxBytes ? _unread(f, id: id, note: 'Too large (over 25 MB), not sent.') : DocumentReader.read(id: id, name: f.name, bytes: await f.read());
+
+  Attachment _unread(DroppedFile f, {required String id, String? note, bool loading = false}) =>
+      Attachment(id: id, name: f.name, mime: DocumentReader.mimeFor(f.name.contains('.') ? f.name.split('.').last.toLowerCase() : ''), size: f.size, note: note, loading: loading);
 
   /// Save dialog on desktop/mobile, a download on the web.
   /// Returns false if the user cancelled.

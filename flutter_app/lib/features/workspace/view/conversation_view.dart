@@ -11,6 +11,7 @@ import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view/reference_picker.dart';
 import '../view_model/workspace_view_model.dart';
 import 'chat_panel.dart';
+import 'message_list.dart';
 
 /// A chat that has no screen yet: messages above, the chat box below, in the
 /// same place as on the New chat page. The design workspace takes over when a
@@ -22,28 +23,9 @@ class ConversationView extends ConsumerStatefulWidget {
   ConsumerState<ConversationView> createState() => _ConversationViewState();
 }
 
-class _ConversationViewState extends ConsumerState<ConversationView> {
-  late final _vm = ref.read(workspaceViewModelProvider(widget.chatId).notifier);
-  late final _input = TextEditingController(text: _vm.draft);
-
+class _ConversationViewState extends ConsumerState<ConversationView> with ChatBoxText {
   @override
-  void initState() {
-    super.initState();
-    _input.addListener(() => setState(() => _vm.draft = _input.text));
-  }
-
-  @override
-  void dispose() {
-    _input.dispose();
-    super.dispose();
-  }
-
-  void _send() {
-    final text = _input.text;
-    ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text, accepted: () {
-      if (mounted && _input.text == text) _input.clear();
-    });
-  }
+  String get chatId => widget.chatId;
 
   @override
   Widget build(BuildContext context) {
@@ -51,54 +33,53 @@ class _ConversationViewState extends ConsumerState<ConversationView> {
     final ws = ref.watch(workspaceViewModelProvider(widget.chatId));
     final vm = ref.read(workspaceViewModelProvider(widget.chatId).notifier);
     if (chat == null) return const SizedBox.shrink();
+    watchEditing();
     final msgs = chat.messages;
     final waiting = planToConfirm(msgs) >= 0;
-    final hasText = _input.text.trim().isNotEmpty || ws.attachments.isNotEmpty;
+    final hasText = input.text.trim().isNotEmpty || ws.attachments.isNotEmpty || ws.editing;
 
-    return FileDropArea(onFiles: vm.addAttachments, child: LayoutBuilder(builder: (context, box) {
+    return FileDropArea(onFiles: vm.attach, child: LayoutBuilder(builder: (context, box) {
       final pad = box.maxWidth < Breakpoints.phone ? 16.0 : 40.0;
       Widget line(Widget child) => Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1440), child: child));
       return Column(children: [
         Expanded(
-          // Newest at the bottom, right above the chat box.
-          child: ListView.builder(
-            reverse: true,
+          child: MessageList(
+            count: msgs.length,
+            working: ws.generating,
             padding: EdgeInsets.fromLTRB(pad, 24, pad, 20),
-            itemCount: msgs.length,
-            findChildIndexCallback: (key) => msgs.length - 1 - (key as ValueKey<int>).value,
-            itemBuilder: (context, at) {
-              final i = msgs.length - 1 - at;
-              final mine = msgs[i].sender == Sender.user;
-              return Padding(
-                key: ValueKey(i),
-                padding: EdgeInsets.only(top: i == 0 ? 0 : 20),
-                child: line(Align(
-                  alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
-                    child: MessageView(chatId: widget.chatId, index: i, msg: msgs[i], received: 0, talking: true),
-                  ),
-                )),
-              );
-            },
+            itemBuilder: (context, i) => Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 20),
+              child: line(Align(
+                alignment: msgs[i].sender == Sender.user ? Alignment.centerRight : Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: MessageView(chatId: widget.chatId, index: i, msg: msgs[i], received: 0, talking: true),
+                ),
+              )),
+            ),
           ),
         ),
         Padding(
           padding: EdgeInsets.fromLTRB(pad, 0, pad, pad * 0.6),
-          child: line(ChatComposer(
-            controller: _input,
+          child: line(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            EditingNotice(chatId: widget.chatId),
+            ChatComposer(
+            controller: input,
+            focusNode: inputFocus,
             hint: waiting ? 'Say “start” to build it, or ask or change anything' : 'Write a message',
             attachments: ws.attachments,
-            onPick: (kind) => vm.pickFiles(kind: kind),
+            onPick: pickInto,
             onRemove: vm.removeAttachment,
-            onSend: hasText && !ws.generating ? _send : null,
+            onSend: hasText && !ws.generating && !vm.readingFiles ? sendInput : null,
             busy: ws.generating,
-            sendTooltip: hasText ? 'Send · Enter' : 'Write a message first',
+            onStop: vm.stop,
+            stopping: ws.stopping,
+            sendTooltip: vm.readingFiles ? 'Your files are still being read' : hasText ? 'Send · Enter' : 'Write a message first',
             chips: [
               ReferencePicker(chatId: widget.chatId),
               const ModelPickerChip(),
             ],
-          )),
+          )])),
         ),
       ]);
     }));

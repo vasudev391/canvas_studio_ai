@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +11,7 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/attachment_chip.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
+import '../../../services/file_drop.dart';
 import '../../../services/file_service.dart';
 import '../../../services/intake.dart';
 import '../../ai_model/view/model_picker.dart';
@@ -20,6 +23,7 @@ import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view/reference_picker.dart';
 import '../view_model/workspace_view_model.dart';
 import 'chat_text.dart';
+import 'message_list.dart';
 import 'plan_card.dart';
 import 'usage_meter.dart';
 
@@ -39,9 +43,9 @@ class _ChatPanelState extends ConsumerState<ChatPanel> {
   _Tab tab = _Tab.chat;
 
   /// Shows the chat box, where the files now are.
-  void _dropped(List<Attachment> files) {
+  Future<List<String>> _dropped(List<DroppedFile> files) {
     setState(() => tab = _Tab.chat);
-    ref.read(workspaceViewModelProvider(widget.chatId).notifier).addAttachments(files);
+    return ref.read(workspaceViewModelProvider(widget.chatId).notifier).attach(files);
   }
 
   /// Sends open comments to the model as one request (after the owner checks it).
@@ -148,39 +152,9 @@ class _ChatTab extends ConsumerStatefulWidget {
   ConsumerState<_ChatTab> createState() => _ChatTabState();
 }
 
-class _ChatTabState extends ConsumerState<_ChatTab> {
-  late final _vm = ref.read(workspaceViewModelProvider(widget.chatId).notifier);
-  late final _input = TextEditingController(text: _vm.draft);
-  final _scroll = ScrollController();
-  int _lastCount = 0;
-
+class _ChatTabState extends ConsumerState<_ChatTab> with ChatBoxText {
   @override
-  void initState() {
-    super.initState();
-    _input.addListener(() => setState(() => _vm.draft = _input.text));
-  }
-
-  @override
-  void dispose() {
-    _input.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _scrollToEnd() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
-    });
-  }
-
-  void _send() {
-    final ws = ref.read(workspaceViewModelProvider(widget.chatId));
-    if ((_input.text.trim().isEmpty && ws.attachments.isEmpty) || ws.generating) return;
-    final text = _input.text;
-    ref.read(workspaceViewModelProvider(widget.chatId).notifier).send(text, accepted: () {
-      if (mounted && _input.text == text) _input.clear();
-    });
-  }
+  String get chatId => widget.chatId;
 
   @override
   Widget build(BuildContext context) {
@@ -191,11 +165,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
     final llm = ref.watch(activeLlmProvider);
     if (chat == null) return const SizedBox.shrink();
     final msgs = chat.messages;
-    final count = msgs.length + msgs.fold<int>(0, (n, m) => n + m.steps.length + (m.pending ? 0 : 1)); // an answer or a plan arrived
-    if (count != _lastCount) {
-      _lastCount = count;
-      _scrollToEnd();
-    }
+    watchEditing();
     final hasImages = ws.attachments.any((a) => a.kind == AttachmentKind.image);
 
     return Column(children: [
@@ -209,18 +179,21 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
       Expanded(
         child: msgs.isEmpty
             ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('Describe a screen, or attach a screenshot or document.', textAlign: TextAlign.center, style: TextStyle(color: c.text3, height: 1.5))))
-            : ListView.separated(
-                controller: _scroll,
+            : MessageList(
+                count: msgs.length,
+                working: ws.generating,
                 padding: const EdgeInsets.all(16),
-                itemCount: msgs.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 16),
-                itemBuilder: (context, i) => MessageView(chatId: widget.chatId, index: i, msg: msgs[i], received: i == msgs.length - 1 ? ws.received : 0),
+                itemBuilder: (context, i) => Padding(
+                  padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
+                  child: MessageView(chatId: widget.chatId, index: i, msg: msgs[i], received: i == msgs.length - 1 ? ws.received : 0),
+                ),
               ),
       ),
       Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          EditingNotice(chatId: widget.chatId),
           AnimatedSize(
             duration: const Duration(milliseconds: 180),
             alignment: Alignment.topCenter,
@@ -240,12 +213,13 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
           ),
           CallbackShortcuts(
             bindings: {
-              const SingleActivator(LogicalKeyboardKey.enter): _send,
-              const SingleActivator(LogicalKeyboardKey.enter, control: true): _send,
-              const SingleActivator(LogicalKeyboardKey.enter, meta: true): _send,
+              const SingleActivator(LogicalKeyboardKey.enter): sendInput,
+              const SingleActivator(LogicalKeyboardKey.enter, control: true): sendInput,
+              const SingleActivator(LogicalKeyboardKey.enter, meta: true): sendInput,
             },
             child: TextField(
-              controller: _input,
+              controller: input,
+              focusNode: inputFocus,
               minLines: 2,
               maxLines: 6,
               textInputAction: TextInputAction.newline,
@@ -263,19 +237,19 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
               child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 PopupMenuButton<PickKind>(
                   tooltip: 'Attach files',
-                  enabled: !ws.picking,
-                  onSelected: (k) => vm.pickFiles(kind: k),
+                  onSelected: pickInto,
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: PickKind.images, child: Row(children: [Icon(Icons.image_outlined, size: 16), SizedBox(width: 10), Text('Image or screenshot')])),
                     PopupMenuItem(value: PickKind.documents, child: Row(children: [Icon(Icons.description_outlined, size: 16), SizedBox(width: 10), Text('Document (PDF, Word, Excel…)')])),
                     PopupMenuItem(value: PickKind.any, child: Row(children: [Icon(Icons.attach_file, size: 16), SizedBox(width: 10), Text('Any file')])),
+                    PopupMenuItem(value: PickKind.zip, child: Row(children: [Icon(Icons.folder_zip_outlined, size: 16), SizedBox(width: 10), Text('Flutter project (.zip)')])),
                   ],
                   child: Container(
                     height: 30,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(15)),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      ws.picking ? SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: c.accent)) : Icon(Icons.attach_file, size: 14, color: c.text2),
+                      Icon(Icons.attach_file, size: 14, color: c.text2),
                       const SizedBox(width: 4),
                       Text('Attach', style: TextStyle(fontSize: 12, color: c.text2)),
                     ]),
@@ -287,19 +261,58 @@ class _ChatTabState extends ConsumerState<_ChatTab> {
               ]),
             ),
             const SizedBox(width: 8),
-            StudioButton(
-              label: 'Send',
-              kind: BtnKind.primary,
-              dense: true,
-              busy: ws.generating,
-              onPressed: _input.text.trim().isEmpty && ws.attachments.isEmpty ? null : _send,
-              tooltip: chat.revisions.isEmpty ? 'I check the request and ask first; nothing is built until you say yes · Enter to send' : 'Enter to send · Shift+Enter for a new line',
-            ),
+            if (ws.generating)
+              StudioButton(label: 'Stop', icon: Icons.stop_rounded, dense: true, busy: ws.stopping, onPressed: ws.stopping ? null : vm.stop, tooltip: ws.stopping ? 'Stopping…' : 'Stop')
+            else
+              StudioButton(
+                label: 'Send',
+                kind: BtnKind.primary,
+                dense: true,
+                onPressed: vm.readingFiles || input.text.trim().isEmpty && ws.attachments.isEmpty && !ws.editing ? null : sendInput,
+                tooltip: vm.readingFiles
+                    ? 'Your files are still being read'
+                    : chat.revisions.isEmpty
+                        ? 'I check the request and ask first; nothing is built until you say yes · Enter to send'
+                        : 'Enter to send · Shift+Enter for a new line',
+              ),
           ]),
         ]),
       ),
     ]);
   }
+}
+
+/// Copies a message, and says so for a moment.
+class CopyButton extends StatefulWidget {
+  const CopyButton(this.text, {super.key});
+  final String text;
+  @override
+  State<CopyButton> createState() => _CopyButtonState();
+}
+
+class _CopyButtonState extends State<CopyButton> {
+  Timer? _copied;
+
+  @override
+  void dispose() {
+    _copied?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    try {
+      await Clipboard.setData(ClipboardData(text: widget.text));
+    } catch (_) {
+      if (mounted) showStudioSnack(context, 'The browser didn’t allow copying. Select the text and press Ctrl+C.');
+      return;
+    }
+    if (!mounted) return;
+    _copied?.cancel();
+    setState(() => _copied = Timer(const Duration(seconds: 2), () => mounted ? setState(() => _copied = null) : null));
+  }
+
+  @override
+  Widget build(BuildContext context) => StudioIconButton(icon: _copied == null ? Icons.copy : Icons.check, tooltip: _copied == null ? 'Copy' : 'Copied', size: 26, onPressed: _copy);
 }
 
 class PanelChip extends StatelessWidget {
@@ -344,6 +357,8 @@ class MessageView extends ConsumerWidget {
     final c = StudioColors.of(context);
     final vm = ref.read(workspaceViewModelProvider(chatId).notifier);
     if (msg.sender == Sender.user) {
+      final free = !ref.watch(workspaceViewModelProvider(chatId).select((s) => s.generating || s.editing));
+      final (canResend, canEdit) = ref.watch(chatByIdProvider(chatId).select((c) => c == null ? (false, false) : (index == c.messages.length - 2 && canRetry(c.messages), index == lastEditable(c.messages))));
       return Align(
         alignment: Alignment.centerRight,
         child: ConstrainedBox(
@@ -360,10 +375,17 @@ class MessageView extends ConsumerWidget {
               decoration: BoxDecoration(color: c.bg2, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(8)),
               child: SelectableText(msg.text, style: const TextStyle(height: 1.5)),
             ),
+            const SizedBox(height: 4),
+            Wrap(spacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              if (canResend && free) PanelChip(label: 'Resend', icon: Icons.refresh, onTap: vm.retry),
+              if (canEdit && free) StudioIconButton(icon: Icons.edit_outlined, tooltip: 'Edit this message', size: 26, onPressed: vm.startEdit),
+              CopyButton(msg.text),
+            ]),
           ]),
         ),
       );
     }
+    final stopped = msg.error && wasStopped(msg.text);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: const Duration(milliseconds: 260),
@@ -371,12 +393,12 @@ class MessageView extends ConsumerWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (msg.revision != null) MonoLabel('REV ${msg.revision}', color: c.reference),
         if (msg.pending) MonoLabel(received == 0 ? (talking ? 'Thinking' : 'Working') : 'Receiving · ${(received / 1024).toStringAsFixed(1)} KB', color: c.accent),
-        if (msg.error) MonoLabel('Error', color: c.accent),
+        if (msg.error) stopped ? const MonoLabel('Stopped') : MonoLabel('Error', color: c.accent),
         const SizedBox(height: 6),
         if (!msg.pending && msg.plan != null)
           PlanCard(key: ValueKey('plan-$index-${msg.plan!.status.name}'), chatId: chatId, index: index, plan: msg.plan!)
         else if (!msg.pending && msg.text.isNotEmpty)
-          msg.error ? SelectableText(msg.text, style: TextStyle(height: 1.5, color: c.accent)) : ChatText(msg.text),
+          msg.error ? SelectableText(msg.text, style: TextStyle(height: 1.5, color: stopped ? c.text2 : c.accent)) : ChatText(msg.text),
         if (msg.steps.isNotEmpty && (!talking || msg.pending)) ...[
           const SizedBox(height: 8),
           for (final st in msg.steps)
@@ -385,10 +407,15 @@ class MessageView extends ConsumerWidget {
               child: Row(children: [
                 SizedBox(
                   width: 16,
-                  child: st.done ? Icon(Icons.check, size: 14, color: c.success) : SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: c.accent)),
+                  child: st.done
+                      ? Icon(Icons.check, size: 14, color: c.success)
+                      : st.waiting
+                          ? Icon(Icons.circle_outlined, size: 12, color: c.text3)
+                          : SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: c.accent)),
                 ),
                 const SizedBox(width: 8),
-                Expanded(child: Text(st.label, style: TextStyle(fontSize: 12, color: c.text2))),
+                Expanded(child: Text(st.label, style: TextStyle(fontSize: 12, color: st.waiting ? c.text3 : c.text2))),
+                if (st.waiting) Text('waiting', style: TextStyle(fontSize: 11, color: c.text3)),
               ]),
             ),
         ],
@@ -400,13 +427,11 @@ class MessageView extends ConsumerWidget {
             PanelChip(label: 'Full screen', onTap: () => context.go(Routes.preview(chatId))),
           ]),
         ],
-        if (msg.error) ...[
+        if (msg.error && !stopped) ...[
           const SizedBox(height: 10),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            if (ref.watch(chatByIdProvider(chatId).select((c) => c != null && index == c.messages.length - 1 && canRetry(c.messages)))) PanelChip(label: 'Retry', icon: Icons.refresh, onTap: vm.retry),
-            PanelChip(label: 'Check model settings', icon: Icons.tune, onTap: () => context.go(Routes.aiModels)),
-          ]),
+          PanelChip(label: 'Check model settings', icon: Icons.tune, onTap: () => context.go(Routes.aiModels)),
         ],
+        if (!msg.pending && msg.text.isNotEmpty) ...[const SizedBox(height: 4), CopyButton(msg.plan?.toText() ?? msg.text)],
       ]),
     );
   }

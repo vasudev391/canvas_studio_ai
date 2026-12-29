@@ -87,6 +87,20 @@ class ChatsViewModel extends AsyncNotifier<List<Chat>> {
     modify(id, (c) => c.copyWith(partial: false, revisions: [...full.revisions, for (final r in c.revisions) if (r.html.isNotEmpty && !there.contains(r.id)) r]));
   }
 
+  /// Takes the chat as the server has it now, when [wanted] says so. Files that
+  /// are still here keep their content: the server doesn't send it back.
+  Future<bool> reload(String id, bool Function(Chat) wanted) async {
+    final full = await ref.read(chatRepositoryProvider).chat(id);
+    if (!ref.mounted || !wanted(full)) return false;
+    modify(id, (old) => full.copyWith(messages: [
+          for (final (i, m) in full.messages.indexed)
+            i < old.messages.length && old.messages[i].sender == m.sender && old.messages[i].attachments.any((a) => a.bytes != null)
+                ? m.withFiles([for (final a in m.attachments) old.messages[i].attachments.where((x) => x.name == a.name && x.bytes != null).firstOrNull ?? a])
+                : m,
+        ]));
+    return true;
+  }
+
   final _saving = <String, Future<void>>{};
 
   /// The reference being saved for this chat, if any: a message sent now must

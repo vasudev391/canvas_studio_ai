@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../chat/view/screens_loader.dart';
+import '../../../data/models/models.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../chat/view_model/chats_view_model.dart';
@@ -43,6 +44,11 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
     });
 
     if (chat == null || chats.hasError) return const NoChat();
+
+    // The answer isn't here: after a refresh the AI may still be working on it.
+    if (chat.messages.lastOrNull?.sender == Sender.user) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? ref.read(workspaceViewModelProvider(widget.chatId).notifier).resume() : null);
+    }
 
     // Until a plan is approved there is nothing to preview: just talk. If a build
     // fails, the conversation is back with the plan and what went wrong.

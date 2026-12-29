@@ -12,7 +12,7 @@ import time
 import httpx
 
 from app.models import LlmProviderRow
-from app.services import addresses
+from app.services import addresses, page_edits
 from app.services.secrets import decrypt
 
 
@@ -46,9 +46,12 @@ def _check_address(provider: LlmProviderRow, url: str) -> None:
 
 
 def doc_chars(provider: LlmProviderRow) -> int:
-    """How much document text fits, leaving room for the instructions and the answer."""
-    context = int((provider.settings_json or {}).get("context_window") or (16384 if provider.kind == "ollama" else 32768))
-    return max(6000, min(60000, (context - 6000) * 3))
+    """How much document text fits, leaving room for the instructions, the
+    answer, and going on with an answer that was cut off."""
+    s = provider.settings_json or {}
+    context = int(s.get("context_window") or (16384 if provider.kind == "ollama" else 32768))
+    answers = min(2 * int(s.get("max_output_tokens") or 8192), context // 2)
+    return max(6000, (context - answers - 3000) * 3)
 
 
 def _ollama_native(provider: LlmProviderRow) -> bool:
@@ -156,8 +159,11 @@ def probe(provider: LlmProviderRow, *, key_secret: str = "") -> dict:
 
 
 def strip_thinking(text: str) -> str:
-    return re.sub(r"<think>[\s\S]*?</think>", "", text).strip()
+    # Without an end the model was still thinking when it had to stop.
+    return re.sub(r"<think>[\s\S]*?(</think>|\Z)", "", text).strip()
 
+
+_WHOLE_PAGE = "- Return ONE complete HTML document (<!DOCTYPE html> … </html>) in a ```html code block."
 
 SYSTEM = """You are NJ Canvas AI, a senior UI designer and front-end developer at NJ Group.
 You turn requirements into a single, self-contained HTML prototype of an app screen.
@@ -169,6 +175,7 @@ Rules for the HTML:
 - Design for a 360px wide phone first, and make it adapt to tablet and desktop widths.
 - Use realistic but clearly sample data (no real client names or personal data).
 - Buttons, tabs and dialogs should work with small inline JavaScript where helpful.
+- Text or a part of a screen crossed out in a picture was removed: leave it out and don't mention it. Only an old price next to a new one is part of the design.
 - Before the code block, write 1–3 short sentences saying what you built or changed. Nothing after the code block.
 - If the message is not about creating or changing a screen, or you can't tell what to change, send no HTML: answer or ask in 1–2 sentences.
 """
@@ -185,6 +192,7 @@ One sentence saying what this part is about.
 - one short bullet for each screen, field (with its type or choices), button, rule or next step it describes. For a table of data: its columns and what one row is.
 If a picture shows a screen or a wireframe, write "Wireframe:" and describe it from top to bottom, with every label exactly as written, and where each thing sits.
 A picture of the tab and its text show the same thing: describe it once.
+Text or a part of a screen crossed out in a picture was removed: leave it out and don't mention it. Only an old price next to a new one is part of the design.
 Say only what is there. If something can't be read, say so. Never repeat names, phone numbers or other personal data of real people."""
 
 
@@ -194,9 +202,10 @@ Answer ONLY with JSON in this shape:
 {"kind": "ui, unclear or other",
  "reply": "only for unclear and other: 1-3 friendly sentences to the user",
  "summary": "2-4 sentences, spoken to the user: what you understood they want and who it is for",
- "from_docs": "what the document says: purpose, users, main features, fields and rules (empty string if none)",
+ "files": [{"name": "file name exactly as given", "summary": "1-3 sentences: what this file asks for"}],
+ "from_docs": "what the documents say together: purpose, users, main features, fields and rules (empty string if none)",
  "from_images": "what you see in the screenshots: layout, sections, components, colours (empty string if none)",
- "screens": [{"name": "Screen name", "purpose": "what the person does there"}],
+ "screens": [{"name": "Screen name", "purpose": "what the person does there", "from": "name of the file it comes from, empty if none"}],
  "approach": "2-4 sentences: how you will design it (layout, navigation, components, style)",
  "assumptions": ["short statement of something you decided yourself"],
  "questions": [{"question": "a question whose answer changes the design", "options": ["short option", "short option"]}]}
@@ -208,8 +217,10 @@ This is a conversation. Read all of it together: once the messages so far say wh
 For "unclear" and "other" fill in only "kind" and "reply", in the language the user writes in. Never invent a screen the user did not ask for.
 Ask 0 to 3 questions. Ask only when the answer would change the screen and nobody can guess it. No questions is a good answer when the request is clear.
 Before each question, check the messages, files, picked answers and reference: if they answer it, don't ask. When a reference is given, never ask about branding, colours, fonts or style.
+Text or a part of a screen crossed out in a picture was removed: leave it out and don't mention it. Only an old price next to a new one is part of the design.
 For everything else choose what a sensible designer would and list it in "assumptions", so the user can correct it.
-When the files describe several screens and the user hasn't picked one, list all of them in "screens". When the user names one screen or tab, plan only that one, from its own notes. Give each question 2 to 4 short options. Use at most 8 screens. Never invent client names or personal data."""
+With two or more documents, put every one of them in "files", also one with nothing to build from. When two files disagree, say so and ask which one is right.
+When the files describe several screens and the user hasn't picked one, list all of them in "screens", in the order a person meets them, each screen once. When the user names one screen or tab, plan only that one, from its own notes. Give each question 2 to 4 short options. Use at most 20 screens. Never invent client names or personal data."""
 
 
 def plan_text(plan: dict) -> str:
@@ -219,7 +230,7 @@ def plan_text(plan: dict) -> str:
         lines.append(f"From the document: {plan['from_docs']}")
     if plan.get("from_images"):
         lines.append(f"From the screenshots: {plan['from_images']}")
-    screens = [f"{s.get('name', '')} – {s.get('purpose', '')}" for s in plan.get("screens") or [] if isinstance(s, dict)]
+    screens = [f"{s.get('name', '')}{_source(s)} – {s.get('purpose', '')}" for s in plan.get("screens") or [] if isinstance(s, dict)]
     if screens:
         lines.append("Screens: " + "; ".join(screens))
     if plan.get("approach"):
@@ -231,6 +242,28 @@ def plan_text(plan: dict) -> str:
     if qa:
         lines.append("Answers to your questions:")
         lines += qa
+    return "\n".join(lines)
+
+
+def _source(screen: dict) -> str:
+    return f" (from {screen['from']})" if screen.get("from") else ""
+
+
+def one_screen(plan: dict, i: int, built: list[int]) -> str:
+    """The agreed plan, written into the request for its screen number [i]."""
+    screens = plan["screens"]
+    s = screens[i]
+    ready = [screens[n]["name"] for n in built]
+    later = [x["name"] for n, x in enumerate(screens) if n != i and n not in built]
+    lines = [plan_text({**plan, "screens": []}), "", f"The app is built one screen at a time. Make now only this screen: {s['name']}{_source(s)} – {s['purpose']}"]
+    if ready:
+        lines.append("On the prototype already, keep them as they are: " + ", ".join(ready))
+    if later:
+        lines.append("They come later, so don't make them yet: " + ", ".join(later))
+    lines.append(
+        'It is one app: every screen is a <section data-screen="name">, only one shows at a time, and all share the same colours, fonts, spacing and components. '
+        "People reach every screen from a simple menu, or from the button where it belongs. A button to a screen that isn't there yet does nothing."
+    )
     return "\n".join(lines)
 
 
@@ -253,9 +286,10 @@ def clean_plan(data: dict) -> dict:
     screens = [{"name": x} if isinstance(x, str) else x for x in as_list(data.get("screens"))]
     return {
         "summary": s(data.get("summary")),
+        "files": [{"name": s(x["name"], 255), "summary": s(x.get("summary"), 1000)} for x in as_list(data.get("files"))[:20] if isinstance(x, dict) and x.get("name")],
         "from_docs": s(data.get("from_docs"), 4000),
         "from_images": s(data.get("from_images")),
-        "screens": [{"name": s(x.get("name"), 120), "purpose": s(x.get("purpose"), 300)} for x in screens[:8] if isinstance(x, dict)],
+        "screens": [{"name": s(x.get("name"), 120), "purpose": s(x.get("purpose"), 300), **({"from": s(x["from"], 255)} if x.get("from") else {})} for x in screens[:20] if isinstance(x, dict)],
         "approach": s(data.get("approach")),
         "assumptions": [s(a, 200) for a in as_list(data.get("assumptions")) if a and str(a).strip()][:6],
         "questions": questions,
@@ -293,11 +327,13 @@ def design_text(profile: dict | None) -> str:
     return "\n".join(lines)
 
 
-def system_prompt(profile: dict | None, project_name: str | None) -> str:
+def system_prompt(profile: dict | None, project_name: str | None, change: bool = False) -> str:
+    """[change]: there is a page already; only what changes is sent back."""
+    base = SYSTEM.replace(_WHOLE_PAGE, page_edits.RULES) if change else SYSTEM
     design = design_text(profile)
     if not design:
-        return SYSTEM + "- No reference project is selected: use a clean, neutral, professional style."
-    return SYSTEM + f'Reference project "{project_name}" — follow its design system exactly:\n{design}'
+        return base + "- No reference project is selected: use a clean, neutral, professional style."
+    return base + f'Reference project "{project_name}" — follow its design system exactly:\n{design}'
 
 
 def extract_html(answer: str) -> tuple[str | None, str]:
@@ -310,22 +346,31 @@ def extract_html(answer: str) -> tuple[str | None, str]:
         html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>{html}</body></html>'
     note = answer.replace(fence.group(0), "") if fence else answer
     note = re.sub(r"<!DOCTYPE html[\s\S]*</html>", "", note, flags=re.IGNORECASE).strip()
-    return html, (note[:600] + "…") if len(note) > 600 else note
+    # Next to a screen a short note is enough; an answer in words is shown whole.
+    return html, (note[:600] + "…") if html and len(note) > 600 else note[:4000]
 
 
 CUT_OFF = (
-    "The AI ran out of room before it finished the screen, so nothing was changed. Try again with a smaller request. "
-    "If it keeps happening, raise the model's context window in Settings → AI model."
+    "The AI stopped before the screen was finished, so nothing was changed. Ask for one screen at a time. "
+    "If it keeps happening, raise Max output tokens in Settings → AI model."
+)
+NO_ANSWER = (
+    "The AI sent an empty answer, so nothing was changed. It may have used all its room for thinking: "
+    "set Reasoning effort to Off, or raise Max output tokens, in Settings → AI model."
+)
+NOT_CHANGED = (
+    "The AI answered, but the page didn't change, so I kept your screen as it was. "
+    'Say which screen and which part to change, for example: "On Login, make the Continue button green."'
 )
 
 
-class CutOff(RuntimeError):
-    """The model stopped in the middle of the HTML."""
+class NoScreen(RuntimeError):
+    """The model works, but its answer is no use. The message says what to do."""
 
 
 def cut_off(answer: str) -> bool:
-    """The answer starts an HTML document but never finishes it."""
-    return extract_html(answer)[0] is None and re.search(r"```html|<!DOCTYPE html|<html", answer, re.IGNORECASE) is not None
+    """The answer starts an HTML document, or a change to one, but never finishes it."""
+    return page_edits.open_block(answer) or not page_edits.has_blocks(answer) and extract_html(answer)[0] is None and re.search(r"```html|<!DOCTYPE html|<html", answer, re.IGNORECASE) is not None
 
 
 def extract_json(answer: str) -> dict | None:

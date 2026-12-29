@@ -12,6 +12,9 @@ abstract interface class TabStorage {
 /// The browser's own tab storage on the web; memory everywhere else.
 TabStorage openTabStorage() => impl.openTabStorage();
 
+/// The same, but kept when the tab or the browser is closed.
+TabStorage openDeviceStorage() => impl.openDeviceStorage();
+
 class MemoryTabStorage implements TabStorage {
   final _values = <String, String>{};
   @override

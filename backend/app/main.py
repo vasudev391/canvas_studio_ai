@@ -135,6 +135,7 @@ def _bootstrap() -> FastAPI:
     import app.models  # noqa: F401
     from app import jobs
     from app.seed import run
+    from app.services import running
 
     settings = get_settings()
     _log_to_file(settings.log_file)
@@ -144,6 +145,7 @@ def _bootstrap() -> FastAPI:
     sessions = make_sessionmaker(engine)
     with sessions() as s:
         run(s, settings)
+        running.end_interrupted(s)
     jobs.start(sessions, settings)
     return create_app(settings, engine)
 

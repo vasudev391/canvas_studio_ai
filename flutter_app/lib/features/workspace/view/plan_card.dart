@@ -87,7 +87,21 @@ class _PlanCardState extends ConsumerState<PlanCard> {
           const SizedBox(height: 14),
         ],
         body(p.summary),
-        if (p.findings.isEmpty && p.fromDocs.isNotEmpty) section('From your document', body(p.fromDocs)),
+        if (p.files.isNotEmpty)
+          section(
+            'What each file asks for',
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (final f in p.files)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text.rich(TextSpan(children: [
+                    TextSpan(text: f.title, style: const TextStyle(fontWeight: FontWeight.w500)),
+                    if (f.text.isNotEmpty) TextSpan(text: ' — ${f.text}', style: TextStyle(color: c.text2)),
+                  ]), style: const TextStyle(fontSize: 13, height: 1.45)),
+                ),
+            ]),
+          ),
+        if ((p.findings.isEmpty || p.files.isNotEmpty) && p.fromDocs.isNotEmpty) section(p.files.isEmpty ? 'From your document' : 'All files together', body(p.fromDocs)),
         if (p.fromImages.isNotEmpty) section('From your picture', body(p.fromImages)),
         if (p.screens.isNotEmpty)
           section(
@@ -99,6 +113,8 @@ class _PlanCardState extends ConsumerState<PlanCard> {
                   child: Text.rich(TextSpan(children: [
                     TextSpan(text: '${i + 1}. ${s.name}', style: const TextStyle(fontWeight: FontWeight.w500)),
                     if (s.purpose.isNotEmpty) TextSpan(text: ' — ${s.purpose}', style: TextStyle(color: c.text2)),
+                    if (s.from.isNotEmpty) TextSpan(text: ' · from ${s.from}', style: TextStyle(color: c.text3)),
+                    if (open && p.built.contains(i)) TextSpan(text: '  ✓ ready', style: TextStyle(color: c.success)),
                   ]), style: const TextStyle(fontSize: 13, height: 1.45)),
                 ),
             ]),
@@ -114,17 +130,24 @@ class _PlanCardState extends ConsumerState<PlanCard> {
           ),
         if (open) ...[
           const SizedBox(height: 14),
-          const Text('Is this right? Shall I start building?', style: TextStyle(fontWeight: FontWeight.w600)),
+          Text(
+            p.built.isNotEmpty
+                ? '${p.built.length} of ${p.screens.length} screens are ready. Shall I go on?'
+                : p.screens.length > 1
+                    ? 'Shall I make the UI for all ${p.screens.length} screens?'
+                    : 'Is this right? Shall I start building?',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 6),
           Text(
-            '${p.questions.isEmpty ? '' : '$answered of ${p.questions.length} answered. '}Type “start” when you’re happy. Until then, ask me anything or tell me what to change.',
+            '${p.questions.isEmpty ? '' : '$answered of ${p.questions.length} answered. '}Type “start” when you’re happy. Until then, ask me anything or tell me what to change${p.screens.length > 1 && p.built.isEmpty ? ', for example “only ${p.screens.first.name}”' : ''}.',
             style: TextStyle(fontSize: 12, color: c.text3, height: 1.4),
           ),
           const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerLeft,
             child: StudioButton(
-              label: 'Start building',
+              label: p.built.isEmpty ? 'Start building' : 'Go on',
               icon: Icons.play_arrow_rounded,
               kind: BtnKind.primary,
               dense: true,

@@ -4,13 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/di/providers.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
-import '../../../data/models/models.dart';
 import '../../../services/file_drop.dart';
 
 /// A page with a chat box: files dropped on the window are attached there.
 class FileDropArea extends ConsumerStatefulWidget {
   const FileDropArea({super.key, required this.onFiles, required this.child});
-  final void Function(List<Attachment>) onFiles;
+  /// Takes the files and returns what to tell the person.
+  final Future<List<String>> Function(List<DroppedFile>) onFiles;
   final Widget child;
   @override
   ConsumerState<FileDropArea> createState() => _FileDropAreaState();
@@ -33,14 +33,11 @@ class _FileDropAreaState extends ConsumerState<FileDropArea> {
   }
 
   Future<void> _dropped(List<DroppedFile> dropped, int folders) async {
-    final (:files, :unreadable) = await ref.read(fileServiceProvider).readDropped(dropped);
-    if (!mounted) return;
-    if (files.isNotEmpty) widget.onFiles(files);
-    final problems = [
-      if (unreadable.isNotEmpty) 'Couldn’t open ${unreadable.join(', ')}.',
+    final said = [
+      ...await widget.onFiles(dropped),
       if (folders > 0) 'A folder can’t be attached. For a whole Flutter project, use Add project.',
     ];
-    if (problems.isNotEmpty) showStudioSnack(context, problems.join(' '));
+    if (said.isNotEmpty && mounted) showStudioSnack(context, said.join(' '));
   }
 
   @override

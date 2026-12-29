@@ -73,6 +73,20 @@ void main() {
     expect((await analyst.analyse([long])).findings.map((f) => f.title), ['Text, part 1 of 3', 'Text, part 2 of 3', 'Text, part 3 of 3']);
   });
 
+  test('an HTML page is kept as it is and goes along whole', () async {
+    final page = '<!DOCTYPE html><html><body><pre>a   b</pre>\n\n\n\n${List.filled(2500, '<p>One   more line of the page</p>').join('\n')}</body></html>';
+    final a = DocumentReader.read(id: 'h', name: 'old.html', bytes: utf8.encode(page));
+    expect(a.text, page); // the AI has to find its lines again
+    final analyst = FileAnalyst(vision: false, onStep: (_) {}, read: (_, __, ___) async => fail('nothing to explain'));
+    expect((await analyst.analyse([a])).files.single.text, page);
+  });
+
+  test('a long document is not cut', () {
+    final a = DocumentReader.read(id: 'l', name: 'srs.txt', bytes: utf8.encode('${List.filled(3000, 'The user enters a mobile number and an OTP here.').join('\n')}\nTHE END'));
+    expect(a.text, endsWith('THE END'));
+    expect(a.note, isNull);
+  });
+
   test('a workbook is explained in the chat, questions keep the plan, start builds it', () async {
     final sent = <Map<String, dynamic>>[];
     final c = await plan.make(sent);

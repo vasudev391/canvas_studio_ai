@@ -64,7 +64,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
     final models = ref.watch(aiModelsViewModelProvider);
     final noModel = models.hasValue && models.value?.active == null;
     final hasText = _prompt.text.trim().isNotEmpty || vm.attachments.isNotEmpty;
-    final canStart = hasText && !noModel;
+    final canStart = hasText && !noModel && !notifier.readingFiles;
     final greeting = MonoLabel('${_greeting()}${user == null ? '' : ', ${user.name.split(' ').first}'}');
     const title = Text('What screen do you need?', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, height: 1.15));
 
@@ -72,12 +72,17 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
       controller: _prompt,
       hint: 'Describe the screen, e.g. "A mutual fund details screen with NAV, invested amount, current value, returns and an Invest button. Phone first, bank blue."',
       attachments: vm.attachments,
-      onPick: notifier.pickFiles,
+      onPick: (kind) async {
+        final said = await notifier.pickFiles(kind: kind);
+        if (context.mounted && said.isNotEmpty) showStudioSnack(context, said.join(' '));
+      },
       onRemove: notifier.removeAttachment,
       onSend: canStart ? _start : null,
       busy: vm.starting,
       sendTooltip: noModel
           ? 'Set up an AI model first'
+          : notifier.readingFiles
+              ? 'Your files are still being read'
           : hasText
               ? 'Send · Enter'
               : 'Describe the screen first',
@@ -94,7 +99,7 @@ class _WelcomeViewState extends ConsumerState<WelcomeView> {
     });
 
     // The chat box sits at the bottom with empty space above it. On a short window the page scrolls instead.
-    return FileDropArea(onFiles: notifier.addAttachments, child: LayoutBuilder(builder: (context, box) {
+    return FileDropArea(onFiles: notifier.attach, child: LayoutBuilder(builder: (context, box) {
       final pad = box.maxWidth < Breakpoints.phone ? 16.0 : 40.0;
       return SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(pad, pad * 0.8, pad, pad * 0.6),

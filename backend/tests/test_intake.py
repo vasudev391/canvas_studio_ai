@@ -112,9 +112,12 @@ def test_files_that_cant_be_used():
 
 
 def test_long_documents_leave_room_for_the_answer():
-    small = LlmProviderRow(kind="ollama", settings_json={})
-    assert llm_client.doc_chars(small) == (16384 - 6000) * 3
-    assert llm_client.doc_chars(LlmProviderRow(kind="vllm", settings_json={"context_window": 131072})) == 60000
+    """The instructions, the documents, a first part of the answer and the rest of it."""
+    for context, answer in ((16384, 4096), (32768, 8192), (128000, 16800)):
+        p = LlmProviderRow(kind="vllm", settings_json={"context_window": context, "max_output_tokens": answer})
+        assert 6000 < llm_client.doc_chars(p) <= (context - 2 * answer) * 3
+    assert llm_client.doc_chars(LlmProviderRow(kind="ollama", settings_json={})) >= 6000
+    assert llm_client.doc_chars(p) > 250000  # 128,000 tokens are really used
 
 
 @pytest.mark.parametrize("path", ["/api/plan-ui", "/api/generate-ui"])
@@ -177,7 +180,8 @@ CUT = 'I made the button green.\n```html\n<!DOCTYPE html>\n<html><head><style>bo
 
 
 def test_a_cut_off_answer_says_so_and_keeps_the_plan_open(client, session, admin_token, user_token):
-    client.app.state.llm = SeqLlm([json.dumps(PLAN), CUT, HTML_ANSWER, CUT])
+    """The model server refuses to go on, for example because the page is too long for it."""
+    client.app.state.llm = llm = SeqLlm([json.dumps(PLAN), CUT])
     _provider(client, admin_token)
     chat = _chat(client, user_token)
     plan = ask(client, user_token, chat, "Build the loan screen")
@@ -189,7 +193,9 @@ def test_a_cut_off_answer_says_so_and_keeps_the_plan_open(client, session, admin
     assert r.status_code == 502 and r.json()["detail"] == llm_client.CUT_OFF
     msgs = client.get(f"/api/chats/{chat['id']}", headers=bearer(user_token)).json()["messages"]
     assert msgs[-1]["text"] == llm_client.CUT_OFF and msgs[-1]["error"]
+    llm.answers = [HTML_ANSWER]
     assert build(plan_message_id=plan["message_id"]).json()["revision"]  # a second yes works
+    llm.answers = [CUT]
     assert build(prompt="make the button green").status_code == 502
     assert len(session.scalars(select(Revision)).all()) == 1
 

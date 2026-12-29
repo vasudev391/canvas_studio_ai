@@ -45,12 +45,14 @@ class Server {
   final built = <Map<String, dynamic>>[];
   int resolved = 0; // comments
   final extra = <Map<String, dynamic>>[]; // revisions made since
+  Future<(int, Map<String, dynamic>)?> Function(http.Request)? first; // answers before the rest; null = the usual answer
 
   static Map<String, dynamic> rev(String id, String html, {String note = ''}) => {'id': id, 'note': note, 'created_at': '2026-01-01T00:00:00Z', 'html': html};
 
   late final client = MockClient((r) async {
     http.Response ok(Object b, [int status = 200]) => http.Response(jsonEncode(b), status, headers: {'content-type': 'application/json'});
     final p = r.url.path;
+    if (await first?.call(r) case (final status, final body)?) return ok(body, status);
     if (p == '/api/auth/login') {
       final n = (jsonDecode(r.body) as Map)['email'].toString().split('@').first;
       return ok({'access': n, 'refresh': 'r', 'user': {'id': n, 'name': n, 'email': '$n@example.com', 'role': n == 'boss' ? 'super_admin' : 'user', 'status': 'active', 'must_change_password': mustChange}});

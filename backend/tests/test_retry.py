@@ -72,6 +72,7 @@ def test_retry_never_removes_anything_else(client, admin_token, user_token):
     _post(client, user_token, "/api/generate-ui", chat, "Old request")
     client.app.state.llm = FakeLlm()
     assert _post(client, user_token, "/api/generate-ui", chat, "Other request", retry=True).status_code == 200
+    client.app.state.llm = FakeLlm(HTML_ANSWER.replace("Login", "Sign in"))
     assert _post(client, user_token, "/api/generate-ui", chat, "Other request", retry=True).status_code == 200  # nothing failed
     assert [m["text"] for m in _messages(client, user_token, chat) if m["sender"] == "user"] == ["Old request", "Other request", "Other request"]
     assert len(_messages(client, user_token, chat)) == 6

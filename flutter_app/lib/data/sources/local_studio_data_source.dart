@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../core/config/dev_accounts.dart';
@@ -67,9 +68,6 @@ class LocalStudioDataSource implements StudioDataSource {
   // --------------------------------------------------------------- Auth
   @override
   Future<UserProfile?> restoreSession() => accounts.currentUser();
-
-  @override
-  Future<DateTime?> sessionEnds() => accounts.sessionEnds();
 
   @override
   Future<(UserProfile, String)> signIn({required String email, required String password, required bool asAdmin}) async =>
@@ -223,7 +221,7 @@ class LocalStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false}) async {
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false, String? edit}) async {
     final (:asked, :waiting, :talk) = openRequest(chat.messages);
     if (attachments.isEmpty && isSmallTalk(prompt)) return (id: null, plan: null, text: smallTalkReply(prompt, waiting: waiting != null));
     final problem = cantRead(attachments, vision: provider.vision, text: prompt);
@@ -280,26 +278,38 @@ class LocalStudioDataSource implements StudioDataSource {
     }
     // Only here: a plan saved earlier keeps all its questions.
     if (j['questions'] is List) j['questions'] = (j['questions'] as List).take(3).toList();
+    if (attachments.where((a) => a.text != null).length < 2) j.remove('files'); // the summary says it all
     final plan = DesignPlan.fromJson(j).withFindings(findings);
     return (id: null, plan: plan, text: plan.summary);
   }
 
   static const _maxImages = 3; // in one request, like the backend
 
-  /// The documents, cut to what fits next to the instructions and the answer
-  /// (same sums as doc_chars in the backend).
+  /// The documents, cut to what fits next to the instructions and the answer.
+  /// A short one goes whole, the long ones share the rest (same sums as
+  /// doc_chars and _shares in the backend).
   String _documents(List<Attachment> files, LlmProvider provider, List<Attachment> images) {
-    var room = ((provider.contextWindow - 6000) * 3).clamp(6000, 60000) - 4000 * images.length;
-    if (room < 6000) room = 6000;
+    final answers = math.min(2 * provider.maxOutputTokens, provider.contextWindow ~/ 2);
+    var left = math.max(6000, (provider.contextWindow - answers - 3000) * 3 - 4000 * images.length);
+    final docs = files.where((a) => a.text != null).toList();
+    final shares = <Attachment, int>{};
+    for (final (i, d) in ([...docs]..sort((a, b) => a.text!.length.compareTo(b.text!.length))).indexed) {
+      left -= shares[d] = math.min(d.text!.length, left ~/ (docs.length - i));
+    }
     final out = StringBuffer();
     if (provider.vision && images.isNotEmpty) out.write('Pictures shown, in this order: ${images.map((i) => i.name).join('; ')}\n\n');
-    for (final d in files.where((a) => a.text != null)) {
-      final t = d.text!;
+    for (final d in docs) {
+      final t = d.text!, room = shares[d]!;
       out.write('--- Attached document: ${d.name} ---\n${t.length > room ? '${t.substring(0, room)}\n[The rest was too long to include. Say so in the summary.]' : t}\n--- end of ${d.name} ---\n\n');
-      room = t.length > room ? 0 : room - t.length;
     }
     return out.toString();
   }
+
+  /// Here the app itself does the work, so there is nobody to ask or to stop.
+  @override
+  Future<WorkProgress?> progress(String chatId, {int seen = 0}) async => null;
+  @override
+  Future<bool> stop(String chatId) async => false;
 
   @override
   Future<List<String>?> pdfPages(Attachment pdf) async => null;
@@ -331,7 +341,7 @@ class LocalStudioDataSource implements StudioDataSource {
   }
 
   @override
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false}) async* {
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false, String? edit}) async* {
     if (approval == null && attachments.isEmpty && isSmallTalk(prompt)) {
       yield GenerationEvent.done(reply: smallTalkReply(prompt));
       return;

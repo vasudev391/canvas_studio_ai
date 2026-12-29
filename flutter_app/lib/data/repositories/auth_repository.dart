@@ -23,8 +23,6 @@ class AuthRepository {
     }
   }
 
-  Future<DateTime?> sessionEnds() => _source.sessionEnds();
-
   Future<UserProfile> signIn({required String email, required String password, required bool asAdmin}) async {
     final (user, token) = await _source.signIn(email: email, password: password, asAdmin: asAdmin);
     _tokens.token = token;

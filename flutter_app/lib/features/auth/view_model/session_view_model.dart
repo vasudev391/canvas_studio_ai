@@ -6,7 +6,7 @@ import '../../../data/models/models.dart';
 import 'account_data.dart';
 
 class SessionState {
-  const SessionState({this.user, this.busy = false, this.restoring = false, this.error, this.openAdmin = false, this.someoneLeft = false, this.ends});
+  const SessionState({this.user, this.busy = false, this.restoring = false, this.error, this.openAdmin = false, this.someoneLeft = false});
   final UserProfile? user;
   final bool busy;
   final bool restoring; // checking for a saved sign-in at start-up
@@ -18,9 +18,6 @@ class SessionState {
   /// Somebody signed out in this tab. The next person starts on their own
   /// first page, not on the last page of the one who left.
   final bool someoneLeft;
-
-  /// When this sign-in ends by itself. The app watches the clock for it.
-  final DateTime? ends;
   bool get signedIn => user != null;
   bool get isAdmin => user?.isAdmin ?? false;
 }
@@ -42,9 +39,8 @@ class SessionViewModel extends Notifier<SessionState> {
   Future<void> _restore() async {
     try {
       final user = await ref.read(authRepositoryProvider).restore();
-      final ends = await ref.read(authRepositoryProvider).sessionEnds();
       // A sign-in that started meanwhile wins over the saved session.
-      if (ref.mounted && state.restoring) state = SessionState(user: user, ends: ends);
+      if (ref.mounted && state.restoring) state = SessionState(user: user);
     } catch (e) {
       if (ref.mounted && state.restoring) state = SessionState(error: _message(e));
     }
@@ -66,10 +62,9 @@ class SessionViewModel extends Notifier<SessionState> {
     state = SessionState(busy: true, someoneLeft: someoneLeft);
     try {
       final user = await ref.read(authRepositoryProvider).signIn(email: email, password: password, asAdmin: asAdmin);
-      final ends = await ref.read(authRepositoryProvider).sessionEnds();
       if (!ref.mounted) return;
       forgetAccountData(ref); // pages closing after a sign-out may have asked again
-      state = SessionState(user: user, openAdmin: asAdmin, someoneLeft: someoneLeft, ends: ends);
+      state = SessionState(user: user, openAdmin: asAdmin, someoneLeft: someoneLeft);
     } catch (e, st) {
       reportError(e, st);
       if (ref.mounted) state = SessionState(error: _message(e), someoneLeft: someoneLeft);
@@ -91,9 +86,8 @@ class SessionViewModel extends Notifier<SessionState> {
   Future<String?> changePassword(String current, String next) async {
     try {
       await ref.read(authRepositoryProvider).changePassword(current, next);
-      final ends = await ref.read(authRepositoryProvider).sessionEnds(); // a new sign-in on the server
       final user = state.user;
-      if (user != null && ref.mounted) state = SessionState(user: user.copyWith(mustChangePassword: false), openAdmin: state.openAdmin, someoneLeft: state.someoneLeft, ends: ends);
+      if (user != null && ref.mounted) state = SessionState(user: user.copyWith(mustChangePassword: false), openAdmin: state.openAdmin, someoneLeft: state.someoneLeft);
       return null;
     } catch (e, st) {
       reportError(e, st);
@@ -101,13 +95,11 @@ class SessionViewModel extends Notifier<SessionState> {
     }
   }
 
-  /// The hour is over.
-  Future<void> end() => signOut(error: _ended);
   static const _ended = 'Your session has ended. Sign in again.';
 
-  Future<void> signOut({String? error}) async {
+  Future<void> signOut() async {
     final told = ref.read(authRepositoryProvider).signOut();
-    _leave(error: error); // at once, also when the server can't be reached
+    _leave(); // at once, also when the server can't be reached
     try {
       await told;
     } catch (e, st) {

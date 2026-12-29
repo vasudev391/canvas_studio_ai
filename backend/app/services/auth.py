@@ -69,11 +69,10 @@ def decode_access(token: str, settings: Settings) -> str:
     return claims["sub"]
 
 
-def issue_refresh(session: Session, user: User, settings: Settings, ip: str = "", agent: str = "", ends: datetime | None = None) -> tuple[str, datetime]:
-    """[ends]: when the sign-in that is being refreshed ends. None = a new sign-in."""
+def issue_refresh(session: Session, user: User, settings: Settings, ip: str = "", agent: str = "") -> tuple[str, datetime]:
+    """Its time starts again with every refresh, so nobody is signed out while working."""
     raw = new_token()
-    limit = utcnow() + timedelta(minutes=settings.session_minutes)
-    ends = min(ends, limit) if ends else limit
+    ends = utcnow() + timedelta(minutes=settings.session_minutes)
     session.add(
         RefreshToken(
             user_id=user.id,
@@ -161,7 +160,7 @@ def refresh(session: Session, settings: Settings, raw: str) -> tuple[User, str, 
     if user is None or status_error(user) is not None:
         raise expired
     row.revoked_at = utcnow()  # rotate
-    new_raw, ends = issue_refresh(session, user, settings, row.ip, row.user_agent, as_utc(row.expires_at))
+    new_raw, ends = issue_refresh(session, user, settings, row.ip, row.user_agent)
     session.commit()
     return user, access_token(user, settings, ends), new_raw, ends
 

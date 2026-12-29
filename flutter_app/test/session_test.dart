@@ -266,38 +266,30 @@ void main() {
     expect(TokenStore(tab).refresh, 'r-cat');
   });
 
-  group('after the hour', () {
-    testWidgets('everyone is signed out by itself, also after a page refresh', (t) async {
-      server.seconds = 3600;
-      final first = open(server, tab);
-      await signIn(first, 'cat');
-      expect(session(first).ends!.difference(DateTime.now()).inMinutes, inInclusiveRange(59, 60));
-
-      // The page is refreshed when 1 second is left.
-      tab.write('nj_canvas_ends', '${DateTime.now().add(const Duration(seconds: 1)).millisecondsSinceEpoch}');
+  group('no one is signed out by the clock', () {
+    testWidgets('hours later, also after a page refresh', (t) async {
+      server.seconds = 1; // what the server says about the time is only for a sign-in nobody uses
+      await signIn(open(server, tab), 'cat');
+      tab.write('nj_canvas_ends', '${DateTime.now().subtract(const Duration(hours: 3)).millisecondsSinceEpoch}'); // saved by an older version
       final c = open(server, tab);
       await t.pumpWidget(UncontrolledProviderScope(container: c, child: const StudioApp()));
       await t.pump(const Duration(milliseconds: 500));
       expect(session(c).signedIn, isTrue);
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1100)));
-      await t.pump(const Duration(seconds: 20));
+      await t.pump(const Duration(hours: 5));
       await t.pump(const Duration(seconds: 1));
-      expect(session(c).signedIn, isFalse);
-      expect(session(c).error, 'Your session has ended. Sign in again.');
-      expect(TokenStore(tab).refresh, isNull);
-      expect(server.log, contains('POST /api/auth/logout cat'));
-      expect(c.read(routerProvider).routerDelegate.currentConfiguration.uri.path, '/login');
+      expect(session(c).signedIn, isTrue);
+      expect(server.log, isNot(contains('POST /api/auth/logout cat')));
     });
 
-    test('the local demo ends too', () async {
+    test('the local demo neither', () async {
       final kv = MemoryStore();
       var now = DateTime(2026, 12, 29, 10);
       LocalAdminStore store() => LocalAdminStore(kv, seed: const DevAccounts(adminPassword: 'Test-Admin-Pass1!', userPassword: 'Test-User-Pass1!'), now: () => now);
       await store().signIn(email: 'catdeo@gmail.com', password: 'Test-User-Pass1!', asAdmin: false);
-      now = now.add(const Duration(minutes: 59));
+      now = now.add(const Duration(hours: 9));
       expect(await store().currentUser(), isNotNull);
-      expect(await store().sessionEnds(), DateTime(2026, 12, 29, 11));
-      now = now.add(const Duration(minutes: 1));
+      await store().signOut();
       expect(await store().currentUser(), isNull);
     });
   });

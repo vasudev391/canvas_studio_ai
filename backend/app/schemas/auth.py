@@ -26,7 +26,7 @@ class LoginIn(BaseModel):
 class TokensOut(BaseModel):
     access: str
     refresh: str
-    expires_in: int  # seconds until this sign-in ends; refreshing does not add time
+    expires_in: int  # seconds until this sign-in ends if it is never refreshed
     user: UserOut
 
 

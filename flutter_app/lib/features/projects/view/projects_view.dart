@@ -9,6 +9,7 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
+import '../../../services/file_service.dart';
 import '../../../services/project_folder.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../view_model/projects_view_model.dart';
@@ -77,10 +78,15 @@ class _ProjectsViewState extends ConsumerState<ProjectsView> {
     context.go(Routes.analysis(p.id, chatId: widget.chatId));
   }
 
-  Future<void> _connect() async {
+  Future<ReferenceProject?> _fromZip() async {
+    final zip = (await ref.read(fileServiceProvider).choose(kind: PickKind.zip)).firstOrNull;
+    return zip == null || !mounted ? null : ref.read(projectsViewModelProvider.notifier).addZip(zip);
+  }
+
+  Future<void> _add(Future<ReferenceProject?> Function() read) async {
     setState(() => busy = true);
     try {
-      _added(await ref.read(projectsViewModelProvider.notifier).connect());
+      _added(await read());
     } catch (e, st) {
       if (e is! FolderException) reportError(e, st);
       if (mounted) showStudioSnack(context, e is ApiException ? e.message : '$e');
@@ -108,14 +114,15 @@ class _ProjectsViewState extends ConsumerState<ProjectsView> {
         title: 'Add a Flutter project',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(
-            'Choose the project’s main folder. All its modules are read together.\n'
+            'Choose the project’s main folder, or a .zip of it. All its modules are read together.\n'
             'Your code is read in this browser and never uploaded. Only colours, sizes and widget names are saved.${git ? '\n'
                 'From Git, the Studio server copies the repository, passes the Dart files to this browser and deletes its copy at once.' : ''}',
             style: TextStyle(fontSize: 12, height: 1.6, color: c.text2),
           ),
           const SizedBox(height: 14),
           Wrap(spacing: 10, runSpacing: 10, children: [
-            StudioButton(label: 'Choose folder', icon: Icons.folder_open_outlined, kind: BtnKind.primary, busy: busy, onPressed: busy ? null : _connect),
+            StudioButton(label: 'Choose folder', icon: Icons.folder_open_outlined, kind: BtnKind.primary, busy: busy, onPressed: busy ? null : () => _add(ref.read(projectsViewModelProvider.notifier).connect)),
+            StudioButton(label: 'Choose .zip', icon: Icons.folder_zip_outlined, onPressed: busy ? null : () => _add(_fromZip)),
             if (git) StudioButton(label: 'Add from Git', icon: Icons.cloud_download_outlined, onPressed: busy ? null : () async => _added(await showGitDialog(context))),
           ]),
           if (!ref.watch(projectFoldersProvider).remembers) ...[

@@ -1,9 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/di/providers.dart';
 import '../../../data/models/models.dart';
-import '../../../services/file_service.dart';
 import '../../chat/view_model/chats_view_model.dart';
+import '../../chat/view_model/file_box.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../../workspace/view_model/workspace_view_model.dart';
 
@@ -16,24 +15,26 @@ class WelcomeState {
 }
 
 /// New chat: describe a screen (optionally with files) and start generating.
-class WelcomeViewModel extends Notifier<WelcomeState> {
+class WelcomeViewModel extends Notifier<WelcomeState> with FileBox<WelcomeState> {
   @override
   WelcomeState build() => const WelcomeState();
 
-  Future<void> pickFiles(PickKind kind) async {
-    final files = await ref.read(fileServiceProvider).pick(kind: kind);
-    if (ref.mounted) addAttachments(files);
+  @override
+  List<Attachment> get waiting => state.attachments;
+  @override
+  set waiting(List<Attachment> files) => state = state.copyWith(attachments: files);
+
+  @override
+  Future<String> follow(ReferenceProject project) async {
+    ref.read(activeProjectIdProvider.notifier).set(project.id);
+    return 'Added ${project.name}. Your new chat follows it.';
   }
-
-  void addAttachments(List<Attachment> files) => state = state.copyWith(attachments: [...state.attachments, ...files]);
-
-  void removeAttachment(String id) => state = state.copyWith(attachments: [for (final a in state.attachments) if (a.id != id) a]);
 
   /// Creates the chat and starts generating. Returns the new chat id so the
   /// view can navigate to it straight away.
   Future<String?> start(String prompt, {List<Attachment>? attachments, InputKind? input}) async {
     final files = attachments ?? state.attachments;
-    if ((prompt.trim().isEmpty && files.isEmpty) || state.starting) return null;
+    if ((prompt.trim().isEmpty && files.isEmpty) || files.any((f) => f.loading) || state.starting) return null;
     state = state.copyWith(starting: true);
     final title = prompt.trim().isNotEmpty ? prompt : files.first.name;
     final Chat chat;

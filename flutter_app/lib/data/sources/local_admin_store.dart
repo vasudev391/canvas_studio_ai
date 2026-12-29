@@ -33,7 +33,7 @@ class LocalAdminStore implements AdminDataSource {
   final _random = Random.secure();
   bool _seeded = false;
 
-  static const kUsers = 'nj.accounts', kSession = 'nj.session', kSessionEnds = 'nj.session_ends', kUsage = 'nj.usage', kAudit = 'nj.audit';
+  static const kUsers = 'nj.accounts', kSession = 'nj.session', kUsage = 'nj.usage', kAudit = 'nj.audit';
   static const kTopups = 'nj.topups', kLogins = 'nj.logins', kSettings = 'nj.settings';
   static const kChats = 'nj.chats', kProjects = 'nj.projects';
   static const kStyles = 'nj.styles', kShares = 'nj.shares', kComments = 'nj.comments';
@@ -160,10 +160,6 @@ class LocalAdminStore implements AdminDataSource {
   Future<UserProfile?> currentUser() async {
     final id = await _session(kSession);
     if (id == null) return null;
-    if (!((await sessionEnds())?.isAfter(_now()) ?? false)) {
-      await signOut();
-      return null;
-    }
     final u = (await _users()).where((u) => u['id'] == id).firstOrNull;
     if (u == null || u['status'] != 'active') {
       await _setSession(kSession, null);
@@ -206,13 +202,11 @@ class LocalAdminStore implements AdminDataSource {
     await _save(kUsers, users);
     await _log(kLogins, {'user_id': u['id'], 'email': e, 'success': true, 'reason': asAdmin ? 'admin' : 'user'});
     await _setSession(kSession, u['id'] as String);
-    await _startHour();
     return _profile(u);
   }
 
   Future<void> signOut() async {
     await _setSession(kSession, null);
-    await _setSession(kSessionEnds, null);
   }
 
   Future<String?> _session(String key) async => _tab == null ? _kv.getString(key) : _tab.read(key);
@@ -220,14 +214,6 @@ class LocalAdminStore implements AdminDataSource {
   Future<void> _setSession(String key, String? value) async {
     if (_tab != null) return _tab.write(key, value);
     value == null ? await _kv.remove(key) : await _kv.setString(key, value);
-  }
-
-  /// A sign-in lasts one hour, as on the server.
-  Future<void> _startHour() => _setSession(kSessionEnds, '${_now().add(const Duration(hours: 1)).millisecondsSinceEpoch}');
-
-  Future<DateTime?> sessionEnds() async {
-    final ms = int.tryParse(await _session(kSessionEnds) ?? '');
-    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
   Future<void> changePassword(String current, String next) async {
@@ -240,7 +226,6 @@ class LocalAdminStore implements AdminDataSource {
     u.addAll(_newHash(next));
     u['must_change_password'] = false;
     await _save(kUsers, users);
-    await _startHour();
   }
 
   Future<UserProfile> _me() async => await currentUser() ?? (throw const ApiException('Please sign in.', statusCode: 401));

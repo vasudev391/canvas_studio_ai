@@ -19,6 +19,9 @@ class ChatComposer extends StatelessWidget {
     required this.onSend,
     required this.sendTooltip,
     this.busy = false,
+    this.onStop,
+    this.stopping = false,
+    this.focusNode,
     this.chips = const [],
   });
   final TextEditingController controller;
@@ -29,6 +32,9 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback? onSend; // null = nothing to send yet
   final String sendTooltip;
   final bool busy;
+  final VoidCallback? onStop; // while busy, Stop takes the place of Send
+  final bool stopping;
+  final FocusNode? focusNode;
   final List<Widget> chips; // next to the paperclip
 
   @override
@@ -50,6 +56,7 @@ class ChatComposer extends StatelessWidget {
               },
               child: TextField(
                 controller: controller,
+                focusNode: focusNode,
                 autofocus: true,
                 minLines: 2,
                 maxLines: 10,
@@ -79,7 +86,7 @@ class ChatComposer extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
             Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [_AttachMenu(onPick: onPick), ...chips]),
-            _SendButton(busy: busy, onPressed: onSend, tooltip: sendTooltip),
+            onStop != null && busy ? _SendButton(busy: stopping, onPressed: onStop, tooltip: stopping ? 'Stopping…' : 'Stop', icon: Icons.stop_rounded) : _SendButton(busy: busy, onPressed: onSend, tooltip: sendTooltip),
           ]),
         ),
       ]),
@@ -115,6 +122,7 @@ class _AttachMenu extends StatelessWidget {
         item(Icons.upload_file, 'Upload files', 'Any type', () => onPick(PickKind.any)),
         item(Icons.photo_library_outlined, 'Photos', 'Screenshots, wireframes, sketches', () => onPick(PickKind.images)),
         item(Icons.description_outlined, 'Documents', 'SRS, BRD, Excel, Word, PDF, PowerPoint', () => onPick(PickKind.documents)),
+        item(Icons.folder_zip_outlined, 'Flutter project (.zip)', 'The screens follow its design', () => onPick(PickKind.zip)),
       ],
       child: Container(
         width: 30,
@@ -127,7 +135,8 @@ class _AttachMenu extends StatelessWidget {
 }
 
 class _SendButton extends StatelessWidget {
-  const _SendButton({required this.busy, required this.onPressed, required this.tooltip});
+  const _SendButton({required this.busy, required this.onPressed, required this.tooltip, this.icon = Icons.arrow_upward});
+  final IconData icon;
   final bool busy;
   final VoidCallback? onPressed;
   final String tooltip;
@@ -146,7 +155,7 @@ class _SendButton extends StatelessWidget {
         disabledBackgroundColor: c.bg2,
         disabledForegroundColor: c.text3,
       ),
-      icon: busy ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)) : const Icon(Icons.arrow_upward, size: 20),
+      icon: busy ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)) : Icon(icon, size: 20),
     );
   }
 }

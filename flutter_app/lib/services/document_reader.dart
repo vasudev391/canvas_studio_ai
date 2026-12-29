@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import '../data/models/models.dart';
 import 'excel_reader.dart';
 import 'pictures.dart';
+import 'struck_text.dart';
 
 /// Turns an uploaded file into an [Attachment], reading the text out of
 /// documents so the model can use it. Works on every platform (pure Dart).
@@ -14,8 +15,9 @@ import 'pictures.dart';
 /// Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument, PDF
 /// (text-based PDFs; scanned PDFs have no text to read).
 class DocumentReader {
-  /// Most text a single file may add to a request (about 15k tokens).
-  static const maxChars = 60000;
+  /// Most text kept of a single file. How much of it the model gets depends on
+  /// the model's context window.
+  static const maxChars = 200000;
 
   /// About what a small model reads well in one go.
   static const partChars = 8000;
@@ -37,8 +39,9 @@ class DocumentReader {
         // Images go to the model as pictures (vision), not text.
       } else if (_textExt.contains(ext)) {
         text = utf8.decode(bytes, allowMalformed: true);
+        if (ext == 'md' || ext == 'markdown') text = text.replaceAll(RegExp(r'~~(?=\S)(.+?)~~'), '');
       } else if (ext == 'docx') {
-        text = _zipXml(bytes, (n) => n == 'word/document.xml', paragraphTag: 'w:p');
+        text = _zipXml(bytes, (n) => n == 'word/document.xml', paragraphTag: 'w:p', styles: 'word/styles.xml');
         pictures = _media(bytes, 'word/media/');
       } else if (ext == 'pptx') {
         text = _zipXml(bytes, (n) => n.startsWith('ppt/slides/slide') && n.endsWith('.xml'), paragraphTag: 'a:p', heading: 'Slide');
@@ -57,7 +60,7 @@ class DocumentReader {
               ),
         ];
       } else if (ext == 'odt' || ext == 'ods' || ext == 'odp') {
-        text = _zipXml(bytes, (n) => n == 'content.xml', paragraphTag: 'text:p');
+        text = _zipXml(bytes, (n) => n == 'content.xml', paragraphTag: 'text:p', styles: 'styles.xml');
       } else if (ext == 'pdf') {
         text = _pdfText(bytes, pictures);
         if (text.trim().length < 20 && pictures.isEmpty) {
@@ -81,7 +84,8 @@ class DocumentReader {
     var note = a.note;
     if (text != null) {
       text = hidePersonalData(text);
-      text = text.replaceAll(RegExp(r'[ \t]+'), ' ').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+      // A page stays as it is: the AI names the lines to change, and they must be found again.
+      if (!_page(a.extension)) text = text.replaceAll(RegExp(r'[ \t]+'), ' ').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
       if (text.length > maxChars) {
         text = '${text.substring(0, maxChars)}\n…[cut: the file is longer than the model can take at once]';
         note ??= 'Only the first part of this file is sent to the model.';
@@ -90,7 +94,7 @@ class DocumentReader {
     }
     var parts = a.parts;
     if (parts.isEmpty || a.extension != 'xlsx') {
-      final pages = _split(text ?? '');
+      final pages = _page(a.extension) ? [text ?? ''] : _split(text ?? ''); // nothing to explain in a page
       parts = [
         if (text != null)
           for (final (i, t) in pages.indexed) FilePart(pages.length == 1 ? 'Text' : 'Text, part ${i + 1} of ${pages.length}', text: t),
@@ -99,6 +103,8 @@ class DocumentReader {
     }
     return Attachment(id: a.id, name: a.name, mime: a.mime, size: a.size, bytes: a.bytes, text: text, note: text != null && a.text == null && a.extension == 'pdf' ? null : note, parts: parts);
   }
+
+  static bool _page(String extension) => extension == 'html' || extension == 'htm';
 
   /// Cuts between lines, so no row or sentence is lost.
   static List<String> _split(String text) {
@@ -120,13 +126,15 @@ class DocumentReader {
       ];
 
   /// Text from XML parts inside a ZIP-based Office file.
-  static String _zipXml(Uint8List bytes, bool Function(String) want, {required String paragraphTag, String? heading}) {
+  static String _zipXml(Uint8List bytes, bool Function(String) want, {required String paragraphTag, String? heading, String? styles}) {
     final archive = ZipDecoder().decodeBytes(bytes);
     final files = archive.files.where((f) => f.isFile && want(f.name)).toList()..sort((a, b) => _natural(a.name, b.name));
+    final look = archive.files.where((f) => f.isFile && f.name == styles).firstOrNull;
+    final lookXml = look == null ? null : utf8.decode(look.content as List<int>, allowMalformed: true);
     final out = StringBuffer();
     for (final (i, f) in files.indexed) {
       if (heading != null) out.writeln('$heading ${i + 1}:');
-      final xml = utf8.decode(f.content as List<int>, allowMalformed: true);
+      final xml = withoutStruckText(utf8.decode(f.content as List<int>, allowMalformed: true), styles: lookXml);
       out.writeln(_xmlToText(xml, paragraphTag));
     }
     return out.toString();

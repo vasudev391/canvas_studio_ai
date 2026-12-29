@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -18,15 +18,17 @@ from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, 
 from app.routers.llm import get_provider
 from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, RestoreIn, WidgetPatch
 from app.serializers import chat_json, chats_json, project_json, revision_json
-from app.services import git_source, intake, limits, running
-from app.services.llm_client import CUT_OFF, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, CutOff, as_list, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, plan_text, system_prompt
+from app.services import git_source, intake, limits, page_edits, running
+from app.services.llm_client import CUT_OFF, NO_ANSWER, NOT_CHANGED, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, NoScreen, as_list, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, one_screen, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
-DOC_CHARS = 60000
+DOC_CHARS = 200000  # of one file; how much the model gets is doc_chars
 MAX_IMAGES = 3  # in one request; each takes about as much room as IMAGE_CHARS of text
 IMAGE_CHARS = 4000
 APPROVED = "Approved the plan. Build it."
+MORE_PARTS = 8  # how often a cut-off answer is continued
+CURRENT = "Current screen"
 
 
 def _own_chat(session: Session, user: User, chat_id: str) -> Chat:
@@ -103,7 +105,35 @@ def restore(chat_id: str, body: RestoreIn, user: User = Depends(current_user), s
     old = session.scalar(select(Revision).where(Revision.chat_id == c.id, Revision.label == body.revision))
     if old is None:
         raise HTTPException(404, "That revision wasn't found.")
+    for m in session.scalars(select(Message).where(Message.chat_id == c.id, Message.plan_json.is_not(None))):
+        # A build that stopped halfway: screens made after [old] are gone from the page.
+        if m.plan_json and m.plan_json.get("built") and m.plan_json.get("status") == "waiting":
+            made = session.scalar(select(Revision.created_at).where(Revision.chat_id == c.id, Revision.label == m.plan_json.get("revision")))
+            if made is None or old.created_at < made:
+                m.plan_json = {**m.plan_json, "built": []}
     return revision_json(_add_revision(session, c, user, note=f"Restored REV {old.label}", html=old.html, model=old.model))
+
+
+@router.get("/chats/{chat_id}/progress")
+def progress(chat_id: str, seen: int = 0, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """How far the work in this chat is. [seen]: how many finished screens the
+    app shows already; only when there are more does the page come along."""
+    c = _own_chat(session, user, chat_id)
+    job = running.of(c.id)
+    if job is None:
+        return {"working": False}
+    now = job.progress
+    screens = now.get("screens") or []
+    page = _newest(session, c) if sum(s["state"] == "done" for s in screens) > seen else None
+    return {"working": True, "kind": now.get("kind", "plan"), "screens": screens, "revision": revision_json(page) if page else None}
+
+
+@router.post("/chats/{chat_id}/stop")
+def stop(chat_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    job = running.of(_own_chat(session, user, chat_id).id)
+    if job is not None:
+        job.stopped.set()
+    return {"stopped": job is not None}
 
 
 @router.delete("/chats/{chat_id}", status_code=204)
@@ -166,7 +196,37 @@ def _add_revision(session: Session, chat: Chat, user: User, announced_by: Messag
 
 def _call(request: Request, settings: Settings, provider, messages, temperature):
     fn = request.app.state.llm
-    return fn(provider, messages, temperature)
+    return running.stoppable(lambda: fn(provider, messages, temperature))
+
+
+def _whole_answer(request: Request, settings: Settings, provider, messages: list[dict], temperature: float) -> tuple[str, dict]:
+    """Asks the model, and lets it go on when its answer was cut off."""
+    answer, usage = _call(request, settings, provider, messages, temperature)
+    usage = _usage(usage)
+    for _ in range(MORE_PARTS):
+        if not cut_off(answer):
+            break
+        so_far = page_edits.whole_lines(answer)
+        try:
+            more, used = _call(request, settings, provider, [*messages, {"role": "assistant", "content": so_far}, {"role": "user", "content": page_edits.GO_ON}], temperature)
+        except running.Stopped:
+            raise
+        except Exception as e:  # noqa: BLE001 — usually: together it is too long for the model
+            raise NoScreen(CUT_OFF) from e
+        usage = _add(usage, used)
+        if not more.strip():
+            break
+        answer = page_edits.join(answer, more)
+    if cut_off(answer):
+        raise NoScreen(CUT_OFF)
+    if not answer.strip():
+        raise NoScreen(NO_ANSWER)
+    return answer, usage
+
+
+def _add(a: dict, b: dict) -> dict:
+    b = _usage(b)
+    return {k: a[k] + b[k] for k in a}
 
 
 def _reference(session: Session, chat: Chat) -> tuple[dict | None, str | None]:
@@ -184,25 +244,57 @@ def _reference(session: Session, chat: Chat) -> tuple[dict | None, str | None]:
     return None, None
 
 
+def _shown_images(files: list[FileIn], provider) -> list[FileIn]:
+    return [f for f in files if f.data_url and f.mime.startswith("image/")] if (provider.settings_json or {}).get("vision") else []
+
+
+def _shares(text: str, files: list[FileIn], provider) -> list[int]:
+    """How many letters of each file the model gets. A short file goes whole;
+    the long ones share what is left, so none pushes another out."""
+    # The text can hold the screen being changed, which takes room too.
+    left = max(6000, doc_chars(provider) - IMAGE_CHARS * min(MAX_IMAGES, len(_shown_images(files, provider))) - len(text))
+    shares = [0] * len(files)
+    waiting = sorted((i for i, f in enumerate(files) if f.text), key=lambda i: len(files[i].text))
+    for n, i in enumerate(waiting):
+        shares[i] = min(len(files[i].text), left // (len(waiting) - n))
+        left -= shares[i]
+    return shares
+
+
+def _too_long(text: str, files: list[FileIn], provider) -> list[dict]:
+    """A note for the plan card when the model doesn't get all of a file."""
+    cut = [f"the first {100 * n // len(f.text)}% of {f.name}" for f, n in zip(files, _shares(text, files, provider)) if f.text and n < len(f.text)]
+    if not cut:
+        return []
+    return [{"title": "Too long to read whole", "text": f"The AI saw only {', '.join(cut)}. Send that file in a message of its own, or raise the context window in Settings → AI model if the model allows it."}]
+
+
+def _attached_page(files: list[FileIn]) -> FileIn | None:
+    """The one complete HTML page among the files: the page to change."""
+    pages = []
+    for f in files:
+        start, end = re.search(r"<!DOCTYPE html|<html", f.text or "", re.IGNORECASE), (f.text or "").lower().rfind("</html>")
+        if f.name.lower().endswith((".html", ".htm")) and start and end > 0:
+            pages.append(FileIn(name=f.name, mime=f.mime, text=f.text[start.start() : end + len("</html>")]))
+    return pages[0] if len(pages) == 1 else None
+
+
 def _content(text: str, files: list[FileIn], provider) -> list | str:
     """The user turn: the documents, then [text], and screenshots when the model
     reads images. A small model follows best what it reads last."""
     docs = ""
-    images = [f for f in files if f.data_url and f.mime.startswith("image/")] if (provider.settings_json or {}).get("vision") else []
+    images = _shown_images(files, provider)
     if len(images) > MAX_IMAGES:
         docs += f"[{len(images)} pictures were attached; only the first {MAX_IMAGES} are shown here. The notes about the files describe the rest.]\n\n"
         images = images[:MAX_IMAGES]
     if images:
         docs += "Pictures shown, in this order: " + "; ".join(f.name for f in images) + "\n\n"
-    # The text can hold the screen being changed, which takes room too.
-    room = max(6000, doc_chars(provider) - IMAGE_CHARS * len(images) - len(text))
-    for f in files:
+    for f, room in zip(files, _shares(text, files, provider)):
         if f.text:
             docs += f"--- {f.name} ---\n{f.text[:room]}"
             if len(f.text) > room:
                 docs += "\n[The rest of this document was too long to include. Say so in the summary.]"
             docs += f"\n--- end of {f.name} ---\n\n"
-            room = max(0, room - len(f.text))
     text = docs + text
     if images:
         return [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": f.data_url}} for f in images]
@@ -242,6 +334,41 @@ def _failed_request(session: Session, chat: Chat, text: str) -> Message | None:
     return mine
 
 
+def _edited(session: Session, chat: Chat, old: str, text: str) -> Message | None:
+    """My last message, saying [text] instead of [old], without the answers to it.
+    A screen that came of it stays in the list, but the next one starts from the
+    one before. None when [old] was never saved."""
+    rows = session.scalars(select(Message).where(Message.chat_id == chat.id).order_by(Message.created_at.desc(), Message.id.desc())).all()
+    at = next((i for i, m in enumerate(rows) if m.sender == "user"), None)
+    if at is None or rows[at].text != old:
+        return None
+    if old == APPROVED:
+        raise HTTPException(409, "Only your last message can be changed, and not after a plan was built. Send a new message instead.")
+    for m in rows[:at]:
+        if m.revision_id:
+            session.execute(update(Revision).where(Revision.chat_id == chat.id, Revision.label == m.revision_id).values(is_alternative=True))
+        session.delete(m)
+    rows[at].text = text
+    session.flush()
+    return rows[at]
+
+
+def _sent_before(session: Session, settings: Settings, user: User, chat: Chat, body: PlanIn | GenerateIn, text: str) -> Message | None:
+    """My message when this is the same one again (retry) or a changed one
+    (edit), with its files in [body]. None when it is new."""
+    if body.edit is None:
+        mine = _failed_request(session, chat, text) if body.retry else None
+        if mine and not body.files:  # the app doesn't keep files after a refresh
+            body.files = _stored_files(session, settings, mine.id)
+        return mine
+    if (mine := _edited(session, chat, body.edit, text)) is None:
+        return None
+    kept = _stored_files(session, settings, mine.id)
+    _save_files(session, settings, user, mine.id, body.files)
+    body.files = _distinct(kept + body.files)
+    return mine
+
+
 def _open_request(session: Session, chat: Chat, before: Message | None = None) -> tuple[list[Message], dict | None, list[str]]:
     """My messages since the last screen was built, the plan still waiting, and
     the conversation of both sides. A reply to a plan or a question only makes
@@ -265,6 +392,18 @@ def _open_request(session: Session, chat: Chat, before: Message | None = None) -
         elif not chatting and not m.error:
             talk.append(f"You: {m.text[-500:]}")  # what I found in the files comes first, the question last
     return asked, waiting, talk
+
+
+def _newest(session: Session, chat: Chat) -> Revision | None:
+    return session.scalar(select(Revision).where(Revision.chat_id == chat.id, Revision.is_alternative.is_(False)).order_by(Revision.created_at.desc(), Revision.id.desc()))
+
+
+def _said_before(session: Session, chat: Chat, now: Message | None) -> str:
+    """The last messages, so that "no, darker" or "the same for the other one"
+    makes sense. [now]: the message being answered."""
+    rows = session.scalars(select(Message).where(Message.chat_id == chat.id, Message.error == "").order_by(Message.created_at.desc(), Message.id.desc()).limit(9)).all()
+    lines = [f"{'User' if m.sender == 'user' else 'You'}: {m.text[:300]}" for m in reversed(rows) if m is not now and m.text.strip()][-8:]
+    return "Earlier in this chat (done already; only to understand what they mean now):\n" + "\n".join(lines) + "\n\n" if lines else ""
 
 
 def _say(session: Session, chat: Chat, text: str) -> Message:
@@ -334,7 +473,7 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
     and questions; anything else gets a reply (plan = null) asking for what is
     missing. Builds nothing; the owner approves through /generate-ui."""
     chat = _own_chat(session, user, body.chat_id)
-    if not body.files and intake.small_talk(body.prompt):
+    if not body.files and body.edit is None and intake.small_talk(body.prompt):
         reply = intake.small_talk_reply(body.prompt, _open_request(session, chat)[1] is not None)
         session.add(Message(chat_id=chat.id, sender="user", text=body.prompt))
         session.flush()
@@ -344,9 +483,8 @@ def plan(body: PlanIn, request: Request, user: User = Depends(current_user), ses
 
 
 def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
-    again = _failed_request(session, chat, body.prompt) if body.retry else None
-    if again and not body.files:  # the app doesn't keep files after a refresh
-        body.files = _stored_files(session, settings, again.id)
+    again = _sent_before(session, settings, user, chat, body, body.prompt)
+    running.show(kind="plan")
     asked, waiting, talk = _open_request(session, chat, again)
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
@@ -357,12 +495,21 @@ def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Sessi
     if waiting:
         text += "\n\nYour last plan, which they have not approved. If the latest message changes it, update it:\n" + plan_text(waiting)
         text += "\nYou asked: " + " / ".join(q["question"] for q in waiting.get("questions") or [])
-    if session.scalar(select(Revision.id).where(Revision.chat_id == chat.id)):
-        text += "\n\nThis chat already has a screen; the message may be a change to it."
+    files = _distinct([f for m in asked for f in _stored_files(session, settings, m.id)] + body.files)
+    page = None
+    if (newest := _newest(session, chat)) is not None:
+        page = FileIn(name=CURRENT, mime="text/html", text=newest.html)
+        files = [page, *files]
+    elif (page := _attached_page(files)) is not None:
+        files = [page if f.name == page.name and f.text else f for f in files]
+    if page:
+        text += (
+            f'\n\nThere is a screen already: "{page.name}" above. The message changes it or adds to it. Compare it with the documents. '
+            'In "screens", list only what is new or changes, and start each purpose with "New:" or "Change:".'
+        )
     if design := design_text(profile):
         text += f"\n\nThe screens must follow the reference \"{project_name}\":\n{design}"
     text = f"{text}\n\nTheir latest message: {body.prompt}" if asked else f"{text}\n\nRequest: {body.prompt}"
-    files = _distinct([f for m in asked for f in _stored_files(session, settings, m.id)] + body.files)
     messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": _content(text, files, provider)}]
 
     user_msg = again or Message(chat_id=chat.id, sender="user", text=body.prompt)
@@ -382,10 +529,10 @@ def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Sessi
     try:
         answer, usage = _call(request, settings, provider, messages, temp)
     except Exception as e:  # noqa: BLE001
-        session.add(Message(chat_id=chat.id, sender="ai", text=f"The model failed: {e}", error=str(e)[:2000]))
+        session.add(Message(chat_id=chat.id, sender="ai", text=_why(e), error=str(e)[:2000]))
         session.commit()
         limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=False, error=str(e), seconds=time.perf_counter() - start, chat_id=chat.id)
-        raise HTTPException(502, f"The model failed: {e}")
+        raise _error(e)
     seconds = time.perf_counter() - start
     data = extract_json(answer)
     if data and str(data.get("kind") or "ui").strip().lower() in ("unclear", "other"):
@@ -402,7 +549,14 @@ def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Sessi
         session.commit()
         limits.record(session, user, kind="plan", provider_id=provider.id, model=provider.model, success=False, error="No JSON plan", seconds=seconds, chat_id=chat.id, **_usage(usage))
         raise HTTPException(502, msg)
-    planned = {**clean_plan(data), "findings": [f.model_dump() for f in body.findings], "user_message_id": user_msg.id, "request_ids": [m.id for m in asked] + [user_msg.id]}
+    planned = clean_plan(data)
+    documents = [f.name for f in files if f.text and f.name != CURRENT]
+    if len(documents) > 1:  # say so when the model skipped one
+        said = {f["name"].lower() for f in planned["files"]}
+        planned["files"] += [{"name": n, "summary": "The AI didn't say anything about this file. Ask me about it before you start."} for n in documents if n.lower() not in said]
+    else:
+        planned["files"] = []
+    planned = {**planned, "findings": [f.model_dump() for f in body.findings] + _too_long(text, files, provider), "user_message_id": user_msg.id, "request_ids": [m.id for m in asked] + [user_msg.id]}
     ai = Message(chat_id=chat.id, sender="ai", text=planned["summary"], plan_json=planned)
     session.add(ai)
     chat.updated_at = utcnow()
@@ -414,42 +568,56 @@ def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Sessi
 @router.post("/generate-ui")
 def generate(body: GenerateIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     chat = _own_chat(session, user, body.chat_id)
-    if not body.plan_message_id and not body.files and intake.small_talk(body.prompt):
+    if not body.plan_message_id and not body.files and body.edit is None and intake.small_talk(body.prompt):
         session.add(Message(chat_id=chat.id, sender="user", text=body.prompt))
         session.flush()
         reply = intake.small_talk_reply(body.prompt)
         _say(session, chat, reply)
         return {"reply": reply, "revision": None}
-    with running.job(session, user, chat_id=chat.id, counted=True):
+    going_on = _plan_message(session, chat, body.plan_message_id).plan_json.get("counted", False) if body.plan_message_id else False
+    with running.job(session, user, chat_id=chat.id, counted=not going_on, limited=not going_on):
         return _generate(body, request, chat, user, session, settings)
+
+
+def _plan_message(session: Session, chat: Chat, message_id: str) -> Message:
+    m = session.get(Message, message_id)
+    if m is None or m.chat_id != chat.id or not m.plan_json:
+        raise HTTPException(404, "That plan wasn't found.")
+    return m
 
 
 def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
     provider = get_provider(session, body.provider_id, user)
     profile, project_name = _reference(session, chat)
     shown = body.prompt.strip() or (APPROVED if body.plan_message_id else "")
-    user_msg = _failed_request(session, chat, shown) if body.retry else None
+    running.show(kind="build")
+    user_msg = _sent_before(session, settings, user, chat, body, shown)
     again = user_msg is not None
-    if again and not body.files:  # the app doesn't keep files after a refresh
-        body.files = _stored_files(session, settings, user_msg.id)
     files, text, plan_msg = body.files, body.prompt, None
     if body.plan_message_id:
-        plan_msg = session.get(Message, body.plan_message_id)
-        if plan_msg is None or plan_msg.chat_id != chat.id or not plan_msg.plan_json:
-            raise HTTPException(404, "That plan wasn't found.")
+        plan_msg = _plan_message(session, chat, body.plan_message_id)
         if plan_msg.plan_json.get("status") == "approved":
             raise HTTPException(409, "This plan was already built.")
         agreed = {**plan_msg.plan_json, "answers": [a[:500] for a in body.answers]}
         ids = agreed.get("request_ids") or [agreed.get("user_message_id") or ""]
         originals = [m for m in (session.get(Message, i) for i in ids) if m is not None]
         files = _distinct([f for m in originals for f in _stored_files(session, settings, m.id)])
+        said = "\n\n".join(x for x in [*dict.fromkeys(m.text for m in originals), body.prompt] if x.strip())
         text = "\n\n".join(x for x in [*dict.fromkeys(m.text for m in originals), plan_text(agreed), body.prompt] if x.strip())
         plan_msg.plan_json = {**agreed, "status": "approved"}
 
-    previous = session.scalar(select(Revision).where(Revision.chat_id == chat.id).order_by(Revision.created_at.desc(), Revision.id.desc()))
-    if previous:
-        text = f"Current prototype (change it as asked, keep the rest):\n```html\n{previous.html}\n```\n\n{text}"
-    messages = [{"role": "system", "content": system_prompt(profile, project_name)}, {"role": "user", "content": _content(text, files, provider)}]
+    asked = text
+    page = None  # what is being changed
+    if (newest := _newest(session, chat)) is not None:
+        page = newest.html
+        if not plan_msg:
+            text = f"{_said_before(session, chat, user_msg)}Do this now: {text}"
+    elif (attached := _attached_page(files)) is not None:
+        page = attached.text
+        files = [f for f in files if f.name != attached.name or not f.text]
+    if page:
+        text = _with_page(page, text)
+    messages = [{"role": "system", "content": system_prompt(profile, project_name, change=page is not None)}, {"role": "user", "content": _content(text, files, provider)}]
 
     if not again:
         user_msg = Message(chat_id=chat.id, sender="user", text=shown)
@@ -460,26 +628,28 @@ def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, sessio
     session.commit()  # see plan(): never hold the database while the model works
 
     temp = float(((provider.settings_json or {}).get("temperature") or {}).get("html", 0.15))
+    if plan_msg and len(plan_msg.plan_json.get("screens") or []) > 1:
+        return _build_screens(request, chat, user, session, settings, provider, plan_msg, said, files, page, profile, project_name, temp)
     start = time.perf_counter()
     usage: dict = {}
     try:
-        answer, usage = _call(request, settings, provider, messages, temp)
-        if cut_off(answer):
-            raise CutOff(CUT_OFF)
+        answer, usage = _whole_answer(request, settings, provider, messages, temp)
+        html, note = _read_screen(page, answer)
+        if page is not None:
+            html, note, usage = _really_changed(page, asked, answer, html, note, usage, lambda more: _whole_answer(request, settings, provider, messages + more, temp))
     except Exception as e:  # noqa: BLE001 — shown to the user, recorded for admins
         seconds = time.perf_counter() - start
-        shown_error = str(e) if isinstance(e, CutOff) else f"The model failed: {e}"
+        shown_error = _why(e)
         if plan_msg:  # let them approve again
             plan_msg.plan_json = {**plan_msg.plan_json, "status": "waiting"}
         session.add(Message(chat_id=chat.id, sender="ai", text=shown_error, error=str(e)[:2000]))
         chat.updated_at = utcnow()
         session.commit()
         limits.record(session, user, kind="generate", provider_id=provider.id, model=provider.model, success=False, error=str(e), seconds=seconds, chat_id=chat.id, **_usage(usage))
-        raise HTTPException(502, shown_error)
+        raise _error(e)
     seconds = time.perf_counter() - start
 
-    html, note = extract_html(answer)
-    reply = note or ("Done." if html else answer[:2000])
+    reply = note or ("Done." if html else answer[:4000])
     msg = Message(chat_id=chat.id, sender="ai", text=reply, error="" if html or answer.strip() else "no html")
     revision = None
     if html:
@@ -495,6 +665,138 @@ def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, sessio
         seconds=seconds, chat_id=chat.id, **_usage(usage),
     )
     return {"reply": reply, "revision": revision_json(revision) if revision else None}
+
+
+def _why(e: Exception) -> str:
+    return str(e) if isinstance(e, (NoScreen, running.Stopped)) else f"The model failed: {e}"
+
+
+def _error(e: Exception, text: str = "") -> HTTPException:
+    return HTTPException(409 if isinstance(e, running.Stopped) else 502, text or _why(e))
+
+
+def _with_page(page: str, text: str) -> str:
+    return f"Current prototype (change it as asked, keep the rest):\n```html\n{page}\n```\n\n{text}"
+
+
+def _for_screen(files: list[FileIn], source: str) -> list[FileIn]:
+    """Only the files a screen comes from, so that its own rules get all the
+    room; everything when that isn't clear. Pictures that belong to no document stay."""
+    source = source.lower()
+
+    def named(name: str) -> bool:
+        name = name.lower()
+        stem = name.rsplit(".", 1)[0]
+        return name in source or re.search(rf"(?<!\w){re.escape(stem)}(?!\w)", source) is not None
+
+    documents = [f for f in files if f.text]
+    mine = [f for f in documents if named(f.name)] if source.strip() else []
+    if not mine:
+        return files
+    others = [f for f in documents if f not in mine]
+    return [f for f in files if f not in others and not (not f.text and any(f.name.startswith(o.name) for o in others))]
+
+
+def _build_screens(request, chat: Chat, user: User, session: Session, settings: Settings, provider, plan_msg: Message, said: str, files: list[FileIn], page: str | None, profile, project_name, temp: float) -> dict:
+    """Builds the plan's screens one by one into one page. Each finished screen is
+    saved at once; when one fails, the next try goes on from there."""
+    screens = plan_msg.plan_json["screens"]
+    names = [s["name"] for s in screens]
+    built = [i for i in plan_msg.plan_json.get("built") or [] if i < len(screens)]
+    start, usage, revision, error = time.perf_counter(), _usage({}), None, None
+    for i, s in enumerate(screens):
+        if i in built:
+            continue
+        running.show(kind="build", screens=[{"name": n, "state": "done" if k in built else "building" if k == i else "waiting"} for k, n in enumerate(names)])
+        text = f"{said}\n\n{one_screen(plan_msg.plan_json, i, built)}"
+        messages = [
+            {"role": "system", "content": system_prompt(profile, project_name, change=page is not None)},
+            {"role": "user", "content": _content(_with_page(page, text) if page is not None else text, _for_screen(files, s.get("from") or ""), provider)},
+        ]
+        try:
+            answer, used = _whole_answer(request, settings, provider, messages, temp)
+            usage = _add(usage, used)
+            html, note = _read_screen(page, answer)
+            if page is not None:
+                task = f"Add or change the screen {s['name']}: {s['purpose']}".replace("?", ".")
+                html, note, usage = _really_changed(page, task, answer, html, note, usage, lambda more, m=messages: _whole_answer(request, settings, provider, m + more, temp))
+            if not html:
+                raise NoScreen(f"The AI answered without a screen: {note[:600]}")
+        except Exception as e:  # noqa: BLE001 — shown to the user, recorded for admins
+            error = e
+            break
+        page, built = html, [*built, i]
+        fields = {"html": html, "note": f"{len(built)} of {len(screens)} screens: {', '.join(names[k] for k in built)}"[:255], "seconds": round(time.perf_counter() - start, 1)}
+        if revision is None:
+            revision = _add_revision(session, chat, user, model=provider.model, **fields)
+        else:
+            for k, v in fields.items():
+                setattr(revision, k, v)
+        plan_msg.plan_json = {**plan_msg.plan_json, "built": built, "revision": revision.label}
+        session.commit()
+
+    seconds = time.perf_counter() - start
+    event = {"provider_id": provider.id, "model": provider.model, "chat_id": chat.id}
+    if revision is not None:  # one build is one use, also when it takes several tries
+        kind = "screens" if plan_msg.plan_json.get("counted") else "generate"
+        plan_msg.plan_json = {**plan_msg.plan_json, "counted": True}
+        limits.record(session, user, kind=kind, success=True, seconds=seconds, **event, **usage)
+    if error is not None:
+        text = _why(error)
+        if built:
+            left = next(n for k, n in enumerate(names) if k not in built)
+            text = f"{text.rstrip('.')}. {len(built)} of {len(names)} screens are ready and saved. Resend goes on with {left}."
+        plan_msg.plan_json = {**plan_msg.plan_json, "status": "waiting"}
+        session.add(Message(chat_id=chat.id, sender="ai", text=text, error=str(error)[:2000]))
+        chat.updated_at = utcnow()
+        session.commit()
+        limits.record(session, user, kind="generate", success=False, error=str(error), seconds=seconds, **event)
+        raise _error(error, text)
+    reply = f"All {len(names)} screens are ready in one prototype: {', '.join(names)}. Click through them in the preview, and tell me what to change."
+    revision = revision or _newest(session, chat)  # all were ready, but a restart came before I could say so
+    session.add(Message(chat_id=chat.id, sender="ai", text=reply, revision_id=revision.label))
+    chat.updated_at = utcnow()
+    session.commit()
+    return {"reply": reply, "revision": revision_json(revision)}
+
+
+def _read_screen(page: str | None, answer: str) -> tuple[str | None, str]:
+    if page is not None and page_edits.has_blocks(answer):
+        return page_edits.apply(page, answer)[0], page_edits.note(answer)
+    return extract_html(answer)
+
+
+def _really_changed(page: str, asked: str, answer: str, html: str | None, note: str, usage: dict, ask) -> tuple[str | None, str, dict]:
+    """Checks that the page is different now. If not, or if a change found no
+    place, the model gets one more try. Never says "done" when nothing changed."""
+    missed = page_edits.apply(page, answer)[1]
+    unchanged = page_edits.same(html, page) if html is not None else page_edits.only_claims(asked, answer)
+    if missed:
+        why = "These SEARCH lines are not in the current prototype exactly once, so nothing was changed there:\n\n" + "\n\n".join(m[:1500] or "(empty)" for m in missed)
+        why += "\n\nSend only these changes again. Copy the SEARCH lines from the prototype letter by letter."
+    elif unchanged:
+        why = f"Nothing on the page changed. Make the change now and send the blocks. They asked: {asked[-3000:]}"
+    else:
+        return html, note, usage
+    try:
+        again, used = ask([{"role": "assistant", "content": answer}, {"role": "user", "content": why}])
+    except Exception:  # noqa: BLE001 — what did change is still worth having
+        if html is None or unchanged or page_edits.same(html, page):
+            raise
+    else:
+        usage = _add(usage, used)
+        second, said = _read_screen(html or page, again)
+        if second is not None:
+            missed = page_edits.apply(html or page, again)[1]
+            html, note = second, said or note
+        elif html is None:
+            note = said  # in words again: a reason or a question
+    if page_edits.same(html, page) if html is not None else page_edits.only_claims(asked, note):
+        raise NoScreen(NOT_CHANGED)
+    if html is not None and missed:
+        parts = "1 part of the change" if len(missed) == 1 else f"{len(missed)} parts of the change"
+        note = f"{note}\n\n{parts} found no clear place on the page and was left out. Look at the screen and ask again for what is missing.".strip()
+    return html, note, usage
 
 
 @router.post("/analyze-brd")

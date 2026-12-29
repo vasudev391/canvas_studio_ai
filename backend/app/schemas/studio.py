@@ -62,6 +62,7 @@ class GenerateIn(BaseModel):
     plan_message_id: str | None = None
     answers: list[str] = Field(default=[], max_length=20)
     retry: bool = False  # the same request again, after it failed
+    edit: str | None = None  # what their last message said: this one takes its place, and that of its answer
 
 
 class Finding(BaseModel):
@@ -79,6 +80,7 @@ class PlanIn(BaseModel):
     # Shown in the answer. The same text is already at the start of the file's text.
     findings: list[Finding] = Field(default=[], max_length=40)
     retry: bool = False  # the same request again, after it failed
+    edit: str | None = None  # what their last message said: this one takes its place, and that of its answer
 
 
 class ReadPartIn(BaseModel):

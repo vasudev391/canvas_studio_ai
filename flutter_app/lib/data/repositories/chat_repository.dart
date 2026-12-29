@@ -20,11 +20,14 @@ class ChatRepository {
   Future<void> save(Chat chat) => _source.saveChat(chat);
   Future<void> delete(String id) => _source.deleteChat(id);
 
-  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false}) =>
-      _source.generate(chat: chat, prompt: prompt, attachments: attachments, provider: provider, approval: approval, retry: retry);
+  Stream<GenerationEvent> generate({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, PlanApproval? approval, bool retry = false, String? edit}) =>
+      _source.generate(chat: chat, prompt: prompt, attachments: attachments, provider: provider, approval: approval, retry: retry, edit: edit);
 
-  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false}) =>
-      _source.plan(chat: chat, prompt: prompt, attachments: attachments, provider: provider, findings: findings, retry: retry);
+  Future<WorkProgress?> progress(String chatId, {int seen = 0}) => _source.progress(chatId, seen: seen);
+  Future<bool> stop(String chatId) => _source.stop(chatId);
+
+  Future<PlanReply> plan({required Chat chat, required String prompt, List<Attachment> attachments = const [], required LlmProvider provider, List<Finding> findings = const [], bool retry = false, String? edit}) =>
+      _source.plan(chat: chat, prompt: prompt, attachments: attachments, provider: provider, findings: findings, retry: retry, edit: edit);
 
   Future<List<String>?> pdfPages(Attachment pdf) => _source.pdfPages(pdf);
 
