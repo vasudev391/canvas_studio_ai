@@ -22,7 +22,7 @@ class AiModelsView extends ConsumerWidget {
       PageHeading(
         kicker: 'Settings · AI model',
         title: 'AI model providers',
-        description: 'Point the Studio at your own self-hosted model: the NJ Qwen server, Ollama, LM Studio, llama.cpp, or any on-prem server with an OpenAI-compatible API. A model you add is only for you, unless you’re an admin. The one in use makes your screens.',
+        description: 'Point the Studio at your own self-hosted model: the NJ Qwen server, Ollama, LM Studio, llama.cpp, or any on-prem server with an OpenAI-compatible API. Gemini, Claude and OpenAI work too when a super admin allows them. A model you add is only for you, unless you’re an admin. The one in use makes your screens.',
         actions: [
           StudioButton(label: 'Back to settings', icon: Icons.arrow_back, kind: BtnKind.ghost, onPressed: () => context.go(Routes.settings)),
           StudioButton(label: 'Add provider', icon: Icons.add, kind: BtnKind.primary, onPressed: () => context.go(Routes.aiModelEdit('new'))),
@@ -49,7 +49,7 @@ class AiModelsView extends ConsumerWidget {
       ),
       const SizedBox(height: 20),
       Text(
-        'API keys are sent to the Studio server once and never shown again. Only the server talks to the model; client data must not go to outside AI services.',
+        'API keys are sent to the Studio server once and never shown again. Only the server talks to the model. Don’t send client data to a model outside the company.',
         style: TextStyle(fontSize: 12, height: 1.5, color: c.text3),
       ),
     ]);
@@ -129,7 +129,7 @@ class _ProviderCardState extends ConsumerState<_ProviderCard> {
           const SizedBox(height: 8),
           Text('${p.kind.label} · ${p.model.isEmpty ? 'no model set' : p.model}', style: TextStyle(fontSize: 13, color: c.text2)),
           const SizedBox(height: 2),
-          Text(p.baseUrl, style: mono(context, size: 11, color: c.text3), overflow: TextOverflow.ellipsis),
+          if (!p.kind.isOutside) Text(p.baseUrl, style: mono(context, size: 11, color: c.text3), overflow: TextOverflow.ellipsis),
           const SizedBox(height: 10),
           Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             StatusText(statusText, statusColor),
@@ -137,7 +137,7 @@ class _ProviderCardState extends ConsumerState<_ProviderCard> {
             if (p.personal) Text('only you', style: mono(context, size: 11, color: c.text3)),
             if (!p.editable) Text('shared by your admin', style: mono(context, size: 11, color: c.text3)),
             if (p.vision) Text('vision', style: mono(context, size: 11, color: c.reference)),
-            if (offNetwork) StatusText('outside company network?', c.warning),
+            if (p.kind.isOutside) StatusText('outside the company', c.warning) else if (offNetwork) StatusText('outside company network?', c.warning),
           ]),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [

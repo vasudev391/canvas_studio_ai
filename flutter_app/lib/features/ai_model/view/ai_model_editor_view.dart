@@ -1,14 +1,20 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/di/providers.dart';
 import '../../../core/network/api_client.dart' show ApiException;
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../../data/sources/llm_probe.dart';
+import '../../../services/file_service.dart';
+import '../../../services/provider_import.dart';
+import '../../auth/view_model/session_view_model.dart';
 import '../view_model/ai_model_view_model.dart';
 import 'paste_provider_dialog.dart';
 
@@ -50,6 +56,8 @@ class _EditorState extends ConsumerState<_Editor> {
   late final modelsPath = TextEditingController(text: initial.modelsPath);
   late final authHeader = TextEditingController(text: initial.authHeader);
   late final authPrefix = TextEditingController(text: initial.authPrefix);
+  late final project = TextEditingController(text: initial.project);
+  late final location = TextEditingController(text: initial.location);
   late final List<(TextEditingController, TextEditingController)> headers = [
     for (final e in initial.extraHeaders.entries) (TextEditingController(text: e.key), TextEditingController(text: e.value)),
   ];
@@ -57,7 +65,7 @@ class _EditorState extends ConsumerState<_Editor> {
 
   @override
   void dispose() {
-    for (final c in [name, baseUrl, model, apiKey, chatPath, modelsPath, authHeader, authPrefix]) {
+    for (final c in [name, baseUrl, model, apiKey, chatPath, modelsPath, authHeader, authPrefix, project, location]) {
       c.dispose();
     }
     for (final (k, v) in headers) {
@@ -78,12 +86,14 @@ class _EditorState extends ConsumerState<_Editor> {
     if (c.text != v) c.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
   }
 
-  int pasted = 0; // the number fields start again with the pasted values
+  int pasted = 0; // the number fields start again with the pasted values, and with another server type
 
   Future<void> _paste() async {
-    final p = await showPasteProviderDialog(context, ref.read(llmEditorViewModelProvider(widget.providerId)).draft);
-    if (p == null || !mounted) return;
-    for (final (ctrl, v) in [(apiKey, p.apiKey ?? ''), (chatPath, p.chatPath), (modelsPath, p.modelsPath), (authHeader, p.authHeader), (authPrefix, p.authPrefix)]) {
+    final all = await showPasteProviderDialog(context, ref.read(llmEditorViewModelProvider(widget.providerId)).draft);
+    if (all == null || !mounted) return;
+    if (all.length > 1) return _addAll(all);
+    final p = all.single;
+    for (final (ctrl, v) in [(apiKey, p.apiKey ?? ''), (chatPath, p.chatPath), (modelsPath, p.modelsPath), (authHeader, p.authHeader), (authPrefix, p.authPrefix), (project, p.project), (location, p.location)]) {
       _sync(ctrl, v);
     }
     final old = [...headers];
@@ -102,7 +112,33 @@ class _EditorState extends ConsumerState<_Editor> {
     await vm.fill(p);
   }
 
+  Future<void> _addAll(List<LlmProvider> all) async {
+    String text;
+    try {
+      final n = (await ref.read(aiModelsViewModelProvider.notifier).saveAll([for (final p in all) p.copyWith(id: '')])).length;
+      text = 'Added $n models';
+    } on ApiException catch (e) {
+      text = e.message;
+    }
+    if (!mounted) return;
+    showStudioSnack(context, text);
+    context.go(Routes.aiModels);
+  }
+
+  String? fileError;
+
+  Future<void> _chooseFile() async {
+    final f = (await ref.read(fileServiceProvider).choose(kind: PickKind.json)).firstOrNull;
+    if (f == null) return;
+    final text = f.size > 100000 ? '' : utf8.decode(await f.read(), allowMalformed: true);
+    if (!mounted) return;
+    final ok = serviceAccount(text) != null;
+    setState(() => fileError = ok ? null : 'This isn’t a service account file. Google Cloud makes one under IAM → Service accounts → Keys → Add key → JSON.');
+    if (ok) vm.edit((p) => p.copyWith(apiKey: text));
+  }
+
   Future<void> _save({bool use = false}) async {
+    final names = ref.read(llmEditorViewModelProvider(widget.providerId)).draft.modelNames;
     final bool ok;
     try {
       ok = await vm.save(makeActive: use);
@@ -112,7 +148,7 @@ class _EditorState extends ConsumerState<_Editor> {
     }
     if (!mounted) return;
     if (ok) {
-      showStudioSnack(context, use ? 'Saved — this model is now in use' : 'Saved');
+      showStudioSnack(context, names.length > 1 ? 'Saved ${names.length} models${use ? ' — ${names.first} is now in use' : ''}' : use ? 'Saved — this model is now in use' : 'Saved');
       context.go(Routes.aiModels);
     } else {
       showStudioSnack(context, 'Fix the highlighted fields');
@@ -129,22 +165,48 @@ class _EditorState extends ConsumerState<_Editor> {
       _sync(name, n.name);
       _sync(baseUrl, n.baseUrl);
       _sync(model, n.model);
+      _sync(project, n.project);
+      _sync(location, n.location);
+      if (n.apiKey == null || n.apiKey!.isEmpty) _sync(apiKey, '');
     });
 
+    final outside = d.kind.outsideCompany; // null: a server of the company
+    final allowed = ref.watch(aiModelsViewModelProvider.select((s) => s.value?.outsideAllowed));
+
+    bool isGemini(LlmKind k) => k == LlmKind.gemini || k == LlmKind.geminiCloud; // one service, two ways in
+    final cloud = d.kind == LlmKind.geminiCloud;
+    final isAdmin = ref.watch(sessionViewModelProvider.select((s) => s.isAdmin));
+    final account = serviceAccount(d.apiKey ?? '');
+
+    bool chosen(LlmKind k) => d.kind == k || isGemini(d.kind) && isGemini(k);
+    Widget chips(Iterable<LlmKind> kinds) => Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final k in kinds)
+            ChoiceChip(
+              label: Text(k.label, style: TextStyle(fontSize: 12, color: chosen(k) ? c.text : c.text2)),
+              selected: chosen(k),
+              onSelected: (_) => isGemini(d.kind) && isGemini(k) ? null : vm.setKind(k),
+              showCheckmark: false,
+              selectedColor: c.accentTint,
+              backgroundColor: Colors.transparent,
+              side: BorderSide(color: chosen(k) ? c.accent : c.line),
+              shape: const StadiumBorder(),
+            ),
+        ]);
     final kindPicker = Panel(
       title: 'Server type',
-      child: Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final k in LlmKind.values)
-          ChoiceChip(
-            label: Text(k.label, style: TextStyle(fontSize: 12, color: d.kind == k ? c.text : c.text2)),
-            selected: d.kind == k,
-            onSelected: (_) => vm.setKind(k),
-            showCheckmark: false,
-            selectedColor: c.accentTint,
-            backgroundColor: Colors.transparent,
-            side: BorderSide(color: d.kind == k ? c.accent : c.line),
-            shape: const StadiumBorder(),
-          ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        chips(LlmKind.values.where((k) => !k.isOutside)),
+        if (allowed != null || outside != null) ...[
+          const SizedBox(height: 16),
+          const MonoLabel('Outside the company'),
+          const SizedBox(height: 8),
+          if (allowed == true || outside != null) chips(LlmKind.values.where((k) => k.isOutside && k != LlmKind.geminiCloud)),
+          if (allowed != true)
+            Padding(
+              padding: EdgeInsets.only(top: outside != null ? 8 : 0),
+              child: Text('Gemini, Claude and OpenAI are turned off. A super admin can allow them in Admin → Settings.', style: TextStyle(fontSize: 12, height: 1.4, color: c.text3)),
+            ),
+        ],
       ]),
     );
 
@@ -153,33 +215,83 @@ class _EditorState extends ConsumerState<_Editor> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         TextField(controller: name, onChanged: (v) => vm.edit((p) => p.copyWith(name: v)), decoration: InputDecoration(labelText: 'Display name', errorText: err['name'])),
         const SizedBox(height: 14),
-        TextField(
-          controller: baseUrl,
-          onChanged: (v) => vm.edit((p) => p.copyWith(baseUrl: v.trim())),
-          keyboardType: TextInputType.url,
-          style: mono(context, color: c.text),
-          decoration: InputDecoration(
-            labelText: 'Base URL',
-            hintText: 'http://10.0.0.5:8000/v1',
-            helperText: 'The OpenAI-compatible root, usually ending in /v1',
-            errorText: err['baseUrl'],
+        if (outside != null) ...[
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.warning_amber_rounded, size: 16, color: c.warning),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Your prompts, files and pictures are sent to $outside. E-mails, mobile, PAN and Aadhaar numbers in the text are hidden first; names, and anything in a picture, are not.', style: TextStyle(fontSize: 12, height: 1.4, color: c.warning))),
+          ]),
+          const SizedBox(height: 14),
+        ] else ...[
+          TextField(
+            controller: baseUrl,
+            onChanged: (v) => vm.edit((p) => p.copyWith(baseUrl: v.trim())),
+            keyboardType: TextInputType.url,
+            style: mono(context, color: c.text),
+            decoration: InputDecoration(
+              labelText: 'Base URL',
+              hintText: 'http://10.0.0.5:8000/v1',
+              helperText: 'The OpenAI-compatible root, usually ending in /v1',
+              errorText: err['baseUrl'],
+            ),
           ),
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 180),
-          child: looksSelfHosted(d.baseUrl)
-              ? const SizedBox(width: double.infinity)
-              : Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Icon(Icons.warning_amber_rounded, size: 16, color: c.warning),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text('This doesn’t look like this computer or the company network. Only on-premises models can be used, so an outside address is refused.', style: TextStyle(fontSize: 12, height: 1.4, color: c.warning))),
-                  ]),
-                ),
-        ),
-        const SizedBox(height: 14),
-        TextField(
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            child: looksSelfHosted(d.baseUrl)
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Icon(Icons.warning_amber_rounded, size: 16, color: c.warning),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('This doesn’t look like this computer or the company network. An outside address is refused.', style: TextStyle(fontSize: 12, height: 1.4, color: c.warning))),
+                    ]),
+                  ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        if (isGemini(d.kind)) ...[
+          const MonoLabel('Connect with'),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final (label, on, go) in [
+              ('API key', !cloud, () => vm.setKind(LlmKind.gemini)),
+              ('Google Cloud file', cloud && !d.googlePcSignIn, () { vm.setKind(LlmKind.geminiCloud); vm.edit((p) => p.googlePcSignIn ? p.copyWith(googlePcSignIn: false, apiKey: null) : p); }),
+              if (isAdmin || d.googlePcSignIn) ('This computer’s sign-in', cloud && d.googlePcSignIn, () { vm.setKind(LlmKind.geminiCloud); vm.edit((p) => p.copyWith(googlePcSignIn: true, apiKey: '')); }),
+            ])
+              ChoiceChip(
+                label: Text(label, style: TextStyle(fontSize: 12, color: on ? c.text : c.text2)),
+                selected: on,
+                onSelected: (_) => go(),
+                showCheckmark: false,
+                selectedColor: c.accentTint,
+                backgroundColor: Colors.transparent,
+                side: BorderSide(color: on ? c.accent : c.line),
+                shape: const StadiumBorder(),
+              ),
+          ]),
+          const SizedBox(height: 14),
+        ],
+        if (cloud) ...[
+          if (d.googlePcSignIn) ...[
+            Text('Once, on the computer that runs the Studio server:', style: TextStyle(fontSize: 12, height: 1.4, color: c.text3)),
+            const SizedBox(height: 4),
+            SelectableText('gcloud auth application-default login', style: mono(context, color: c.text)),
+            const SizedBox(height: 14),
+            TextField(controller: project, onChanged: (v) => vm.edit((p) => p.copyWith(project: v.trim())), style: mono(context, color: c.text), decoration: InputDecoration(labelText: 'Project ID', hintText: 'my-project-123456', errorText: err['project'])),
+          ] else ...[
+            Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              StudioButton(label: 'Choose file', icon: Icons.upload_file, onPressed: _chooseFile),
+              Text(
+                account != null ? '${account.email} · project ${account.project}' : d.hasApiKey ? 'A file is saved. Choose another to replace it.' : 'The service account file (JSON) of your Google Cloud project',
+                style: TextStyle(fontSize: 12, height: 1.4, color: account != null ? c.text : c.text3),
+              ),
+            ]),
+            if (fileError ?? err['apiKey'] case final why?) Padding(padding: const EdgeInsets.only(top: 6), child: Text(why, style: TextStyle(fontSize: 12, height: 1.4, color: c.accent))),
+          ],
+          const SizedBox(height: 14),
+          TextField(controller: location, onChanged: (v) => vm.edit((p) => p.copyWith(location: v.trim())), style: mono(context, color: c.text), decoration: const InputDecoration(labelText: 'Region', hintText: 'global', helperText: 'global, or a region such as asia-south1 (Mumbai)')),
+        ] else TextField(
           controller: apiKey,
           obscureText: !showKey,
           enableSuggestions: false,
@@ -188,7 +300,14 @@ class _EditorState extends ConsumerState<_Editor> {
           style: mono(context, color: c.text),
           decoration: InputDecoration(
             labelText: 'API key',
-            hintText: d.hasApiKey ? '•••••••• saved — type to replace' : (d.kind.needsKeyByDefault ? 'If your server needs one' : 'Usually not needed'),
+            errorText: err['apiKey'],
+            helperText: switch (d.kind) {
+              LlmKind.gemini => 'From Google AI Studio (aistudio.google.com)',
+              LlmKind.claude => 'From the Claude Console (platform.claude.com)',
+              LlmKind.openAiCloud => 'From the OpenAI Platform (platform.openai.com)',
+              _ => null,
+            },
+            hintText: d.hasApiKey ? '•••••••• saved — type to replace' : (outside != null ? 'A chat subscription is not enough; it needs a key' : d.kind.needsKeyByDefault ? 'If your server needs one' : 'Usually not needed'),
             suffixIcon: IconButton(
               tooltip: showKey ? 'Hide key' : 'Show key',
               icon: Icon(showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
@@ -196,7 +315,7 @@ class _EditorState extends ConsumerState<_Editor> {
             ),
           ),
         ),
-        if (d.hasApiKey && d.apiKey == null)
+        if (!cloud && d.hasApiKey && d.apiKey == null)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(onPressed: () => vm.edit((p) => p.copyWith(apiKey: '')), child: Text('Remove saved key', style: TextStyle(fontSize: 12, color: c.text3))),
@@ -204,17 +323,17 @@ class _EditorState extends ConsumerState<_Editor> {
         const SizedBox(height: 14),
         TextField(
           controller: model,
-          onChanged: (v) => vm.edit((p) => p.copyWith(model: v.trim())),
+          onChanged: (v) => vm.edit((p) => p.copyWith(model: v)),
           style: mono(context, color: c.text),
-          decoration: InputDecoration(labelText: 'Model name', hintText: 'e.g. Qwen/Qwen3.8-27B-Instruct', errorText: err['model']),
+          decoration: InputDecoration(labelText: 'Model name', helperMaxLines: 2, helperText: d.modelNames.length > 1 ? 'Saves ${d.modelNames.length} models with the same ${cloud ? 'sign-in' : 'key'}. The first one is tested.' : 'Several? Put a comma between them.', hintText: 'e.g. ${outside != null ? d.kind.suggestedModel : 'Qwen/Qwen3.8-27B-Instruct'}', errorText: err['model']),
         ),
         const SizedBox(height: 14),
         Row(children: [
           StudioButton(label: 'Test connection', icon: Icons.network_check, busy: st.testing, onPressed: vm.test),
           const SizedBox(width: 12),
-          if (!st.testing && st.test == null) Expanded(child: Text('Checks the address, the key, and that the model answers.', style: TextStyle(fontSize: 12, color: c.text3))),
+          if (!st.testing && st.test == null) Expanded(child: Text(cloud ? 'Signs in to Google Cloud and asks one short question.' : outside != null ? 'Checks the key, lists the models, and asks one short question.' : 'Checks the address, the key, and that the model answers.', style: TextStyle(fontSize: 12, color: c.text3))),
         ]),
-        AnimatedSwitcher(duration: const Duration(milliseconds: 200), child: st.test == null ? const SizedBox.shrink() : _TestResult(key: ValueKey(st.test!.at), result: st.test!, current: d.model, onPick: (m) => vm.edit((p) => p.copyWith(model: m)))),
+        AnimatedSwitcher(duration: const Duration(milliseconds: 200), child: st.test == null ? const SizedBox.shrink() : _TestResult(key: ValueKey(st.test!.at), result: st.test!, current: d.modelNames, onPick: (m) => vm.pick(m, st.test!.models))),
       ]),
     );
 
@@ -276,17 +395,19 @@ class _EditorState extends ConsumerState<_Editor> {
     final generation = Panel(
       title: 'Generation',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _Temp(label: 'Clarifying questions', value: d.tempQuestions, onChanged: (v) => vm.edit((p) => p.copyWith(tempQuestions: v))),
-        _Temp(label: 'HTML prototype', value: d.tempHtml, onChanged: (v) => vm.edit((p) => p.copyWith(tempHtml: v))),
-        _Temp(label: 'HTML → Flutter code', value: d.tempFlutter, onChanged: (v) => vm.edit((p) => p.copyWith(tempFlutter: v))),
-        Text('Lower = more predictable. Keep code generation low.', style: TextStyle(fontSize: 12, color: c.text3)),
-        const SizedBox(height: 16),
+        if (outside == null) ...[ // the outside ones refuse a temperature
+          _Temp(label: 'Clarifying questions', value: d.tempQuestions, onChanged: (v) => vm.edit((p) => p.copyWith(tempQuestions: v))),
+          _Temp(label: 'HTML prototype', value: d.tempHtml, onChanged: (v) => vm.edit((p) => p.copyWith(tempHtml: v))),
+          _Temp(label: 'HTML → Flutter code', value: d.tempFlutter, onChanged: (v) => vm.edit((p) => p.copyWith(tempFlutter: v))),
+          Text('Lower = more predictable. Keep code generation low.', style: TextStyle(fontSize: 12, color: c.text3)),
+          const SizedBox(height: 16),
+        ],
         Row(children: [
           Expanded(child: Text('Reasoning effort', style: TextStyle(color: c.text2))),
-          Segmented<ReasoningEffort>(values: ReasoningEffort.values, selected: d.reasoning, label: (r) => r.name[0].toUpperCase() + r.name.substring(1), onChanged: (r) => vm.edit((p) => p.copyWith(reasoning: r))),
+          Segmented<ReasoningEffort>(values: [for (final r in ReasoningEffort.values) if (outside == null || r != ReasoningEffort.off) r], selected: outside != null && d.reasoning == ReasoningEffort.off ? ReasoningEffort.low : d.reasoning, label: (r) => r.name[0].toUpperCase() + r.name.substring(1), onChanged: (r) => vm.edit((p) => p.copyWith(reasoning: r))),
         ]),
         const SizedBox(height: 16),
-        Wrap(key: ValueKey('numbers-$pasted'), spacing: 12, runSpacing: 14, children: [
+        Wrap(key: ValueKey('numbers-$pasted-${d.kind.name}'), spacing: 12, runSpacing: 14, children: [
           _NumField(label: 'Max output tokens', value: d.maxOutputTokens, error: err['maxOutputTokens'], onChanged: (v) => vm.edit((p) => p.copyWith(maxOutputTokens: v))),
           _NumField(label: 'Context window', value: d.contextWindow, error: err['contextWindow'], onChanged: (v) => vm.edit((p) => p.copyWith(contextWindow: v))),
           _NumField(label: 'Timeout (seconds)', value: d.timeoutSeconds, onChanged: (v) => vm.edit((p) => p.copyWith(timeoutSeconds: v))),
@@ -305,13 +426,14 @@ class _EditorState extends ConsumerState<_Editor> {
           title: const Text('Reads images (vision)'),
           subtitle: Text('Needed for Screenshot → UI', style: TextStyle(fontSize: 12, color: c.text3)),
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: d.jsonMode,
-          onChanged: (v) => vm.edit((p) => p.copyWith(jsonMode: v)),
-          title: const Text('JSON mode'),
-          subtitle: Text('Ask for structured answers (questions, screen lists)', style: TextStyle(fontSize: 12, color: c.text3)),
-        ),
+        if (outside == null)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: d.jsonMode,
+            onChanged: (v) => vm.edit((p) => p.copyWith(jsonMode: v)),
+            title: const Text('JSON mode'),
+            subtitle: Text('Ask for structured answers (questions, screen lists)', style: TextStyle(fontSize: 12, color: c.text3)),
+          ),
       ]),
     );
 
@@ -321,7 +443,7 @@ class _EditorState extends ConsumerState<_Editor> {
           PageHeading(
             kicker: 'Settings · AI model',
             title: d.isNew ? 'Add a model provider' : 'Edit ${d.name.isEmpty ? 'provider' : d.name}',
-            description: 'Works with any self-hosted server that speaks the OpenAI-compatible API.',
+            description: outside != null ? 'A model outside the company. The Studio server needs internet access to reach it.' : 'Works with any self-hosted server that speaks the OpenAI-compatible API.',
           ),
           const SizedBox(height: 14),
           Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -330,7 +452,7 @@ class _EditorState extends ConsumerState<_Editor> {
           ]),
           const SizedBox(height: 20),
           LayoutBuilder(builder: (context, box) {
-            final left = Column(children: [kindPicker, const SizedBox(height: 16), connection, const SizedBox(height: 16), advanced]);
+            final left = Column(children: [kindPicker, const SizedBox(height: 16), connection, if (outside == null) ...[const SizedBox(height: 16), advanced]]);
             final right = Column(children: [generation, const SizedBox(height: 16), capabilities]);
             if (box.maxWidth < 860) return Column(children: [left, const SizedBox(height: 16), right]);
             return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 11, child: left), const SizedBox(width: 20), Expanded(flex: 9, child: right)]);
@@ -357,7 +479,7 @@ class _EditorState extends ConsumerState<_Editor> {
 class _TestResult extends StatelessWidget {
   const _TestResult({super.key, required this.result, required this.current, required this.onPick});
   final LlmTestResult result;
-  final String current;
+  final List<String> current;
   final ValueChanged<String> onPick;
   @override
   Widget build(BuildContext context) {
@@ -375,18 +497,18 @@ class _TestResult extends StatelessWidget {
         ]),
         if (result.models.isNotEmpty) ...[
           const SizedBox(height: 10),
-          const MonoLabel('Models on this server · tap to use'),
+          const MonoLabel('Models on this server · tap the ones you want'),
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final m in result.models.take(20))
+            for (final m in result.models.take(40))
               ChoiceChip(
-                label: Text(m, style: mono(context, size: 11, color: m == current ? c.text : c.text2)),
-                selected: m == current,
+                label: Text(m, style: mono(context, size: 11, color: current.contains(m) ? c.text : c.text2)),
+                selected: current.contains(m),
                 onSelected: (_) => onPick(m),
                 showCheckmark: false,
                 selectedColor: c.accentTint,
                 backgroundColor: Colors.transparent,
-                side: BorderSide(color: m == current ? c.accent : c.line),
+                side: BorderSide(color: current.contains(m) ? c.accent : c.line),
               ),
           ]),
         ],

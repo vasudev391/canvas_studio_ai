@@ -9,16 +9,22 @@ from app.deps import client_ip, current_user, get_session, get_settings
 from app.models import LlmProviderRow, User, UserLimit
 from app.schemas.studio import IdIn, ProviderIn
 from app.serializers import provider_json
-from app.services import addresses, audit, running
+from app.services import addresses, audit, outside, running
 from app.services.secrets import encrypt
 
 router = APIRouter(prefix="/api/llm", tags=["ai models"])
 
 
 def _apply(p: LlmProviderRow, body: ProviderIn, settings: Settings) -> None:
+    moved = p.kind is not None and p.kind != body.kind and {p.kind, body.kind} & outside.SERVICES.keys()
     p.name, p.kind, p.base_url, p.model = body.name, body.kind, body.base_url, body.model
+    if moved:
+        p.api_key_encrypted = ""  # one service's key is not for another
     extra = {k: v for k, v in (body.model_extra or {}).items() if k not in ("id", "has_api_key", "last_test", "api_key", "editable", "personal", "source")}
     p.settings_json = {**(p.settings_json or {}), **extra}
+    if body.kind in outside.SERVICES:
+        p.base_url = outside.shown_url(body.kind)
+        p.settings_json = {k: v for k, v in p.settings_json.items() if k not in outside.OWN_WAY}
     if body.api_key is not None:  # empty string clears it
         p.api_key_encrypted = encrypt(body.api_key, settings.key_encryption_key or settings.jwt_secret)
 
@@ -57,14 +63,28 @@ def get_provider(session: Session, provider_id: str | None, user: User | None = 
         allowed = _allowed(session, user)
         if allowed and p.id not in allowed:
             raise HTTPException(403, "Your account can't use this AI model. Ask an admin.")
+    _only_if_allowed(session, p.kind)
     return p
 
 
+def _only_if_allowed(session: Session, kind: str) -> None:
+    if kind in outside.SERVICES and not outside.allowed(session):
+        raise HTTPException(403, outside.OFF)
+
+
 def _check(session: Session, user: User, body: ProviderIn) -> None:
-    """The server will call this address, so it must be on the company network, for admins too."""
+    """The server will call this address, so it must be on the company network, for
+    admins too. The outside services have fixed ones, and need an admin's yes."""
     if not _is_admin(user) and _allowed(session, user):
         raise HTTPException(403, "An admin chose which AI models your account can use, so you can't add your own.")
     extra = body.model_extra or {}
+    if body.kind in outside.SERVICES:
+        _only_if_allowed(session, body.kind)
+        if extra.get("google_sign_in") == "pc" and not _is_admin(user):
+            raise HTTPException(403, "Only an admin can use the Google Cloud sign-in of this computer. Use a service account file.")
+        if why := outside.problem(body.kind, body.api_key, extra):
+            raise HTTPException(422, why)
+        return
     if why := addresses.problem(body.base_url, *(str(extra.get(k) or "") for k in ("chat_path", "models_path")), must_exist=False):
         raise HTTPException(422, why)
 
@@ -76,7 +96,7 @@ def providers(user: User = Depends(current_user), session: Session = Depends(get
     if allowed and not _is_admin(user):
         rows = [p for p in rows if p.id in allowed]
     active = next((p.id for p in rows if p.id == user.llm_provider_id), None) or next((p.id for p in rows if p.is_active), None)
-    return {"providers": [provider_json(p, _editable(p, user)) for p in rows], "active_id": active}
+    return {"providers": [provider_json(p, _editable(p, user)) for p in rows], "active_id": active, "outside_allowed": outside.allowed(session)}
 
 
 @router.post("/providers")
@@ -85,6 +105,11 @@ def create(body: ProviderIn, request: Request, user: User = Depends(current_user
     _check(session, user, body)
     p = LlmProviderRow(created_by=user.id, owner_id=None if _is_admin(user) else user.id, settings_json={})
     _apply(p, body, settings)
+    if body.copy_key_from:
+        other = _mine_to_edit(session, user, body.copy_key_from)
+        if (other.kind, other.base_url) != (p.kind, p.base_url):
+            raise HTTPException(422, "The key of one server isn't used for another. Enter the key.")
+        p.api_key_encrypted = other.api_key_encrypted
     session.add(p)
     session.flush()
     _keep_one_active(session)
@@ -94,10 +119,12 @@ def create(body: ProviderIn, request: Request, user: User = Depends(current_user
 
 
 def _keep_one_active(session: Session) -> None:
-    """Without one in use, people who have no model of their own can't build."""
+    """Without one in use, people who have no model of their own can't build.
+    One outside the company is only ever used because somebody chose it."""
     shared = session.scalars(select(LlmProviderRow).where(LlmProviderRow.owner_id.is_(None)).order_by(LlmProviderRow.name)).all()
-    if shared and not any(p.is_active for p in shared):
-        shared[0].is_active = True
+    inside = [p for p in shared if p.kind not in outside.SERVICES]
+    if inside and not any(p.is_active for p in shared):
+        inside[0].is_active = True
 
 
 def _mine_to_edit(session: Session, user: User, pid: str) -> LlmProviderRow:
@@ -138,6 +165,7 @@ def set_active(body: IdIn, request: Request, user: User = Depends(current_user),
     p = session.get(LlmProviderRow, body.id)
     if not _visible(p, user):
         _404()
+    _only_if_allowed(session, p.kind)
     if _is_admin(user) and p.owner_id is None:
         session.execute(update(LlmProviderRow).values(is_active=False))
         p.is_active = True
@@ -157,10 +185,11 @@ def test(body: ProviderIn, request: Request, user: User = Depends(current_user),
     if saved is not None and not _visible(saved, user):
         _404()
     if saved is not None and not _editable(saved, user):
+        _only_if_allowed(session, saved.kind)
         p = saved  # as saved: a changed address would receive the shared key
     else:
         _check(session, user, body)
-        p = LlmProviderRow(owner_id=None if _is_admin(user) else user.id, settings_json=dict(saved.settings_json) if saved else {}, api_key_encrypted=saved.api_key_encrypted if saved else "")
+        p = LlmProviderRow(owner_id=None if _is_admin(user) else user.id, kind=saved.kind if saved else None, settings_json=dict(saved.settings_json) if saved else {}, api_key_encrypted=saved.api_key_encrypted if saved else "")
         _apply(p, body, settings)
     with running.job(session, user, limited=False):
         session.commit()  # the test can take a minute; don't hold the database meanwhile

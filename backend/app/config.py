@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # The AI model everyone starts with. When llm_api_url is set it is created
     # (or updated) on every start and made active; admins can add more.
     llm_display_name: str = "Qwen on NJ server"
-    llm_provider: str = "vllm"  # vllm | ollama | lmStudio | llamaCpp | openAiCompatible
+    llm_provider: str = "vllm"  # vllm | ollama | lmStudio | llamaCpp | openAiCompatible | gemini | claude | openAiCloud
     llm_api_url: str = ""
     llm_model: str = ""
     llm_api_key: str = ""

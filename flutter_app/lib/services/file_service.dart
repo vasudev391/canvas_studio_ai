@@ -8,7 +8,7 @@ import '../data/models/models.dart';
 import 'document_reader.dart';
 import 'file_drop.dart';
 
-enum PickKind { any, images, documents, zip }
+enum PickKind { any, images, documents, zip, json }
 
 /// Upload and download on every platform (file_picker): native dialogs on
 /// desktop and mobile, the browser's file chooser and downloads on the web.
@@ -23,8 +23,8 @@ class FileService {
   /// Opens the file chooser. Returns [] when cancelled; nothing is read yet.
   Future<List<DroppedFile>> choose({PickKind kind = PickKind.any}) async {
     final files = await FilePicker.pickFiles(
-      type: switch (kind) { PickKind.images => FileType.image, PickKind.documents || PickKind.zip => FileType.custom, PickKind.any => FileType.any },
-      allowedExtensions: switch (kind) { PickKind.documents => documentExtensions, PickKind.zip => const ['zip'], _ => null },
+      type: switch (kind) { PickKind.images => FileType.image, PickKind.documents || PickKind.zip || PickKind.json => FileType.custom, PickKind.any => FileType.any },
+      allowedExtensions: switch (kind) { PickKind.documents => documentExtensions, PickKind.zip => const ['zip'], PickKind.json => const ['json'], _ => null },
     );
     return [for (final f in files) DroppedFile(name: f.name, size: f.lengthSync() ?? 0, read: f.readAsBytes)];
   }

@@ -382,6 +382,16 @@ void main() {
       await expectLater(d.deleteLlmProvider(shared.id), throwsA(isA<ApiException>()));
     });
 
+    test('another model of the same server can use its key, one elsewhere can’t', () async {
+      final client = MockClient((_) async => http.Response('{}', 200));
+      final kv = MemoryStore();
+      final d = LocalStudioDataSource(llm: LlmClient(client), probe: LlmProbe(client), store: kv, accounts: LocalAdminStore(kv, seed: seed), envModel: const DevModel());
+      await d.accounts.signIn(email: 'catdeo@gmail.com', password: 'Test-User-Pass1!', asAdmin: false);
+      final keyed = await d.saveLlmProvider(qwen.copyWith(name: 'Keyed', apiKey: 'k'));
+      expect((await d.saveLlmProvider(qwen.copyWith(name: 'Second', apiKey: null, copyKeyFrom: keyed.id))).hasApiKey, isTrue);
+      expect((await d.saveLlmProvider(qwen.copyWith(name: 'Elsewhere', apiKey: null, baseUrl: 'http://10.0.0.9/v1', copyKeyFrom: keyed.id))).hasApiKey, isFalse);
+    });
+
     test('models saved before this stay available', () async {
       final client = MockClient((_) async => http.Response('{}', 200));
       final kv = MemoryStore();

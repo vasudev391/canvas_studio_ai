@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.db import utcnow
 from app.models import LlmProviderRow, UsagePlan, User
-from app.services import app_settings
+from app.services import app_settings, outside
 from app.services.recover import unfinished_answers
 from app.services.secrets import decrypt, encrypt
 from app.services.security import hash_password, normalize_email
@@ -62,13 +62,14 @@ def _env_model(session: Session, settings: Settings) -> None:
     """The model from the env file. What was changed or deleted in the app wins;
     the rest follows the file. Only a change of the file itself counts, so the
     values applied last time are remembered."""
-    if not settings.llm_api_url:
+    away = settings.llm_provider in outside.SERVICES
+    if not settings.llm_api_url and not (away and settings.llm_model):
         return
     secret = settings.key_encryption_key or settings.jwt_secret
     new = {
         "name": settings.llm_display_name or "Qwen on NJ server",
         "kind": settings.llm_provider or "vllm",
-        "base_url": settings.llm_api_url.rstrip("/"),
+        "base_url": outside.shown_url(settings.llm_provider) if away else settings.llm_api_url.rstrip("/"),
         "model": settings.llm_model,
         "key": _key_mark(settings.llm_api_key, secret),
         "vision": settings.llm_reads_images,
@@ -79,7 +80,7 @@ def _env_model(session: Session, settings: Settings) -> None:
     if p is None:
         if last == new:
             return  # deleted in the app
-        p = LlmProviderRow(name="", kind="", base_url="", model="", settings_json={"source": "env"}, is_active=not any(r.is_active for r in rows))
+        p = LlmProviderRow(name="", kind="", base_url="", model="", settings_json={"source": "env", **(outside.ROOMY if away else {})}, is_active=not away and not any(r.is_active for r in rows))
         session.add(p)
         follow = set(new)
     else:

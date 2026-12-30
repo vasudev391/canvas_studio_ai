@@ -58,10 +58,13 @@ def from_database(session, project: str | None) -> tuple[dict, tuple[str, dict] 
     from sqlalchemy import select
 
     from app.models import DesignProfileRow, LlmProviderRow, Project
+    from app.services import outside
 
     p = session.scalar(select(LlmProviderRow).where(LlmProviderRow.is_active.is_(True), LlmProviderRow.owner_id.is_(None)))
     if p is None:
         sys.exit("No shared AI model is active in the app. Choose one in Admin > AI models first.")
+    if p.kind in outside.SERVICES and not outside.allowed(session):
+        sys.exit(outside.OFF)
     model = {k: getattr(p, k) for k in ("name", "kind", "base_url", "model", "api_key_encrypted", "settings_json")}
     if not project:
         return model, None
@@ -80,6 +83,7 @@ def run(cases: list[Case], model: dict, out: Path, *, reference: tuple[str, dict
     from app.main import create_app
     from app.models import LlmProviderRow, UsagePlan
     from app.seed import run as seed
+    from app.services import app_settings
 
     folder = out / f"{datetime.now():%Y%m%d-%H%M%S-%f}"
     folder.mkdir(parents=True, mode=0o700)
@@ -98,6 +102,7 @@ def run(cases: list[Case], model: dict, out: Path, *, reference: tuple[str, dict
             plan = s.query(UsagePlan).filter_by(is_default=True).one()
             plan.daily_generations = plan.monthly_generations = 100000
             s.add(LlmProviderRow(**model, is_active=True))
+            app_settings.put(s, "outside_models", True, None)  # from_database checked it in the real app
             s.commit()
         app = create_app(settings=settings, engine=engine)
         with TestClient(app) as client:

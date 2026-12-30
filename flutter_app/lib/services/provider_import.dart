@@ -13,11 +13,28 @@ List<LlmProvider> readProviders(String text, LlmProvider base) {
   final clean = text.trim().replaceFirst(RegExp(r'^```\w*\s*\n'), '').replaceFirst(RegExp(r'\n?```$'), '').trim();
   if (clean.isEmpty) throw const FormatException('Paste the settings here first.');
   final found = <LlmProvider>[];
-  _walk(_parse(clean), const {}, '', base, found);
+  final parsed = _parse(clean);
+  if (serviceAccount(clean) != null) {
+    if (base.kind != LlmKind.geminiCloud) base = LlmProvider.blank(LlmKind.geminiCloud).copyWith(id: base.id);
+    return [base.copyWith(apiKey: clean, googlePcSignIn: false, lastTest: null)];
+  }
+  _walk(parsed, const {}, '', base, found);
   if (found.isEmpty) {
     throw const FormatException('I found no AI model in this text. It needs at least an address and a model name, for example:\nbase_url: http://10.0.0.5:8000/v1\nmodel: qwen');
   }
   return found;
+}
+
+/// Whose service account file of Google Cloud this is; null when it isn't one.
+({String email, String project})? serviceAccount(String text) {
+  try {
+    return switch (jsonDecode(text)) {
+      {'type': 'service_account', 'client_email': final String email, 'project_id': final String project, 'private_key': final String _} => (email: email, project: project),
+      _ => null,
+    };
+  } on FormatException {
+    return null;
+  }
 }
 
 Object? _parse(String text) {
@@ -40,7 +57,7 @@ const _names = <String, List<String>>{
   'kind': ['kind', 'provider', 'type', 'servertype', 'llmprovider'],
   'url': ['baseurl', 'apibase', 'apiurl', 'url', 'endpoint', 'apibaseurl', 'host', 'address', 'llmapiurl', 'openaiapibase', 'openaibaseurl'],
   'model': ['model', 'modelid', 'llmmodel', 'servedmodelname', 'modelname'],
-  'key': ['apikey', 'key', 'token', 'apitoken', 'llmapikey', 'openaiapikey'],
+  'key': ['apikey', 'key', 'token', 'apitoken', 'llmapikey', 'openaiapikey', 'geminiapikey', 'googleapikey', 'anthropicapikey', 'claudeapikey'],
   'context': ['contextwindow', 'contextlength', 'contextsize', 'numctx', 'maxmodellen', 'maxinputtokens', 'context'],
   'output': ['maxoutputtokens', 'maxtokens', 'maxcompletiontokens', 'numpredict', 'output'],
   'timeout': ['timeoutseconds', 'timeout', 'requesttimeout'],
@@ -53,6 +70,8 @@ const _names = <String, List<String>>{
   'modelsPath': ['modelspath'],
   'authHeader': ['authheader'],
   'authPrefix': ['authprefix'],
+  'project': ['project', 'projectid', 'vertexproject', 'googlecloudproject'],
+  'location': ['location', 'region', 'vertexlocation', 'googlecloudlocation'],
   'headers': ['extraheaders', 'headers', 'customheaders', 'defaultheaders'],
 };
 
@@ -115,12 +134,37 @@ bool _walk(Object? node, Map<String, Object?> above, String id, LlmProvider base
     }
   }
   if (any) return true;
-  if (all['url'] == null || (all['model'] ?? '').toString().trim().isEmpty) return false;
+  if (all['url'] == null && _service(all) == null || (all['model'] ?? '').toString().trim().isEmpty) return false;
   found.add(_provider(all, base));
   return true;
 }
 
+/// Gemini, Claude or OpenAI itself: by its address, or by its name when there
+/// is none. With another address it is a server of the company.
+LlmKind? _service(Map<String, Object?> j) {
+  final host = Uri.tryParse(j['url']?.toString().trim() ?? '')?.host ?? '';
+  for (final k in LlmKind.values.where((k) => k.isOutside)) {
+    if (host == Uri.parse(k.defaultBaseUrl).host) return k;
+    if (k == LlmKind.geminiCloud && host.endsWith('-aiplatform.googleapis.com')) return k; // one region's
+  }
+  if (j['url'] != null) return null;
+  return switch (_norm(j['kind'] ?? '')) {
+    'gemini' || 'google' || 'googlegemini' => LlmKind.gemini,
+    'geminicloud' || 'vertex' || 'vertexai' || 'googlecloud' || 'googlevertex' => LlmKind.geminiCloud,
+    'claude' || 'anthropic' || 'anthropicclaude' => LlmKind.claude,
+    'openai' || 'codex' || 'openaicloud' => LlmKind.openAiCloud,
+    _ => null,
+  };
+}
+
 LlmProvider _provider(Map<String, Object?> j, LlmProvider base) {
+  final service = _service(j);
+  if (service != null) {
+    if (base.kind != service) base = LlmProvider.blank(service).copyWith(id: base.id);
+    j = {...j, 'url': service.defaultBaseUrl};
+  } else if (base.kind.isOutside) {
+    base = LlmProvider.blank(LlmKind.openAiCompatible).copyWith(id: base.id);
+  }
   String? text(String f) => j[f]?.toString().trim();
   int? number(String f) => switch (j[f]) { final num n => n.toInt(), final String s => int.tryParse(s.trim()), _ => null };
   bool? yes(String f) => switch (j[f]) { final bool b => b, final String s => s.toLowerCase() == 'true' || s.toLowerCase() == 'yes', _ => null };
@@ -131,7 +175,7 @@ LlmProvider _provider(Map<String, Object?> j, LlmProvider base) {
   if ((Uri.tryParse(url)?.path ?? 'x').isEmpty) url = '$url/v1';
 
   final kindText = _norm(j['kind'] ?? '');
-  final kind = switch (kindText) {
+  final kind = service ?? switch (kindText) {
     'vllm' || 'hostedvllm' => LlmKind.vllm,
     'ollama' => LlmKind.ollama,
     'lmstudio' => LlmKind.lmStudio,
@@ -141,6 +185,8 @@ LlmProvider _provider(Map<String, Object?> j, LlmProvider base) {
   };
   final key = text('key');
   final reference = key == null || key.isEmpty || key.contains(RegExp(r'^\$|\{\{|^\{|^os\.environ|^<')); // names a key kept elsewhere
+  final file = reference ? null : serviceAccount(key);
+  final pc = kind == LlmKind.geminiCloud && file == null && (text('project') ?? '').isNotEmpty;
   final t = j['temperature'];
   double? temp(String f) => double.tryParse('${t is Map ? t[f] : t}'.trim());
   final output = number('output');
@@ -154,7 +200,10 @@ LlmProvider _provider(Map<String, Object?> j, LlmProvider base) {
     kind: kind,
     baseUrl: url,
     model: text('model'),
-    apiKey: reference ? null : key,
+    apiKey: pc ? '' : reference ? null : key,
+    googlePcSignIn: kind == LlmKind.geminiCloud ? pc : null,
+    project: text('project'),
+    location: text('location'),
     contextWindow: context,
     maxOutputTokens: output ?? (context != null && context < base.maxOutputTokens ? context ~/ 2 : null),
     timeoutSeconds: seconds,

@@ -525,6 +525,11 @@ class LocalStudioDataSource implements StudioDataSource {
       final keys = await _keys();
       p.apiKey!.isEmpty ? keys.remove(id) : keys[id] = p.apiKey!;
       await _prefs.setString(_kKeys, jsonEncode(keys));
+    } else if (p.copyKeyFrom != null) {
+      final from = list.where((j) => j['id'] == p.copyKeyFrom && j['base_url'] == p.baseUrl).firstOrNull;
+      await _checkMayEdit(from);
+      final keys = await _keys();
+      if (keys[from?['id']] case final String k) await _prefs.setString(_kKeys, jsonEncode({...keys, id: k}));
     }
     final saved = p.copyWith(id: id, apiKey: null, hasApiKey: (await _keys()).containsKey(id));
     final me = await accounts.currentUser();

@@ -69,6 +69,7 @@ class _ModelPickerChipState extends ConsumerState<ModelPickerChip> {
           for (final p in s.providers)
             PopupMenuItem(
               value: 'use:${p.id}',
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: p.kind.isOutside ? 6 : 0), // three lines
               child: Row(children: [
                 Icon(p.id == s.activeId ? Icons.radio_button_checked : Icons.radio_button_off, size: 16, color: p.id == s.activeId ? c.accent : c.lineStrong),
                 const SizedBox(width: 10),
@@ -76,6 +77,7 @@ class _ModelPickerChipState extends ConsumerState<ModelPickerChip> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text(p.name, overflow: TextOverflow.ellipsis),
                     Text('${p.model.isEmpty ? 'no model set' : p.model}${p.personal ? ' · only you' : ''}', overflow: TextOverflow.ellipsis, style: mono(context, size: 11, color: c.text3)),
+                    if (p.kind.isOutside) Text('outside the company', overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: c.warning)),
                   ]),
                 ),
               ]),
@@ -96,11 +98,11 @@ class _ModelPickerChipState extends ConsumerState<ModelPickerChip> {
         ],
         const PopupMenuDivider(),
         if (active != null) ...[
-          const PopupMenuItem(value: 'test', child: Row(children: [Icon(Icons.network_check, size: 16), SizedBox(width: 10), Text('Test connection')])),
-          if (active.editable) const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.tune, size: 16), SizedBox(width: 10), Text('Configure this model…')])),
+          const PopupMenuItem(value: 'test', child: Row(children: [Icon(Icons.network_check, size: 16), SizedBox(width: 10), Flexible(child: Text('Test connection', overflow: TextOverflow.ellipsis))])),
+          if (active.editable) const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.tune, size: 16), SizedBox(width: 10), Flexible(child: Text('Configure this model…', overflow: TextOverflow.ellipsis))])),
         ],
-        const PopupMenuItem(value: 'add', child: Row(children: [Icon(Icons.add, size: 16), SizedBox(width: 10), Text('Add a model server…')])),
-        const PopupMenuItem(value: 'manage', child: Row(children: [Icon(Icons.list, size: 16), SizedBox(width: 10), Text('Manage all models')])),
+        const PopupMenuItem(value: 'add', child: Row(children: [Icon(Icons.add, size: 16), SizedBox(width: 10), Flexible(child: Text('Add a model server…', overflow: TextOverflow.ellipsis))])),
+        const PopupMenuItem(value: 'manage', child: Row(children: [Icon(Icons.list, size: 16), SizedBox(width: 10), Flexible(child: Text('Manage all models', overflow: TextOverflow.ellipsis))])),
       ],
       child: Container(
         height: 30,

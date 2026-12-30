@@ -40,3 +40,4 @@ class SettingsIn(BaseModel):
     signup_open: bool | None = None
     allowed_domains: list[str] | None = None
     retention_days: int | None = Field(default=None, ge=7, le=3650)
+    outside_models: bool | None = None  # Gemini, Claude, OpenAI

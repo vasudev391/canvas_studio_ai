@@ -122,6 +122,7 @@ class ProviderIn(BaseModel):
     base_url: str = Field(max_length=500)
     model: str = Field(default="", max_length=200)
     api_key: str | None = None
+    copy_key_from: str | None = None  # another model of the same server, whose key this one uses too
     model_config = {"extra": "allow"}  # temperature, paths, headers… kept in settings_json
 
 

@@ -20,9 +20,28 @@ class AiModelsViewModel extends AsyncNotifier<LlmSettings> {
     return saved;
   }
 
+  /// Saves one after another; with [makeActive] the first is used from now on.
+  /// Throws a [PartlySaved] when one can't be saved after others were.
+  Future<List<LlmProvider>> saveAll(List<LlmProvider> all, {bool makeActive = false}) async {
+    final saved = <LlmProvider>[];
+    try {
+      for (final p in all) {
+        saved.add(await save(p));
+      }
+    } on ApiException catch (e) {
+      if (saved.isEmpty) rethrow;
+      throw PartlySaved(saved, 'Added ${saved.length} of ${all.length} models. ${e.message}');
+    }
+    if (makeActive && saved.isNotEmpty) {
+      await ref.read(llmRepositoryProvider).setActive(saved.first.id);
+      if (ref.mounted) state = AsyncData(await ref.read(llmRepositoryProvider).settings());
+    }
+    return saved;
+  }
+
   Future<void> setActive(String id) async {
     final s = state.value;
-    if (s != null) state = AsyncData(LlmSettings(providers: s.providers, activeId: id)); // instant feedback
+    if (s != null) state = AsyncData(s.copyWith(activeId: id)); // instant feedback
     await ref.read(llmRepositoryProvider).setActive(id);
   }
 
@@ -36,10 +55,15 @@ class AiModelsViewModel extends AsyncNotifier<LlmSettings> {
     final r = await _tested(ref, p);
     final s = state.value;
     if (ref.mounted && s != null) {
-      state = AsyncData(LlmSettings(activeId: s.activeId, providers: [for (final x in s.providers) x.id == p.id ? x.copyWith(lastTest: r) : x]));
+      state = AsyncData(s.copyWith(providers: [for (final x in s.providers) x.id == p.id ? x.copyWith(lastTest: r) : x]));
     }
     return r;
   }
+}
+
+class PartlySaved extends ApiException {
+  const PartlySaved(this.saved, super.message);
+  final List<LlmProvider> saved;
 }
 
 final aiModelsViewModelProvider = AsyncNotifierProvider<AiModelsViewModel, LlmSettings>(AiModelsViewModel.new);
@@ -58,6 +82,9 @@ Future<LlmTestResult> _tested(Ref ref, LlmProvider p) async {
 
 // ------------------------------------------------------------------ Editor
 
+/// What is missing in a model's settings: field → message.
+Map<String, String> llmProblems(LlmProvider p) => LlmEditorState(draft: p).errors;
+
 class LlmEditorState {
   const LlmEditorState({required this.draft, this.testing = false, this.saving = false, this.test, this.showErrors = false});
   final LlmProvider draft;
@@ -74,7 +101,13 @@ class LlmEditorState {
     if (u == null || !(u.scheme == 'http' || u.scheme == 'https') || u.host.isEmpty || draft.baseUrl.contains('[')) {
       e['baseUrl'] = 'Enter the full address, e.g. http://10.0.0.5:8000/v1';
     }
-    if (draft.model.trim().isEmpty) e['model'] = 'Enter the model name, or test the connection and pick one';
+    final cloud = draft.kind == LlmKind.geminiCloud;
+    if (cloud && draft.googlePcSignIn) {
+      if (draft.project.trim().isEmpty) e['project'] = 'Enter the Google Cloud project ID';
+    } else if (draft.kind.isOutside && (draft.apiKey?.trim() ?? (draft.hasApiKey ? 'saved' : '')).isEmpty) {
+      e['apiKey'] = cloud ? 'Choose the service account file' : 'Enter the API key';
+    }
+    if (draft.modelNames.isEmpty) e['model'] = 'Enter the model name, or test the connection and pick one';
     if (draft.maxOutputTokens <= 0) e['maxOutputTokens'] = 'Must be more than 0';
     if (draft.contextWindow < draft.maxOutputTokens) e['contextWindow'] = 'Must be at least the max output tokens';
     return e;
@@ -110,8 +143,17 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
   }
 
   /// Switching type fills that server's usual address (unless you typed one).
+  /// To or from an outside service everything starts again: a company key and
+  /// address must not go there, nor its key to one of ours.
   void setKind(LlmKind k) {
     final d = state.draft;
+    if (k == d.kind) return;
+    if (k.isOutside || d.kind.isOutside) {
+      final fresh = LlmProvider.blank(k);
+      final ownName = LlmKind.values.every((x) => LlmProvider.blank(x).name != d.name);
+      state = state.copyWith(draft: fresh.copyWith(id: d.id, name: ownName ? d.name : null), test: null);
+      return;
+    }
     final typed = LlmKind.values.every((x) => x.defaultBaseUrl != d.baseUrl);
     state = state.copyWith(
       draft: d.copyWith(
@@ -124,9 +166,31 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
     );
   }
 
+  /// Takes a model from the server's list, or leaves it out again.
+  void pick(String m, List<String> served) => edit((p) {
+        final now = p.modelNames;
+        final next = now.contains(m) ? [for (final x in now) if (x != m) x] : [if (now.any(served.contains)) ...now, m];
+        return p.copyWith(model: next.join(', '));
+      });
+
+  /// Each model in the form with its own name; they share everything else.
+  List<LlmProvider> _models(LlmProvider d) {
+    final names = d.modelNames;
+    if (names.length == 1) return [d.copyWith(model: names.single)];
+    final usual = LlmKind.values.any((k) => LlmProvider.blank(k).name == d.name);
+    String named(String m) => usual ? m : '${d.name.trim()} · $m';
+    return [
+      for (final (i, m) in names.indexed)
+        if (i == 0 && !d.isNew)
+          d.copyWith(model: m)
+        else
+          d.copyWith(id: '', name: named(m), model: m, copyKeyFrom: d.apiKey == null && !d.isNew ? d.id : null, lastTest: i == 0 ? d.lastTest : null),
+    ];
+  }
+
   Future<void> test() async {
     state = state.copyWith(testing: true, test: null);
-    final r = await _tested(ref, state.draft);
+    final r = await _tested(ref, state.draft.copyWith(model: state.draft.modelNames.firstOrNull ?? ''));
     if (ref.mounted) state = state.copyWith(testing: false, test: r);
   }
 
@@ -138,9 +202,15 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
     }
     state = state.copyWith(saving: true);
     try {
-      final saved = await ref.read(aiModelsViewModelProvider.notifier).save(state.draft.copyWith(lastTest: state.test), makeActive: makeActive);
-      if (ref.mounted) state = state.copyWith(saving: false, draft: saved);
+      final saved = await ref.read(aiModelsViewModelProvider.notifier).saveAll(_models(state.draft.copyWith(lastTest: state.test)), makeActive: makeActive);
+      if (ref.mounted) state = state.copyWith(saving: false, draft: saved.first);
       return true;
+    } on PartlySaved catch (e) {
+      // What is left stays in the form, as new models.
+      final d = state.draft;
+      final left = d.modelNames.skip(e.saved.length).join(', ');
+      if (ref.mounted) state = state.copyWith(saving: false, draft: d.copyWith(id: '', model: left, copyKeyFrom: d.apiKey == null && !d.isNew ? d.id : null));
+      rethrow;
     } catch (_) {
       if (ref.mounted) state = state.copyWith(saving: false);
       rethrow;

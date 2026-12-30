@@ -2,7 +2,7 @@ from sqlalchemy.orm import Session
 
 from app.models import AppSetting
 
-DEFAULTS: dict = {"signup_open": True, "allowed_domains": [], "retention_days": 180}
+DEFAULTS: dict = {"signup_open": True, "allowed_domains": [], "retention_days": 180, "outside_models": False}
 
 
 def get_all(session: Session) -> dict:

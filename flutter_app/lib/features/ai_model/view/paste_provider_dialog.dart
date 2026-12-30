@@ -4,9 +4,11 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
 import '../../../services/provider_import.dart';
+import '../view_model/ai_model_view_model.dart';
 
-/// Reads pasted JSON or YAML into [base]. null = cancelled.
-Future<LlmProvider?> showPasteProviderDialog(BuildContext context, LlmProvider base) => showDialog<LlmProvider>(context: context, builder: (_) => _PasteDialog(base));
+/// Reads pasted JSON or YAML into [base]: one model for the form, or all of
+/// them to add. null = cancelled.
+Future<List<LlmProvider>?> showPasteProviderDialog(BuildContext context, LlmProvider base) => showDialog<List<LlmProvider>>(context: context, builder: (_) => _PasteDialog(base));
 
 class _PasteDialog extends StatefulWidget {
   const _PasteDialog(this.base);
@@ -29,7 +31,7 @@ class _PasteDialogState extends State<_PasteDialog> {
   void _read() {
     try {
       final found = readProviders(text.text, widget.base);
-      if (found.length == 1) return Navigator.pop(context, found.single);
+      if (found.length == 1) return Navigator.pop(context, found);
       setState(() {
         error = null;
         choices = found;
@@ -40,6 +42,13 @@ class _PasteDialogState extends State<_PasteDialog> {
         choices = const [];
       });
     }
+  }
+
+  void _all() {
+    for (final p in choices) {
+      if (llmProblems(p).values.firstOrNull case final why?) return setState(() => error = '${p.name}: $why');
+    }
+    Navigator.pop(context, choices);
   }
 
   @override
@@ -72,7 +81,7 @@ class _PasteDialogState extends State<_PasteDialog> {
             if (error != null) ...[const SizedBox(height: 12), Text(error!, style: TextStyle(fontSize: 13, height: 1.4, color: c.warning))],
             if (choices.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Text('There are ${choices.length} models in this text. Choose one:', style: const TextStyle(fontWeight: FontWeight.w500)),
+              Text('There are ${choices.length} models in this text. Add all of them, or choose one for the form:', style: const TextStyle(fontWeight: FontWeight.w500)),
               for (final p in choices)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -80,7 +89,7 @@ class _PasteDialogState extends State<_PasteDialog> {
                   leading: Icon(Icons.memory, size: 18, color: c.text2),
                   title: Text(p.name),
                   subtitle: Text('${p.model} · ${p.baseUrl}', overflow: TextOverflow.ellipsis),
-                  onTap: () => Navigator.pop(context, p),
+                  onTap: () => Navigator.pop(context, [p]),
                 ),
             ],
           ]),
@@ -88,7 +97,8 @@ class _PasteDialogState extends State<_PasteDialog> {
       ),
       actions: [
         StudioButton(label: 'Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(context)),
-        StudioButton(label: 'Fill and test', kind: BtnKind.primary, onPressed: _read),
+        StudioButton(label: 'Fill and test', kind: choices.isEmpty ? BtnKind.primary : BtnKind.ghost, onPressed: _read),
+        if (choices.isNotEmpty) StudioButton(label: 'Add all ${choices.length}', kind: BtnKind.primary, onPressed: _all),
       ],
     );
   }

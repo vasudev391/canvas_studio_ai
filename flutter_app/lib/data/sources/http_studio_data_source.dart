@@ -214,7 +214,7 @@ class HttpStudioDataSource implements StudioDataSource {
   @override
   Future<LlmSettings> llmSettings() async {
     final body = await _api.get('/api/llm/providers') as Map<String, dynamic>;
-    return LlmSettings(providers: [for (final j in _list(body, 'providers')) LlmProvider.fromJson(j)], activeId: body['active_id']?.toString());
+    return LlmSettings(providers: [for (final j in _list(body, 'providers')) LlmProvider.fromJson(j)], activeId: body['active_id']?.toString(), outsideAllowed: body['outside_allowed'] as bool?);
   }
 
   @override

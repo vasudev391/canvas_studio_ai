@@ -124,6 +124,7 @@ class HttpAdminDataSource implements AdminDataSource {
     if (s.signupOpen != before.signupOpen || s.allowedDomains.join(',') != before.allowedDomains.join(',') || s.retentionDays != before.retentionDays) {
       await _api.put('/api/admin/settings', body: {'signup_open': s.signupOpen, 'allowed_domains': s.allowedDomains, 'retention_days': s.retentionDays});
     }
+    if (s.outsideModels != before.outsideModels) await _api.put('/api/admin/settings', body: {'outside_models': s.outsideModels});
     return settings();
   }
 }

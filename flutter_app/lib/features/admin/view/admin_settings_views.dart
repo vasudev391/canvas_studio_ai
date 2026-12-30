@@ -7,6 +7,7 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/models.dart';
+import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../view_model/admin_view_model.dart';
 import 'admin_widgets.dart';
@@ -138,6 +139,7 @@ class _SettingsForm extends ConsumerStatefulWidget {
 
 class _SettingsFormState extends ConsumerState<_SettingsForm> {
   late bool _open = widget.s.signupOpen;
+  late bool _outside = widget.s.outsideModels;
   late final _domains = TextEditingController(text: widget.s.allowedDomains.join(', '));
   late final _days = TextEditingController(text: '${widget.s.retentionDays}');
 
@@ -152,7 +154,29 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
     final days = int.tryParse(_days.text);
     if (days == null || days < 7) return showStudioSnack(context, 'Keep data at least 7 days.');
     final domains = [for (final d in _domains.text.split(RegExp(r'[,\s]+'))) if (d.trim().isNotEmpty) d.trim().toLowerCase().replaceFirst('@', '')];
-    await runAction(context, () => ref.read(adminActionsProvider).saveSettings(widget.s.copyWith(signupOpen: _open, allowedDomains: domains, retentionDays: days)), done: 'Settings saved.');
+    await runAction(context, () => ref.read(adminActionsProvider).saveSettings(widget.s.copyWith(signupOpen: _open, allowedDomains: domains, retentionDays: days, outsideModels: _outside)), done: 'Settings saved.');
+    if (mounted && _outside != widget.s.outsideModels) ref.invalidate(aiModelsViewModelProvider); // offered, or not any more
+  }
+
+  Future<void> _allowOutside(bool on) async {
+    if (on) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Allow AI models outside the company?'),
+          content: const SizedBox(
+            width: 440,
+            child: Text('Prompts, documents and screenshots will leave the company network for whoever uses Gemini, Claude or OpenAI. E-mails, mobile, PAN and Aadhaar numbers in the text are hidden first; names, and anything in a picture, are not.\n\nCheck that your company allows this.'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Allow')),
+          ],
+        ),
+      );
+      if (yes != true || !mounted) return;
+    }
+    setState(() => _outside = on);
   }
 
   @override
@@ -176,6 +200,19 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
         ]),
       ),
       const SizedBox(height: 14),
+      if (!demo) ...[
+        Panel(
+          title: 'AI models outside the company',
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _outside,
+            onChanged: _allowOutside,
+            title: const Text('Allow Gemini, Claude and OpenAI'),
+            subtitle: Text('Off: only models on the company network. On: people can also add these with an API key, and what they send will leave the company network.', style: TextStyle(color: c.text3, fontSize: 12)),
+          ),
+        ),
+        const SizedBox(height: 14),
+      ],
       Panel(
         title: 'Data',
         child: SizedBox(

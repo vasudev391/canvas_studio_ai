@@ -2,6 +2,17 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 30 December 2026, Gemini, Claude and OpenAI
+
+- **Gemini, Claude and OpenAI (Codex) can be used**, beside the models on the company network. They are off until a super admin turns on **Allow Gemini, Claude and OpenAI** in Admin → Settings, which is written to the audit log. Turning it off stops them at once, also the ones already added.
+- **Gemini can be connected in three ways** (Connect with, in its form): an **API key** from Google AI Studio; the **service account file** of Google Cloud, for companies that buy Gemini there, with the region you choose; or **this computer's sign-in** (`gcloud auth application-default login` on the PC that runs the server), which only an admin can use. The file is stored encrypted and never shown again.
+- **Several models at once.** Tap the ones you want in the list after Test connection, or type their names with commas between them: they are saved with the same key. Settings pasted as JSON or YAML with several models have **Add all**.
+- **In the settings file too:** `LLM_PROVIDER=gemini` (or claude, openAiCloud) with LLM_MODEL and LLM_API_KEY, without an address. A super admin must still allow it, and somebody must choose it.
+- **Only a key is needed.** Choose the service in Settings → AI model → Add provider, or paste JSON or YAML such as `provider: gemini`. The address is fixed, so the key goes only to that service. An API key is needed; a chat subscription isn't enough.
+- **As many models as you like**, for example two Qwens, two Geminis and a Claude. Everyone picks theirs from the menu in the chat, also in the middle of one; until then they get the one an admin chose. Models outside the company are marked, and none is used until someone chooses it.
+- **What leaves the company:** prompts, files and pictures sent to these models. E-mails, mobile, PAN and Aadhaar numbers in the text are hidden first; names, and anything in a picture, are not.
+- The first start after this update installs one new Python package, so that PC needs the internet once.
+
 ## 30 December 2026, design kit, design check, office access, daily backup
 
 - **Design kit.** Add the folder or .zip made with docs/nj_design_kit_prompt.md under Projects, alone or inside a Flutter project. A kit that isn't finished works with what is there. Each screen gets the rules, the exact values and only the widget, pattern and screen examples it needs, so it also fits small models. The project page shows what the kit holds and which parts have no example. The kit's rules and HTML examples are saved on the Studio server.

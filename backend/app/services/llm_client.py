@@ -1,4 +1,5 @@
-"""Calls the self-hosted model (OpenAI-compatible: vLLM, Ollama, LM Studio, llama.cpp).
+"""Calls the self-hosted model (OpenAI-compatible: vLLM, Ollama, LM Studio, llama.cpp),
+or one of the services in outside.py when an admin allowed them.
 
 `complete` is the default; tests and other setups can put any callable with the
 same signature on `app.state.llm`.
@@ -12,15 +13,18 @@ import time
 import httpx
 
 from app.models import LlmProviderRow
-from app.services import addresses, page_edits
+from app.services import addresses, outside, page_edits
 from app.services.secrets import decrypt
+
+
+def _key(p: LlmProviderRow, key_secret: str) -> str:
+    return decrypt(p.api_key_encrypted, key_secret) if p.api_key_encrypted else ""
 
 
 def _headers(p: LlmProviderRow, key_secret: str) -> dict[str, str]:
     s = p.settings_json or {}
     headers = dict(s.get("extra_headers") or {})
-    key = decrypt(p.api_key_encrypted, key_secret) if p.api_key_encrypted else ""
-    if key:
+    if key := _key(p, key_secret):
         headers[s.get("auth_header") or "Authorization"] = f"{s.get('auth_prefix', 'Bearer ')}{key}"
     return headers
 
@@ -86,6 +90,10 @@ def _ollama_body(provider: LlmProviderRow, messages: list[dict], temperature: fl
 def complete(provider: LlmProviderRow, messages: list[dict], temperature: float, *, key_secret: str = "") -> tuple[str, dict]:
     """Returns (answer text, usage dict). Raises on any failure with a readable message."""
     s = provider.settings_json or {}
+    if provider.kind in outside.SERVICES:
+        with _turn(outside.SERVICES[provider.kind].url, provider):
+            text, usage = outside.complete(provider, messages, _key(provider, key_secret))
+        return strip_thinking(text), usage
     body = {
         "model": provider.model,
         "messages": messages,
@@ -128,24 +136,29 @@ def probe(provider: LlmProviderRow, *, key_secret: str = "") -> dict:
     s = provider.settings_json or {}
     url = provider.base_url.rstrip("/") + (s.get("models_path") or "/models")
     result = {"ok": False, "models": [], "model_found": False}
+    away = provider.kind in outside.SERVICES
     try:
-        _check_address(provider, url)
+        if away:
+            result["models"] = outside.models(provider, _key(provider, key_secret))
+        else:
+            _check_address(provider, url)
     except RuntimeError as e:
         return {**result, "message": str(e)}
-    try:
-        r = httpx.get(url, headers=_headers(provider, key_secret), timeout=15)
-    except httpx.HTTPError as e:
-        return {**result, "message": f"Couldn't reach {url}: {e or type(e).__name__}"}
-    if r.status_code in (401, 403):
-        return {**result, "message": f"The server is there, but it refused the API key ({r.status_code})."}
-    try:  # a gateway may have no model list; the question below still tells
-        result["models"] = [m.get("id", "") for m in r.json().get("data") or []] if r.status_code == 200 else []
-    except (ValueError, AttributeError):
-        pass
+    if not away:
+        try:
+            r = httpx.get(url, headers=_headers(provider, key_secret), timeout=15)
+        except httpx.HTTPError as e:
+            return {**result, "message": f"Couldn't reach {url}: {e or type(e).__name__}"}
+        if r.status_code in (401, 403):
+            return {**result, "message": f"The server is there, but it refused the API key ({r.status_code})."}
+        try:  # a gateway may have no model list; the question below still tells
+            result["models"] = [m.get("id", "") for m in r.json().get("data") or []] if r.status_code == 200 else []
+        except (ValueError, AttributeError):
+            pass
     listed = provider.model in result["models"]
     short = LlmProviderRow(
         owner_id=provider.owner_id, name=provider.name, kind=provider.kind, base_url=provider.base_url, model=provider.model, api_key_encrypted=provider.api_key_encrypted,
-        settings_json={**s, "max_output_tokens": 16, "timeout_seconds": 60},
+        settings_json={**s, "max_output_tokens": 1024 if away else 16, "timeout_seconds": 60},  # outside ones think before they answer
     )
     start = time.perf_counter()
     try:

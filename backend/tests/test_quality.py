@@ -80,3 +80,17 @@ def test_the_model_and_project_come_from_the_real_database_without_changing_it(c
     assert q.from_database(session, None)[1] is None
     with pytest.raises(SystemExit, match="NJ kit"):  # says which there are
         q.from_database(session, "other")
+
+
+def test_an_outside_model_is_tested_only_when_the_app_allows_it(client, session, admin_token, tmp_path):
+    from app.models import AppSetting, LlmProviderRow
+
+    session.add(LlmProviderRow(name="Gemini", kind="gemini", base_url="", model="gemini-4-carbon", settings_json={}, is_active=True))
+    session.commit()
+    with pytest.raises(SystemExit, match="turned off"):
+        q.from_database(session, None)
+    session.merge(AppSetting(key="outside_models", value_json=True))
+    session.commit()
+    model, _ = q.from_database(session, None)
+    result = q.run([CASE], model, tmp_path, llm=SeqLlm([PLAN, page("Mobile OTP Resend")]), say=lambda *_: None)
+    assert (result["passed"], result["of"]) == (6, 6)

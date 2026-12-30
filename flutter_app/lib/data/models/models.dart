@@ -806,7 +806,10 @@ class GenerationEvent {
 
 /// Which kind of server hosts the model. All speak the OpenAI-compatible
 /// API (`/v1/chat/completions`, `/v1/models`); the kind only sets defaults.
-enum LlmKind { vllm, ollama, lmStudio, llamaCpp, openAiCompatible }
+///
+/// The last three are not servers of ours but services outside the company.
+/// They have a fixed address, and work only when a super admin allows them.
+enum LlmKind { vllm, ollama, lmStudio, llamaCpp, openAiCompatible, gemini, geminiCloud, claude, openAiCloud }
 
 extension LlmKindX on LlmKind {
   String get label => switch (this) {
@@ -815,6 +818,10 @@ extension LlmKindX on LlmKind {
         LlmKind.lmStudio => 'LM Studio',
         LlmKind.llamaCpp => 'llama.cpp server',
         LlmKind.openAiCompatible => 'Custom on-prem server',
+        LlmKind.gemini => 'Google Gemini',
+        LlmKind.geminiCloud => 'Gemini on Google Cloud',
+        LlmKind.claude => 'Anthropic Claude',
+        LlmKind.openAiCloud => 'OpenAI (Codex)',
       };
   String get defaultBaseUrl => switch (this) {
         LlmKind.vllm => 'http://[server-ip]:8000/v1',
@@ -822,8 +829,26 @@ extension LlmKindX on LlmKind {
         LlmKind.lmStudio => 'http://localhost:1234/v1',
         LlmKind.llamaCpp => 'http://localhost:8080/v1',
         LlmKind.openAiCompatible => 'http://',
+        LlmKind.gemini => 'https://generativelanguage.googleapis.com/v1beta/openai',
+        LlmKind.geminiCloud => 'https://aiplatform.googleapis.com',
+        LlmKind.claude => 'https://api.anthropic.com',
+        LlmKind.openAiCloud => 'https://api.openai.com/v1',
       };
-  bool get needsKeyByDefault => this == LlmKind.vllm || this == LlmKind.openAiCompatible;
+  bool get needsKeyByDefault => this == LlmKind.vllm || this == LlmKind.openAiCompatible || isOutside;
+
+  /// Who gets the prompts and files; null for a server of the company.
+  String? get outsideCompany => switch (this) { LlmKind.gemini || LlmKind.geminiCloud => 'Google', LlmKind.claude => 'Anthropic', LlmKind.openAiCloud => 'OpenAI', _ => null };
+  bool get isOutside => outsideCompany != null;
+
+  /// The model to begin with; empty = only you know its name.
+  String get suggestedModel => switch (this) {
+        LlmKind.ollama => 'qwen3:8b',
+        LlmKind.gemini => 'gemini-4-carbon',
+        LlmKind.geminiCloud => 'gemini-3.8-flash',
+        LlmKind.claude => 'claude-opus-5-6',
+        LlmKind.openAiCloud => 'gpt-6.2-sol',
+        _ => '',
+      };
 }
 
 enum ReasoningEffort { off, low, medium, high }
@@ -857,6 +882,10 @@ class LlmProvider {
     this.lastTest,
     this.editable = true,
     this.personal = false,
+    this.googlePcSignIn = false,
+    this.project = '',
+    this.location = 'global',
+    this.copyKeyFrom,
   });
 
   final bool editable; // false: shared, looked after by an admin
@@ -885,6 +914,14 @@ class LlmProvider {
   final bool vision; // needed for Screenshot → UI
   final bool jsonMode;
   final LlmTestResult? lastTest;
+  // Gemini on Google Cloud. Its [apiKey] is the text of a service account file, unless:
+  final bool googlePcSignIn; // the sign-in of the computer that runs the server is used
+  final String project; // then the project has to be named
+  final String location;
+  final String? copyKeyFrom; // the saved model whose key a new one uses too
+
+  /// The names in [model]: several, separated by commas, are several models.
+  List<String> get modelNames => {for (final m in model.split(',')) if (m.trim().isNotEmpty) m.trim()}.toList();
 
   bool get isNew => id.isEmpty;
 
@@ -893,8 +930,11 @@ class LlmProvider {
         name: kind == LlmKind.vllm ? 'Qwen on NJ server' : kind.label,
         kind: kind,
         baseUrl: kind.defaultBaseUrl,
-        model: kind == LlmKind.ollama ? 'qwen3:8b' : '',
-        contextWindow: kind == LlmKind.ollama ? 16384 : 32768, // Ollama really reserves it; more won't fit a small GPU
+        model: kind.suggestedModel,
+        // Ollama really reserves it; more won't fit a small GPU. The outside ones can take more, but it costs more too.
+        contextWindow: kind.isOutside ? 200000 : kind == LlmKind.ollama ? 16384 : 32768,
+        maxOutputTokens: kind.isOutside ? 32000 : 8192, // their thinking counts too
+        timeoutSeconds: kind.isOutside ? 900 : 180,
         vision: true, // most current Qwen models read images; turn off if yours can't
       );
 
@@ -923,6 +963,10 @@ class LlmProvider {
     bool? jsonMode,
     Object? lastTest = _keep,
     bool? editable,
+    bool? googlePcSignIn,
+    String? project,
+    String? location,
+    String? copyKeyFrom,
   }) =>
       LlmProvider(
         id: id ?? this.id,
@@ -950,6 +994,10 @@ class LlmProvider {
         lastTest: lastTest == _keep ? this.lastTest : lastTest as LlmTestResult?,
         editable: editable ?? this.editable,
         personal: personal,
+        googlePcSignIn: googlePcSignIn ?? this.googlePcSignIn,
+        project: project ?? this.project,
+        location: location ?? this.location,
+        copyKeyFrom: copyKeyFrom ?? this.copyKeyFrom,
       );
   static const _keep = Object();
 
@@ -964,6 +1012,8 @@ class LlmProvider {
         'base_url': baseUrl,
         'model': model,
         if (apiKey != null) 'api_key': apiKey,
+        if (!includeId && copyKeyFrom != null) 'copy_key_from': copyKeyFrom,
+        if (kind == LlmKind.geminiCloud) ...{'google_sign_in': googlePcSignIn ? 'pc' : 'file', 'project': project, 'location': location},
         'temperature': {'questions': tempQuestions, 'html': tempHtml, 'flutter': tempFlutter},
         'max_output_tokens': maxOutputTokens,
         'context_window': contextWindow,
@@ -1005,6 +1055,9 @@ class LlmProvider {
       jsonMode: j['json_mode'] as bool? ?? true,
       editable: j['editable'] as bool? ?? true,
       personal: j['personal'] as bool? ?? false,
+      googlePcSignIn: j['google_sign_in'] == 'pc',
+      project: j['project'] as String? ?? '',
+      location: j['location'] as String? ?? 'global',
       lastTest: j['last_test'] is Map ? LlmTestResult.fromJson(j['last_test'] as Map<String, dynamic>) : null,
     );
   }
@@ -1032,9 +1085,13 @@ class LlmTestResult {
 }
 
 class LlmSettings {
-  const LlmSettings({required this.providers, this.activeId});
+  const LlmSettings({required this.providers, this.activeId, this.outsideAllowed});
   final List<LlmProvider> providers;
   final String? activeId;
+
+  /// May Gemini, Claude and OpenAI be used? null: not possible, as there is no server.
+  final bool? outsideAllowed;
+  LlmSettings copyWith({List<LlmProvider>? providers, String? activeId}) => LlmSettings(providers: providers ?? this.providers, activeId: activeId ?? this.activeId, outsideAllowed: outsideAllowed);
   LlmProvider? get active => providers.where((p) => p.id == activeId).firstOrNull;
 }
 
