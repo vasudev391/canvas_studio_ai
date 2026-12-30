@@ -9,6 +9,7 @@ import '../../../core/widgets/html_preview.dart';
 import '../../../data/models/models.dart';
 import '../../workspace/view_model/workspace_view_model.dart';
 import '../view_model/collab_view_models.dart';
+import 'approval_button.dart';
 import 'comments_panel.dart';
 
 /// Chats colleagues shared with me.
@@ -224,6 +225,7 @@ class _Header extends ConsumerWidget {
               ),
             ),
           const SizedBox(width: 12),
+          if (shown != null) ...[ApprovalButton(chatId: chat.id, revision: shown!.id, canApprove: shared.canComment), const SizedBox(width: 12)],
           if (shared.permission == SharePermission.owner)
             StudioButton(label: 'Open in my chats', dense: true, onPressed: () => context.go(Routes.chat(chat.id)))
           else

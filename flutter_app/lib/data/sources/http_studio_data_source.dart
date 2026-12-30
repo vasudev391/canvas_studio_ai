@@ -114,6 +114,12 @@ class HttpStudioDataSource implements StudioDataSource {
   }
 
   @override
+  Future<({String id, String reply})> checkRequirements(String chatId, LlmProvider provider) async {
+    final j = await _api.post('/api/chats/$chatId/check-requirements', body: {'provider_id': provider.id}, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
+    return (id: j['message_id'].toString(), reply: j['reply'] as String? ?? '');
+  }
+
+  @override
   Future<Chat> createChat({required String title, String? projectId, String? styleId, required InputKind input}) async => Chat.fromJson(
       await _api.post('/api/chats', body: {'title': title, 'project_id': projectId, if (styleId != null) 'style_id': styleId, 'input': input.name}) as Map<String, dynamic>);
 

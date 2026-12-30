@@ -2,6 +2,16 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 31 December 2026, requirement check, tap to change, views, approval, PDF
+
+- **Check requirements.** On the newest answer of a chat with a document, the AI compares the screens with your files and lists what is done, what is missing and which screens aren't made yet. **Add it** asks for a missing one, **Add all** for every one. "Done" needs words that are really on the screen, and a point that isn't in your files is left out. The AI can still be wrong. It doesn't count as a generation; long files are read in up to 12 parts.
+- **Tap a part to change it.** Press the pointer button above the preview, tap a button or text, and write the change. Only that part is named to the AI. Esc stops it.
+- **Empty, error and loading views.** The View menu above the preview asks the AI to make them, and then switches between them.
+- **Approve a version.** You, or a colleague who can comment, press **Approve REV B**. Everyone with the chat sees who approved which version and when. A new version has to be approved again. It is kept in the audit log.
+- **PDF of all screens.** Download → All screens · PDF opens the browser's print window, with each screen on a page of its own. Choose "Save as PDF" there.
+- The buttons above the preview use a second row when the window is narrow, so none is hidden.
+- The database has not changed, so the version before this one still opens it.
+
 ## 30 December 2026, Gemini, Claude and OpenAI
 
 - **Gemini, Claude and OpenAI (Codex) can be used**, beside the models on the company network. They are off until a super admin turns on **Allow Gemini, Claude and OpenAI** in Admin → Settings, which is written to the audit log. Turning it off stops them at once, also the ones already added.

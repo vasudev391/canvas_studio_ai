@@ -16,9 +16,9 @@ from app.db import utcnow
 from app.deps import current_user, get_session, get_settings
 from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, Revision, Style, User
 from app.routers.llm import get_provider
-from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, RestoreIn, WidgetPatch
+from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CheckIn, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, RestoreIn, WidgetPatch
 from app.serializers import chat_json, chats_json, project_json, revision_json
-from app.services import design_check, design_kit, git_source, intake, limits, page_edits, running
+from app.services import design_check, design_kit, git_source, intake, limits, page_edits, running, srs_check
 from app.services.llm_client import CUT_OFF, NO_ANSWER, NOT_CHANGED, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, NoScreen, as_list, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, one_screen, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
@@ -130,6 +130,71 @@ def fix_design(chat_id: str, user: User = Depends(current_user), session: Sessio
         msg = Message(chat_id=chat.id, sender="ai", text=reply)
         revision = _add_revision(session, chat, user, msg, note=f"{values} from {name}"[:255], html=html, model="Design check", seconds=0.0)
         return {"reply": reply, "revision": revision_json(revision)}
+
+
+@router.post("/chats/{chat_id}/check-requirements")
+def check_requirements(chat_id: str, body: CheckIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
+    """Compares the newest screens with the files of this chat. Changes no screen
+    and doesn't count as a generation."""
+    chat = _own_chat(session, user, chat_id)
+    with running.job(session, user, chat_id=chat.id, limited=False):
+        return _check_requirements(body, request, chat, user, session, settings)
+
+
+def _check_requirements(body: CheckIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
+    page = _newest(session, chat)
+    if page is None:
+        raise HTTPException(409, "There is no screen to check yet.")
+    sent = session.scalars(select(AttachmentRow).join(Message, Message.id == AttachmentRow.message_id).where(Message.chat_id == chat.id).order_by(AttachmentRow.created_at, AttachmentRow.id)).all()
+    # The newest of each name. An HTML page is what was changed, not what was asked for.
+    files = {a.file_name: text for a in sent if (text := srs_check.own_text(a.text_excerpt or "").strip()) and not a.file_name.lower().endswith((".html", ".htm"))}
+    if not files:
+        raise HTTPException(409, "This chat has no document to check against. Attach your SRS in a message first.")
+    provider = get_provider(session, body.provider_id, user)
+    room = doc_chars(provider)
+    html = srs_check.page_for_model(page.html, room * 2 // 3)
+    shown, made, label = srs_check.shown(page.html), srs_check.screens(page.html), page.label
+    waiting = [(name, part) for name, text in files.items() for part in srs_check.parts(text, max(3000, room - len(html)))]
+    running.show(kind="check")
+    session.commit()  # see plan()
+
+    found, left_out, failed, cut, usage, error = [], 0, [], False, _usage({}), None
+    start = time.perf_counter()
+    for name, part in waiting[: srs_check.MAX_PARTS]:
+        messages = [{"role": "system", "content": srs_check.SYSTEM}, {"role": "user", "content": f"The prototype:\n```html\n{html}\n```\n\nThe document {name}:\n{part}"}]
+        try:
+            answer, used = _call(request, settings, provider, messages, 0.1)
+        except running.Stopped as e:
+            raise _error(e)
+        except Exception as e:  # noqa: BLE001 — the other files are still worth checking
+            error = e
+            failed.append(name)
+            continue
+        usage = _add(usage, used)
+        items, unfinished = srs_check.read(answer)
+        if unfinished and not items:
+            failed.append(name)
+            continue
+        cut = cut or unfinished
+        good, wrong = srs_check.judge(items, part, shown, made)
+        found += [(name, i) for i in good]
+        left_out += wrong
+    event = {"kind": "check", "provider_id": provider.id, "model": provider.model, "chat_id": chat.id, "seconds": time.perf_counter() - start}
+    if not found:
+        why = _why(error) if error else "The AI didn't send a list of requirements" + (" from your files" if left_out else "") + ". Try again, or choose another model."
+        limits.record(session, user, success=False, error=why, **event, **usage)
+        raise HTTPException(502, why)
+    notes = []
+    if cut:
+        notes.append("The AI's list was cut off, so there may be more requirements.")
+    if failed:
+        notes.append(f"I couldn't check {', '.join(dict.fromkeys(failed))}. Check again to try once more.")
+    if len(waiting) > srs_check.MAX_PARTS:
+        notes.append(f"Your files are long: I checked the first {srs_check.MAX_PARTS} of {len(waiting)} parts.")
+    reply = srs_check.report(label, found, left_out, notes, several=len(files) > 1)
+    msg = _say(session, chat, reply)
+    limits.record(session, user, success=True, **event, **usage)
+    return {"message_id": msg.id, "reply": reply}
 
 
 @router.get("/chats/{chat_id}/progress")

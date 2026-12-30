@@ -368,4 +368,38 @@ class LocalCollabStore implements CollabDataSource {
     cm['deleted_at'] = _iso();
     await _save(_kComments, list);
   }
+
+  // ---------------------------------------------------------- approvals
+
+  static const _kApprovals = 'nj.approvals';
+
+  /// The HTML of a revision: when it changes, it isn't what was approved.
+  String? _page(Map<String, dynamic> chat, Object? revision) =>
+      [for (final r in chat['revisions'] as List? ?? const []) if ((r as Map)['id'] == revision) '${r['html']}'].firstOrNull;
+
+  Future<List<Approval>> _approvalsOf(Map<String, dynamic> chat, UserProfile me) async => [
+        for (final a in await _list(_kApprovals))
+          if (a['chat_id'] == chat['id'] && a['seal'] == _page(chat, a['revision'])?.hashCode)
+            Approval.fromJson({...a, 'name': (await accounts.userById(a['user_id'].toString()))?.name ?? '', 'mine': a['user_id'] == me.id}),
+      ];
+
+  @override
+  Future<List<Approval>> approvals(String chatId) async {
+    final me = await _me();
+    return _approvalsOf((await _access(chatId, me)).$1, me);
+  }
+
+  @override
+  Future<List<Approval>> approve(String chatId, String revision, {required bool approved}) async {
+    final me = await _me();
+    final (chat, p) = await _access(chatId, me);
+    if (p == SharePermission.view) throw const ApiException('You can view this chat but not approve its screens.', statusCode: 403);
+    final page = _page(chat, revision);
+    if (page == null) _missing('That revision wasn’t found.');
+    await _save(_kApprovals, [
+      for (final a in await _list(_kApprovals)) if (a['chat_id'] != chatId || a['revision'] != revision || a['user_id'] != me.id) a,
+      if (approved) {'chat_id': chatId, 'revision': revision, 'user_id': me.id, 'at': _iso(), 'seal': page.hashCode},
+    ]);
+    return _approvalsOf(chat, me);
+  }
 }

@@ -14,6 +14,7 @@ import '../../../data/models/models.dart';
 import '../../../services/file_drop.dart';
 import '../../../services/file_service.dart';
 import '../../../services/intake.dart';
+import '../../../services/srs_check.dart';
 import '../../ai_model/view/model_picker.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../chat/view/file_drop_area.dart';
@@ -26,6 +27,7 @@ import '../../../services/copy_text.dart';
 import 'chat_text.dart';
 import 'message_list.dart';
 import 'plan_card.dart';
+import 'srs_report_card.dart';
 import 'usage_meter.dart';
 
 enum _Tab { chat, code, files, comments }
@@ -195,6 +197,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> with ChatBoxText {
         decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           EditingNotice(chatId: widget.chatId),
+          PickedNotice(chatId: widget.chatId),
           AnimatedSize(
             duration: const Duration(milliseconds: 180),
             alignment: Alignment.topCenter,
@@ -226,7 +229,7 @@ class _ChatTabState extends ConsumerState<_ChatTab> with ChatBoxText {
               textInputAction: TextInputAction.newline,
               style: const TextStyle(fontSize: 13, height: 1.45),
               decoration: InputDecoration(
-                labelText: chat.revisions.isEmpty ? 'Describe the screen' : 'Ask for a change',
+                labelText: chat.revisions.isEmpty ? 'Describe the screen' : ws.part != null ? 'Change this part' : 'Ask for a change',
                 hintText: chat.revisions.isEmpty ? 'e.g. A login screen with mobile number and OTP' : 'e.g. Make the summary a card with a gradient',
                 alignLabelWithHint: true,
               ),
@@ -387,6 +390,11 @@ class MessageView extends ConsumerWidget {
       );
     }
     final stopped = msg.error && wasStopped(msg.text);
+    final report = msg.pending || msg.error ? null : SrsReport.parse(msg.text);
+    // On the answer that made the newest screens.
+    final newest = msg.revision != null &&
+        !ref.watch(workspaceViewModelProvider(chatId).select((s) => s.generating)) &&
+        ref.watch(chatByIdProvider(chatId).select((c) => c?.current?.id == msg.revision));
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: const Duration(milliseconds: 260),
@@ -398,6 +406,8 @@ class MessageView extends ConsumerWidget {
         const SizedBox(height: 6),
         if (!msg.pending && msg.plan != null)
           PlanCard(key: ValueKey('plan-$index-${msg.plan!.status.name}'), chatId: chatId, index: index, plan: msg.plan!)
+        else if (report != null)
+          SrsReportCard(chatId: chatId, report: report)
         else if (!msg.pending && msg.text.isNotEmpty)
           msg.error ? SelectableText(msg.text, style: TextStyle(height: 1.5, color: stopped ? c.text2 : c.accent)) : ChatText(msg.text),
         if (msg.steps.isNotEmpty && (!talking || msg.pending)) ...[
@@ -423,10 +433,10 @@ class MessageView extends ConsumerWidget {
         if (!msg.pending && msg.revision != null) ...[
           const SizedBox(height: 10),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            if (msg.text.contains('\nDesign check: ') && msg.text.contains(', nearest ') &&
-                !ref.watch(workspaceViewModelProvider(chatId).select((s) => s.generating)) &&
-                ref.watch(chatByIdProvider(chatId).select((c) => c?.revisions.where((r) => !r.alternative).lastOrNull?.id == msg.revision)))
+            if (msg.text.contains('\nDesign check: ') && msg.text.contains(', nearest ') && newest)
               PanelChip(label: 'Use the design’s values', icon: Icons.auto_fix_high, onTap: vm.fixDesign),
+            if (newest && !ref.read(authRepositoryProvider).isLocal && ref.watch(chatByIdProvider(chatId).select((c) => c != null && WorkspaceViewModel.canCheck(c))))
+              PanelChip(label: 'Check requirements', icon: Icons.fact_check_outlined, onTap: vm.checkRequirements),
             PanelChip(label: 'View REV ${msg.revision}', onTap: () => vm.viewRevision(msg.revision)),
             PanelChip(label: 'Compare', onTap: () => context.go(Routes.versions(chatId))),
             PanelChip(label: 'Full screen', onTap: () => context.go(Routes.preview(chatId))),

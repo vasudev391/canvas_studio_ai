@@ -40,6 +40,15 @@ class RestoreIn(BaseModel):
     revision: str = Field(max_length=20)
 
 
+class ApprovalIn(BaseModel):
+    revision: str = Field(max_length=8)
+    approved: bool = True
+
+
+class CheckIn(BaseModel):
+    provider_id: str | None = None
+
+
 class ReferenceIn(BaseModel):
     """What a chat's screens should look like: a project, a shared style, or neither."""
 

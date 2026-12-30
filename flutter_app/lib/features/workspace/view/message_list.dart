@@ -107,6 +107,27 @@ class EditingNotice extends ConsumerWidget {
   }
 }
 
+/// Above the chat box when a part of the screen was tapped.
+class PickedNotice extends ConsumerWidget {
+  const PickedNotice({super.key, required this.chatId});
+  final String chatId;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final part = ref.watch(workspaceViewModelProvider(chatId).select((s) => s.part));
+    if (part == null) return const SizedBox.shrink();
+    final c = StudioColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(children: [
+        Icon(Icons.ads_click, size: 14, color: c.accent),
+        const SizedBox(width: 6),
+        Expanded(child: Text(part.label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.text2))),
+        StudioIconButton(icon: Icons.close, tooltip: 'Change the whole screen instead', size: 26, onPressed: () => ref.read(workspaceViewModelProvider(chatId).notifier).pick(null)),
+      ]),
+    );
+  }
+}
+
 /// The text box of a chat: keeps what is typed while it is off the screen, and
 /// gets my last message to change it.
 mixin ChatBoxText<W extends ConsumerStatefulWidget> on ConsumerState<W> {

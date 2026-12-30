@@ -12,6 +12,7 @@ class ChatRepository {
   Future<Chat> chat(String id) => _source.chat(id);
   Future<Revision> restore(Chat chat, String revisionId) => _source.restoreRevision(chat, revisionId);
   Future<({String reply, Revision revision})> fixDesign(String chatId) => _source.fixDesign(chatId);
+  Future<({String id, String reply})> checkRequirements(String chatId, LlmProvider provider) => _source.checkRequirements(chatId, provider);
 
   Future<Chat> create({required String prompt, String? projectId, String? styleId, required InputKind input}) =>
       _source.createChat(title: titleFrom(prompt), projectId: projectId, styleId: styleId, input: input);

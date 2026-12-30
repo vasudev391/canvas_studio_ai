@@ -71,4 +71,11 @@ class HttpCollabDataSource implements CollabDataSource {
 
   @override
   Future<void> deleteComment(String commentId) => _api.delete('/api/comments/$commentId');
+
+  @override
+  Future<List<Approval>> approvals(String chatId) async => [for (final j in _list(await _api.get('/api/chats/$chatId/approvals'), 'approvals')) Approval.fromJson(j)];
+
+  @override
+  Future<List<Approval>> approve(String chatId, String revision, {required bool approved}) async =>
+      [for (final j in _list(await _api.post('/api/chats/$chatId/approvals', body: {'revision': revision, 'approved': approved}), 'approvals')) Approval.fromJson(j)];
 }

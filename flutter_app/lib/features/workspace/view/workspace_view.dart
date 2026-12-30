@@ -38,6 +38,11 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
       if (err != null) showStudioSnack(context, err);
     });
 
+    // On a phone, the change to a tapped part is written in the chat.
+    ref.listen(workspaceViewModelProvider(widget.chatId).select((s) => s.part), (_, part) {
+      if (part != null && pane != _Pane.chat) setState(() => pane = _Pane.chat);
+    });
+
     // On a phone, a new screen is worth leaving the chat for; a question isn't.
     ref.listen(chatByIdProvider(widget.chatId).select((c) => c?.current?.id), (_, id) {
       if (id != null && pane != _Pane.preview) setState(() => pane = _Pane.preview);

@@ -109,6 +109,24 @@ class SharesViewModel extends AsyncNotifier<List<ChatShare>> {
 
 final sharesViewModelProvider = AsyncNotifierProvider.autoDispose.family<SharesViewModel, List<ChatShare>, String>(SharesViewModel.new);
 
+// --------------------------------------------------------------- Approvals
+
+/// Who approved which version of one chat's screens.
+class ApprovalsViewModel extends AsyncNotifier<List<Approval>> {
+  ApprovalsViewModel(this.chatId);
+  final String chatId;
+
+  @override
+  Future<List<Approval>> build() => ref.read(collabRepositoryProvider).approvals(chatId);
+
+  Future<String?> approve(String revision, {required bool approved}) => _run(() async {
+        final all = await ref.read(collabRepositoryProvider).approve(chatId, revision, approved: approved);
+        if (ref.mounted) state = AsyncData(all);
+      });
+}
+
+final approvalsViewModelProvider = AsyncNotifierProvider.autoDispose.family<ApprovalsViewModel, List<Approval>, String>(ApprovalsViewModel.new);
+
 // ---------------------------------------------------------------- Comments
 
 /// Comments on one chat, oldest first. Replies point at their parent.

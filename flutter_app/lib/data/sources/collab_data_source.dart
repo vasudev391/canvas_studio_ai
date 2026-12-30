@@ -33,4 +33,11 @@ abstract interface class CollabDataSource {
   Future<ChatComment> addComment(String chatId, {required String body, String? revision, String? parentId, double? x, double? y});
   Future<ChatComment> setResolved(String commentId, bool resolved);
   Future<void> deleteComment(String commentId);
+
+  // Approvals (seen by everyone with the chat, given by whoever can comment)
+  /// Of the versions that haven't changed since.
+  Future<List<Approval>> approvals(String chatId);
+
+  /// Gives my approval, or takes it back. Returns all that are left.
+  Future<List<Approval>> approve(String chatId, String revision, {required bool approved});
 }

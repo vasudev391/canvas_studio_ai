@@ -11,7 +11,9 @@ import '../../../core/widgets/common.dart';
 import '../../../core/widgets/html_preview.dart';
 import '../../../data/models/models.dart';
 import '../../../services/file_service.dart';
+import '../../../services/preview_bridge.dart';
 import '../../chat/view_model/chats_view_model.dart';
+import '../../collab/view/approval_button.dart';
 import '../../collab/view/comments_panel.dart';
 import '../../collab/view/share_dialog.dart';
 import '../../projects/view_model/projects_view_model.dart';
@@ -29,18 +31,16 @@ class PreviewToolbar extends ConsumerWidget {
     final settingsVm = ref.read(previewSettingsProvider.notifier);
     final vm = ref.read(workspaceViewModelProvider(chatId).notifier);
     final generating = ref.watch(workspaceViewModelProvider(chatId).select((s) => s.generating));
+    final picking = ref.watch(workspaceViewModelProvider(chatId).select((s) => s.picking));
     final chat = ref.watch(chatByIdProvider(chatId));
     final shown = ref.watch(shownRevisionProvider(chatId));
     final latest = chat?.current;
     final files = ref.read(fileServiceProvider);
 
-    return Container(
-      height: 48,
-      decoration: BoxDecoration(color: c.sheet, border: Border(bottom: BorderSide(color: c.line))),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        child: Row(children: [
+    // Each group stays on one row. A narrow window gets a second row, a phone
+    // one row that scrolls sideways.
+    final groups = [
+      Row(mainAxisSize: MainAxisSize.min, children: [
           Segmented<PreviewDevice>(values: PreviewDevice.values, selected: settings.device, label: (d) => d.label, onChanged: settingsVm.setDevice),
           const SizedBox(width: 12),
           StudioIconButton(icon: Icons.remove, tooltip: 'Zoom out', size: 30, onPressed: () => settingsVm.setZoom(settings.zoom - 0.1)),
@@ -48,7 +48,19 @@ class PreviewToolbar extends ConsumerWidget {
           StudioIconButton(icon: Icons.add, tooltip: 'Zoom in', size: 30, onPressed: () => settingsVm.setZoom(settings.zoom + 0.1)),
           StudioIconButton(icon: Icons.fit_screen_outlined, tooltip: 'Fit (100%)', size: 30, onPressed: () => settingsVm.setZoom(1)),
           StudioIconButton(icon: Icons.fullscreen, tooltip: 'Full-screen prototype', size: 30, onPressed: shown == null ? null : () => context.go(Routes.preview(chatId))),
-          const SizedBox(width: 24),
+          if (HtmlPreview.live && shown != null) ...[
+            StudioIconButton(
+              icon: Icons.ads_click,
+              tooltip: picking ? 'Stop picking' : 'Tap a part of the screen to change it',
+              size: 30,
+              selected: picking,
+              onPressed: picking ? () => vm.pick(null) : shown.id == latest?.id ? vm.startPicking : null,
+            ),
+            const SizedBox(width: 6),
+            _ViewMenu(chatId: chatId, shown: shown, canAdd: !generating && shown.id == latest?.id),
+          ],
+      ]),
+      Row(mainAxisSize: MainAxisSize.min, children: [
           StudioButton(label: 'Undo', icon: Icons.undo, dense: true, kind: BtnKind.ghost, onPressed: generating || (chat?.revisions.length ?? 0) < 2 ? null : vm.undo),
           const SizedBox(width: 6),
           StudioButton(label: 'Regenerate', icon: Icons.refresh, dense: true, kind: BtnKind.ghost, onPressed: generating || latest == null ? null : vm.regenerate),
@@ -84,30 +96,91 @@ class PreviewToolbar extends ConsumerWidget {
             ),
           const SizedBox(width: 8),
           if (chat != null && shown != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: StudioButton(label: 'Share', icon: Icons.person_add_alt, dense: true, kind: BtnKind.ghost, onPressed: () => showShareDialog(context, chat)),
-            ),
-          if (chat != null && shown != null)
-            PopupMenuButton<String>(
-              tooltip: 'Download',
-              onSelected: (v) async {
-                final ok = v == 'zip'
-                    ? await files.saveChatZip(chat)
-                    : await files.saveText(fileName: '${FileService.safeName(chat.title)}_rev_${shown.id}.html', text: shown.html, mime: 'text/html');
-                if (ok && context.mounted) showStudioSnack(context, 'Saved');
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(value: 'html', child: Text('This screen (REV ${shown.id}) · .html')),
-                PopupMenuItem(value: 'zip', child: Text('All ${chat.revisions.length} revisions · .zip')),
-              ],
-              child: Container(
-                height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(border: Border.all(color: c.lineStrong), borderRadius: BorderRadius.circular(6)),
-                child: Row(children: [Icon(Icons.download_outlined, size: 16, color: c.text), const SizedBox(width: 6), const Text('Download', style: TextStyle(fontSize: 12))]),
+            Padding(padding: const EdgeInsets.only(right: 8), child: ApprovalButton(chatId: chatId, revision: shown.id)),
+      ]),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+      if (chat != null && shown != null)
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: StudioButton(label: 'Share', icon: Icons.person_add_alt, dense: true, kind: BtnKind.ghost, onPressed: () => showShareDialog(context, chat)),
+        ),
+      if (chat != null && shown != null)
+        PopupMenuButton<String>(
+          tooltip: 'Download',
+          onSelected: (v) async {
+            if (v == 'pdf') {
+              HtmlPreview.printScreens(shown.html, device: settings.device.size, title: '${chat.title} · REV ${shown.id}');
+              return showStudioSnack(context, 'The print window opens. Choose “Save as PDF” there.');
+            }
+            final ok = v == 'zip'
+                ? await files.saveChatZip(chat)
+                : await files.saveText(fileName: '${FileService.safeName(chat.title)}_rev_${shown.id}.html', text: shown.html, mime: 'text/html');
+            if (ok && context.mounted) showStudioSnack(context, 'Saved');
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'html', child: Text('This screen (REV ${shown.id}) · .html')),
+            if (HtmlPreview.live) const PopupMenuItem(value: 'pdf', child: Text('All screens · PDF')),
+            PopupMenuItem(value: 'zip', child: Text('All ${chat.revisions.length} revisions · .zip')),
+          ],
+          child: Container(
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(border: Border.all(color: c.lineStrong), borderRadius: BorderRadius.circular(6)),
+            child: Row(children: [Icon(Icons.download_outlined, size: 16, color: c.text), const SizedBox(width: 6), const Text('Download', style: TextStyle(fontSize: 12))]),
+          ),
+        ),
+      ]),
+    ];
+    return LayoutBuilder(
+      builder: (context, box) => Container(
+        width: double.infinity,
+        decoration: BoxDecoration(color: c.sheet, border: Border(bottom: BorderSide(color: c.line))),
+        child: box.maxWidth > 560
+            ? Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: Wrap(spacing: 16, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: groups))
+            : SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                child: Row(children: [for (final g in groups) Padding(padding: const EdgeInsets.only(right: 16), child: g)]),
               ),
-            ),
+      ),
+    );
+  }
+}
+
+/// Switches the screens between their normal, empty, error and loading views,
+/// and asks for the ones the page doesn't have.
+class _ViewMenu extends ConsumerWidget {
+  const _ViewMenu({required this.chatId, required this.shown, required this.canAdd});
+  final String chatId;
+  final Revision shown;
+  final bool canAdd;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = StudioColors.of(context);
+    final vm = ref.read(workspaceViewModelProvider(chatId).notifier);
+    final there = viewsIn(shown.html), missing = viewsMissing(shown.html);
+    final chosen = ref.watch(workspaceViewModelProvider(chatId).select((s) => s.view));
+    final now = there.contains(chosen) ? chosen : '';
+    String name(String v) => v.isEmpty ? 'Normal' : '${v[0].toUpperCase()}${v.substring(1)}';
+    return PopupMenuButton<String>(
+      tooltip: 'Empty, error and loading views',
+      onSelected: (v) => v == '+' ? vm.send(viewsRequest(missing), added: true) : vm.showView(v),
+      itemBuilder: (_) => [
+        for (final v in ['', ...there]) CheckedPopupMenuItem(value: v, checked: v == now, child: Text(name(v))),
+        if (missing.isNotEmpty) ...[
+          const PopupMenuDivider(),
+          PopupMenuItem(value: '+', enabled: canAdd, child: Text('Make the ${listOf(missing)} view${missing.length == 1 ? '' : 's'}')),
+        ],
+      ],
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(15)),
+        child: Row(children: [
+          Text('View: ${name(now)}', style: TextStyle(fontSize: 12, color: now.isEmpty ? c.text2 : c.warning)),
+          const SizedBox(width: 4),
+          Icon(Icons.expand_more, size: 16, color: c.text3),
         ]),
       ),
     );
@@ -177,7 +250,7 @@ class PreviewCanvas extends ConsumerWidget {
                           child: shown == null
                               ? _EmptyPreview(generating: ws.generating, received: ws.received)
                               : Stack(children: [
-                                  Positioned.fill(child: HtmlPreview(html: shown.html)),
+                                  Positioned.fill(child: HtmlPreview(html: shown.html, view: ws.view, picking: ws.picking, onPicked: vm.pick)),
                                   Positioned.fill(child: CommentPinsLayer(chatId: chatId, revisionId: shown.id)),
                                 ]),
                         ),
@@ -202,6 +275,19 @@ class PreviewCanvas extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(color: c.bg1, border: Border.all(color: c.accent.withAlpha(140)), borderRadius: BorderRadius.circular(6)),
                 child: Text(ws.received == 0 ? 'Waiting for the model…' : 'Receiving… ${(ws.received / 1024).toStringAsFixed(1)} KB', style: mono(context, color: c.accent)),
+              ),
+            ),
+          if (ws.picking)
+            Positioned(
+              top: 12,
+              left: 12,
+              right: 12,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(color: c.bg1, border: Border.all(color: c.accent), borderRadius: BorderRadius.circular(6)),
+                  child: const Text('Tap the part you want to change', style: TextStyle(fontSize: 12)),
+                ),
               ),
             ),
           if (viewingOld)

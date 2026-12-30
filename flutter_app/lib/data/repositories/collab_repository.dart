@@ -27,4 +27,7 @@ class CollabRepository {
       _source.addComment(chatId, body: body, revision: revision, parentId: parentId, x: x, y: y);
   Future<ChatComment> setResolved(String commentId, bool resolved) => _source.setResolved(commentId, resolved);
   Future<void> deleteComment(String commentId) => _source.deleteComment(commentId);
+
+  Future<List<Approval>> approvals(String chatId) => _source.approvals(chatId);
+  Future<List<Approval>> approve(String chatId, String revision, {required bool approved}) => _source.approve(chatId, revision, approved: approved);
 }

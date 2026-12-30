@@ -1238,6 +1238,18 @@ class ChatComment {
       );
 }
 
+/// Someone's yes to one version of the screens.
+class Approval {
+  const Approval({required this.revision, required this.name, required this.mine, required this.at});
+  final String revision;
+  final String name;
+  final bool mine;
+  final DateTime at;
+
+  factory Approval.fromJson(Map<String, dynamic> j) =>
+      Approval(revision: j['revision']?.toString() ?? '', name: j['name'] as String? ?? '', mine: j['mine'] as bool? ?? false, at: _date(j['at']));
+}
+
 /// Joins a chat's open comments into one change request for the model.
 String commentsToPrompt(List<ChatComment> open) {
   final b = StringBuffer('Make these changes from review comments:\n');

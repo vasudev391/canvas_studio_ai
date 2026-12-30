@@ -4,8 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-Widget buildHtmlPreview(BuildContext context, String html) =>
-    (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) ? _WebViewPreview(key: ValueKey(html.hashCode), html: html) : _OpenInBrowser(html: html);
+import 'html_preview.dart';
+
+Widget buildHtmlPreview(BuildContext context, HtmlPreview p) =>
+    (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) ? _WebViewPreview(key: ValueKey(p.html.hashCode), html: p.html) : _OpenInBrowser(html: p.html);
+
+void printScreens(String html, Size device, String title) {}
 
 class _WebViewPreview extends StatefulWidget {
   const _WebViewPreview({super.key, required this.html});

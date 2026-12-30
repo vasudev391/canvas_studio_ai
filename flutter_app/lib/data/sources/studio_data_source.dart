@@ -58,6 +58,10 @@ abstract interface class StudioDataSource {
   /// Puts the reference design's nearest values into the newest screen, where
   /// the design check found others. No model is asked.
   Future<({String reply, Revision revision})> fixDesign(String chatId);
+
+  /// Compares the newest screens with the files of the chat. The answer is a
+  /// message that SrsReport reads.
+  Future<({String id, String reply})> checkRequirements(String chatId, LlmProvider provider);
   Future<void> deleteChat(String id);
 
   /// Streams progress, then a final event with the reply and new revision.

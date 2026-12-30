@@ -10,6 +10,7 @@ import '../../../data/models/models.dart';
 import '../../../services/document_reader.dart';
 import '../../../services/file_analyst.dart';
 import '../../../services/intake.dart';
+import '../../../services/preview_bridge.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
@@ -56,7 +57,10 @@ final previewSettingsProvider = NotifierProvider<PreviewSettingsViewModel, Previ
 // ------------------------------------------------------- Workspace (chat)
 
 class WorkspaceState {
-  const WorkspaceState({this.viewingRevisionId, this.generating = false, this.received = 0, this.attachments = const [], this.stopping = false, this.editing = false, this.error});
+  const WorkspaceState({this.viewingRevisionId, this.generating = false, this.received = 0, this.attachments = const [], this.stopping = false, this.editing = false, this.error, this.picking = false, this.part, this.view = ''});
+  final bool picking; // the next tap on the screen picks a part of it
+  final PickedPart? part; // what the next message is about; null = the whole screen
+  final String view; // empty, error or loading; '' = normal
   final String? viewingRevisionId; // null = latest
   final bool generating;
   final int received; // characters streamed in so far
@@ -65,7 +69,10 @@ class WorkspaceState {
   final bool editing; // what is sent next takes the place of my last message
   final String? error;
 
-  WorkspaceState copyWith({Object? viewingRevisionId = _keep, bool? generating, int? received, List<Attachment>? attachments, bool? stopping, bool? editing, Object? error = _keep}) => WorkspaceState(
+  WorkspaceState copyWith({Object? viewingRevisionId = _keep, bool? generating, int? received, List<Attachment>? attachments, bool? stopping, bool? editing, Object? error = _keep, bool? picking, Object? part = _keep, String? view}) => WorkspaceState(
+        picking: picking ?? this.picking,
+        part: part == _keep ? this.part : part as PickedPart?,
+        view: view ?? this.view,
         viewingRevisionId: viewingRevisionId == _keep ? this.viewingRevisionId : viewingRevisionId as String?,
         generating: generating ?? this.generating,
         received: received ?? this.received,
@@ -97,7 +104,16 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
   ChatsViewModel get _chats => ref.read(chatsViewModelProvider.notifier);
   Chat? get _chat => _chats.byId(chatId);
 
-  void viewRevision(String? id) => state = state.copyWith(viewingRevisionId: id);
+  void viewRevision(String? id) => state = state.copyWith(viewingRevisionId: id, picking: false);
+
+  /// The next tap on the newest screen picks the part to change.
+  void startPicking() {
+    final viewing = state.viewingRevisionId;
+    if (viewing == null || viewing == _chat?.current?.id) state = state.copyWith(picking: true, part: null);
+  }
+
+  void pick(PickedPart? part) => state = state.copyWith(picking: false, part: part);
+  void showView(String view) => state = state.copyWith(view: view);
   void clearError() => state = state.copyWith(error: null);
 
   @override
@@ -188,7 +204,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
           _draftBefore = '';
         }
         accepted?.call();
-      }, editing: state.editing && !added));
+      }, editing: state.editing && !added, part: added ? null : state.part));
 
   Completer<void> _stopped = Completer(); // Stop, for work done here and not at the server
   bool _reading = false; // the files are being read
@@ -270,6 +286,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
           updated: DateTime.now(),
         ));
     state = state.copyWith(viewingRevisionId: null);
+    ref.invalidate(approvalsViewModelProvider(chatId)); // a revision that grew isn't what was approved
   }
 
   /// Takes the chat from the server if it has the answer to my message there.
@@ -396,7 +413,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
     }
   }
 
-  Future<bool> _send(String prompt, void Function() accepted, {required bool editing}) async {
+  Future<bool> _send(String prompt, void Function() accepted, {required bool editing, PickedPart? part}) async {
     if (_chats.savingReference(chatId) case final saving?) await saving;
     if (!ref.mounted) return false;
     var text = prompt.trim();
@@ -427,6 +444,8 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
     }
     if (planFirst && !(all.isEmpty && isSmallTalk(text))) text += _newAnswers(chat.messages);
 
+    if (part != null) text = part.request(text);
+
     // The files of the old message are at the server, unless it never got there.
     final sent = [if (_local || !_arrived) ...?old?.attachments.where((a) => a.bytes != null), ...files];
     _read = null;
@@ -436,7 +455,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
     final before = chat;
     _chats.modify(chatId, (c) => c.copyWith(messages: [...(old == null ? c : before).messages, _asked!, _pending], revisions: old == null ? null : before.revisions));
     accepted();
-    state = state.copyWith(attachments: [for (final a in state.attachments) if (!files.contains(a) && a.bytes != null) a], editing: editing ? false : null, viewingRevisionId: old == null ? state.viewingRevisionId : null);
+    state = state.copyWith(attachments: [for (final a in state.attachments) if (!files.contains(a) && a.bytes != null) a], editing: editing ? false : null, part: part == null ? WorkspaceState._keep : null, viewingRevisionId: old == null ? state.viewingRevisionId : null);
     _begin();
 
     if (planFirst) {
@@ -664,6 +683,35 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
         _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, ChatMessage(sender: Sender.ai, text: reply, revision: revision.id)]));
         _putRevision(revision);
         return true;
+      });
+
+  /// Whether there are screens, and files that say what should be in them.
+  static bool canCheck(Chat c) =>
+      c.current != null && c.messages.any((m) => m.attachments.any((a) => a.kind != AttachmentKind.image && !const {'html', 'htm'}.contains(a.extension)));
+
+  /// Compares the newest screens with the files of this chat. When that doesn't
+  /// work, nothing is left in the chat.
+  Future<void> checkRequirements() => _once(() async {
+        final chat = _chat;
+        if (_restoring || chat == null || !canCheck(chat)) return false;
+        final llm = await _llm();
+        if (llm == null) return false;
+        _chats.modify(chatId, (c) => c.copyWith(messages: [...c.messages, _pending]));
+        _begin();
+        _step('Comparing REV ${chat.current!.id} with your files');
+        try {
+          final (:id, :reply) = await ref.read(chatRepositoryProvider).checkRequirements(chatId, llm);
+          if (ref.mounted) _setLast((m) => ChatMessage(id: id, sender: Sender.ai, text: reply));
+          return true;
+        } catch (e, st) {
+          if (!ref.mounted) return false;
+          _chats.modify(chatId, (c) => c.copyWith(messages: [for (final m in c.messages) if (!m.pending) m]));
+          if (!wasStopped(e is ApiException ? e.message : '')) reportError(e, st);
+          _say(e);
+          return false;
+        } finally {
+          if (ref.mounted) state = state.copyWith(generating: false, stopping: false);
+        }
       });
 
   /// Revisions made by Undo, and the one each is a copy of: the next Undo goes

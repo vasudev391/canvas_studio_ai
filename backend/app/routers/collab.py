@@ -3,14 +3,16 @@
 Design: docs/superpowers/specs/2026-12-11-collaboration-design.md
 """
 
+import hashlib
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import utcnow
 from app.deps import client_ip, current_user, get_session, require_admin
-from app.models import Chat, ChatShare, Comment, DesignProfileRow, Message, Project, Revision, Style, User
-from app.schemas.studio import CommentIn, ForkIn, OfficialIn, ShareIn, StyleIn, StylePatch
+from app.models import AuditLog, Chat, ChatShare, Comment, DesignProfileRow, Message, Project, Revision, Style, User
+from app.schemas.studio import ApprovalIn, CommentIn, ForkIn, OfficialIn, ShareIn, StyleIn, StylePatch
 from app.serializers import chat_json, iso, style_json
 from app.services import audit
 from app.services.auth import ADMIN_ROLES
@@ -239,6 +241,54 @@ def fork_chat(chat_id: str, body: ForkIn, request: Request, user: User = Depends
     audit.log(session, user, "chat.fork", "chat", c.id, after={"new_chat": new.id, "revision": rev.label}, ip=client_ip(request))
     session.commit()
     return chat_json(session, new)
+
+
+# ---------------------------------------------------------------- approvals
+# Kept in the audit log: nobody can change it there, and it needs no new table.
+
+
+def _seal(r: Revision) -> str:
+    """Screens can still be added to a revision; then it is not what was approved."""
+    return hashlib.sha256(r.html.encode()).hexdigest()
+
+
+def _approvals(session: Session, chat: Chat, user: User) -> list[dict]:
+    rows = session.execute(
+        select(AuditLog, User)
+        .join(User, User.id == AuditLog.actor_id)
+        .where(AuditLog.action.in_(("chat.approve", "chat.unapprove")), AuditLog.target_id == chat.id)
+        .order_by(AuditLog.created_at)
+    ).all()
+    last = {(a.actor_id, (a.after_json or {}).get("revision")): (a, u) for a, u in rows}
+    if not last:
+        return []
+    now = {r.label: _seal(r) for r in session.scalars(select(Revision).where(Revision.chat_id == chat.id, Revision.label.in_([label for _, label in last])))}
+    return [
+        {"revision": label, "name": u.name, "mine": u.id == user.id, "at": iso(a.created_at)}
+        for (_, label), (a, u) in last.items()
+        if a.action == "chat.approve" and a.after_json.get("seal") == now.get(label)
+    ]
+
+
+@router.get("/chats/{chat_id}/approvals")
+def list_approvals(chat_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    c, _ = chat_access(session, user, chat_id)
+    return {"approvals": _approvals(session, c, user)}
+
+
+@router.post("/chats/{chat_id}/approvals")
+def approve(chat_id: str, body: ApprovalIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    c, perm = chat_access(session, user, chat_id)
+    if perm == "view":
+        raise HTTPException(403, "You can view this chat but not approve its screens.")
+    r = session.scalar(select(Revision).where(Revision.chat_id == c.id, Revision.label == body.revision))
+    if r is None:
+        raise HTTPException(404, "That revision wasn't found.")
+    mine = any(a["mine"] and a["revision"] == r.label for a in _approvals(session, c, user))
+    if mine != body.approved:
+        audit.log(session, user, "chat.approve" if body.approved else "chat.unapprove", "chat", c.id, after={"revision": r.label, "seal": _seal(r)}, ip=client_ip(request))
+        session.commit()
+    return {"approvals": _approvals(session, c, user)}
 
 
 # ----------------------------------------------------------------- comments

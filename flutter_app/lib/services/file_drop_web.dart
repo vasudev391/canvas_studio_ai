@@ -7,9 +7,11 @@ import 'file_drop.dart';
 /// A prototype is a page of its own and gets the files dragged or pasted there.
 /// This makes it hand them to the app. The script comes first, so a mistake in
 /// the prototype can't stop it, and takes itself out of the page.
-String withFilesToApp(String html) {
+String withFilesToApp(String html) => withScript(html, _filesToApp);
+
+String withScript(String html, String script) {
   final doctype = RegExp(r'^\s*<!doctype[^>]*>', caseSensitive: false).stringMatch(html) ?? '';
-  return '$doctype$_filesToApp${html.substring(doctype.length)}';
+  return '$doctype$script${html.substring(doctype.length)}';
 }
 
 const _filesToApp = '''
