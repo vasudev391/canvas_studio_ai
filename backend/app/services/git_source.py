@@ -147,6 +147,6 @@ def _explain(error: str, branch: str) -> HTTPException:
     e = error.lower()
     if "remote branch" in e and "not found" in e:
         return HTTPException(422, f"There is no branch “{branch}” in that repository.")
-    if any(s in e for s in ("authentication failed", "could not read username", "could not read password", "403", "401", "not found")):
+    if any(s in e for s in ("authentication failed", "could not read username", "could not read password", "error: 403", "error: 401", "not found")):
         return HTTPException(403, NEEDS_TOKEN)
     return HTTPException(422, CANT_REACH)

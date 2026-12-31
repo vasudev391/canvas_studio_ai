@@ -165,3 +165,13 @@ def test_a_published_style_does_not_carry_the_repository_address(client, user_to
     s = client.post("/api/styles", json={"name": "x", "source_project_id": p["id"]}, headers=h)
     assert s.status_code < 300, s.text
     assert "git" not in str(s.json()["profile"])
+
+
+@pytest.mark.parametrize(("said", "status"), [
+    ("fatal: unable to access 'http://git.nj:40359/app.git/': The requested URL returned error: 302", 422),
+    ("fatal: unable to access 'http://git.nj/loan-401.git/': Could not resolve host: git.nj", 422),
+    ("fatal: unable to access 'http://git.nj/app.git/': The requested URL returned error: 403", 403),
+    ("fatal: unable to access 'http://git.nj/app.git/': The requested URL returned error: 401", 403),
+])
+def test_a_number_in_the_address_is_no_refusal(said, status):
+    assert git_source._explain(said, "").status_code == status

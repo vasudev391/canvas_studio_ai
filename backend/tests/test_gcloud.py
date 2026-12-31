@@ -25,7 +25,7 @@ def pc(tmp_path, monkeypatch, session):
     allow(session)
     (tmp_path / "bin").mkdir()
     (tmp_path / "config").mkdir()
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))  # only: this computer may have the real one, as GitHub's has
     monkeypatch.setattr(gcloud, "PLACES", ())
     monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path / "config"))
     monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
@@ -78,7 +78,7 @@ def test_a_sign_in_that_failed_says_why(client, admin_token, pc):
 
 
 def test_pressing_again_starts_again(client, admin_token, pc):
-    pc("#!/bin/sh\nexec sleep 60\n")
+    pc("#!/bin/sh\nexec /bin/sleep 60\n")
     client.post("/api/llm/google/sign-in", headers=bearer(admin_token))
     assert status(client, admin_token)["busy"]
     pc()
