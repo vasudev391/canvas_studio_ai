@@ -26,7 +26,7 @@ class PreviewView extends ConsumerWidget {
     final settings = ref.watch(previewSettingsProvider);
     void exit() => context.go(Routes.chat(chatId));
 
-    final dev = settings.device.size;
+    final dev = settings.size;
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): exit},
       child: Focus(

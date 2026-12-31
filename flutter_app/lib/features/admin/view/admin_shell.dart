@@ -8,6 +8,7 @@ import '../../../core/widgets/common.dart';
 import '../../auth/view/change_password_view.dart';
 import '../../auth/view/log_out_button.dart';
 import '../../auth/view_model/session_view_model.dart';
+import '../../settings/view_model/settings_view_model.dart';
 import '../view_model/admin_view_model.dart';
 
 /// Frame around the admin pages: header with the Demo badge, and the admin
@@ -38,6 +39,7 @@ class AdminShell extends ConsumerWidget {
     final user = ref.watch(sessionViewModelProvider.select((s) => s.user));
     final demo = ref.watch(adminIsDemoProvider);
     final pending = ref.watch(pendingCountProvider).value ?? 0;
+    final open = ref.watch(settingsViewModelProvider.select((s) => s.adminMenuOpen));
 
     Widget badge() => pending == 0
         ? const SizedBox.shrink()
@@ -93,19 +95,37 @@ class AdminShell extends ConsumerWidget {
           final wide = box.maxWidth >= 900;
           final nav = wide
               ? Container(
-                  width: 220,
-                  padding: const EdgeInsets.fromLTRB(10, 16, 10, 16),
+                  width: open ? 220 : 57,
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 16),
                   decoration: BoxDecoration(border: Border(right: BorderSide(color: c.line))),
                   child: ListView(children: [
-                    for (final (icon, label, path) in items)
-                      NavRow(
-                        label: label,
-                        leading: Icon(icon, size: 16, color: _selected(path) ? c.text : c.text3),
-                        trailing: label == 'Users' ? badge() : null,
-                        selected: _selected(path),
-                        marker: _selected(path),
-                        onTap: () => context.go(path),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: StudioIconButton(
+                        icon: open ? Icons.menu_open : Icons.menu,
+                        tooltip: open ? 'Make the menu small' : 'Make the menu big',
+                        onPressed: ref.read(settingsViewModelProvider.notifier).toggleAdminMenu,
                       ),
+                    ),
+                    const SizedBox(height: 6),
+                    for (final (icon, label, path) in items)
+                      if (open)
+                        NavRow(
+                          label: label,
+                          leading: Icon(icon, size: 16, color: _selected(path) ? c.text : c.text3),
+                          trailing: label == 'Users' ? badge() : null,
+                          selected: _selected(path),
+                          marker: _selected(path),
+                          onTap: () => context.go(path),
+                        )
+                      else
+                        Badge(
+                          isLabelVisible: label == 'Users' && pending > 0,
+                          label: Text('$pending', semanticsLabel: '$pending waiting for approval'),
+                          backgroundColor: c.warning,
+                          textColor: c.onAccent,
+                          child: StudioIconButton(icon: icon, tooltip: label, leftMarker: true, selected: _selected(path), onPressed: () => context.go(path)),
+                        ),
                   ]),
                 )
               : Container(

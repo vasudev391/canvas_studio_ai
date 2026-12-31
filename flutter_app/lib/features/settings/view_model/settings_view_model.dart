@@ -6,15 +6,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/di/providers.dart';
 
 class SettingsState {
-  const SettingsState({this.themeMode = ThemeMode.dark, this.askBeforeNewWidget = true, this.compact = false});
+  const SettingsState({this.themeMode = ThemeMode.dark, this.askBeforeNewWidget = true, this.compact = false, this.chatListOpen = true, this.adminMenuOpen = true, this.browserNotice = true, this.sound = true});
   final ThemeMode themeMode;
   final bool askBeforeNewWidget;
   final bool compact;
+  final bool chatListOpen; // beside a chat, on a wide window
+  final bool adminMenuOpen; // false: only its icons
+  final bool browserNotice; // when the AI is done
+  final bool sound;
 
-  SettingsState copyWith({ThemeMode? themeMode, bool? askBeforeNewWidget, bool? compact}) => SettingsState(
+  SettingsState copyWith({ThemeMode? themeMode, bool? askBeforeNewWidget, bool? compact, bool? chatListOpen, bool? adminMenuOpen, bool? browserNotice, bool? sound}) => SettingsState(
         themeMode: themeMode ?? this.themeMode,
         askBeforeNewWidget: askBeforeNewWidget ?? this.askBeforeNewWidget,
         compact: compact ?? this.compact,
+        chatListOpen: chatListOpen ?? this.chatListOpen,
+        adminMenuOpen: adminMenuOpen ?? this.adminMenuOpen,
+        browserNotice: browserNotice ?? this.browserNotice,
+        sound: sound ?? this.sound,
       );
 }
 
@@ -27,7 +35,15 @@ class SettingsViewModel extends Notifier<SettingsState> {
     const usual = SettingsState();
     try {
       final j = jsonDecode(ref.read(deviceStorageProvider).read(_key) ?? '{}') as Map;
-      return usual.copyWith(themeMode: ThemeMode.values.asNameMap()[j['theme']], askBeforeNewWidget: j['ask'] as bool?, compact: j['compact'] as bool?);
+      return usual.copyWith(
+        themeMode: ThemeMode.values.asNameMap()[j['theme']],
+        askBeforeNewWidget: j['ask'] as bool?,
+        compact: j['compact'] as bool?,
+        chatListOpen: j['chatList'] as bool?,
+        adminMenuOpen: j['adminMenu'] as bool?,
+        browserNotice: j['notice'] as bool?,
+        sound: j['sound'] as bool?,
+      );
     } catch (_) {
       return usual; // written by something else
     }
@@ -35,12 +51,27 @@ class SettingsViewModel extends Notifier<SettingsState> {
 
   void setTheme(ThemeMode m) => _set(state.copyWith(themeMode: m));
   void toggleAskBeforeNewWidget() => _set(state.copyWith(askBeforeNewWidget: !state.askBeforeNewWidget));
+  void toggleChatList() => _set(state.copyWith(chatListOpen: !state.chatListOpen));
+  void toggleAdminMenu() => _set(state.copyWith(adminMenuOpen: !state.adminMenuOpen));
+  void setBrowserNotice(bool v) => _set(state.copyWith(browserNotice: v));
+  void setSound(bool v) => _set(state.copyWith(sound: v));
   void setCompact(bool v) => _set(state.copyWith(compact: v));
 
   void _set(SettingsState s) {
     state = s;
     try {
-      ref.read(deviceStorageProvider).write(_key, jsonEncode({'theme': s.themeMode.name, 'ask': s.askBeforeNewWidget, 'compact': s.compact}));
+      ref.read(deviceStorageProvider).write(
+            _key,
+            jsonEncode({
+              'theme': s.themeMode.name,
+              'ask': s.askBeforeNewWidget,
+              'compact': s.compact,
+              'chatList': s.chatListOpen,
+              'adminMenu': s.adminMenuOpen,
+              'notice': s.browserNotice,
+              'sound': s.sound,
+            }),
+          );
     } catch (_) {
       // The browser's storage is full: the choice holds until a refresh.
     }

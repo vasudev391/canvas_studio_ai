@@ -10,6 +10,7 @@ import '../../auth/view/log_out_button.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
+import '../../settings/view_model/settings_view_model.dart';
 import 'sidebar.dart';
 
 /// Top-level areas, used by the activity rail and the phone tab bar.
@@ -51,12 +52,13 @@ class AppShell extends ConsumerWidget {
           bottomNavigationBar: _BottomTabs(area: area),
         );
       }
-      final showSidebar = size == LayoutSize.desktop && chatPage;
+      final hasSidebar = size == LayoutSize.desktop && chatPage;
+      final showSidebar = hasSidebar && ref.watch(settingsViewModelProvider.select((s) => s.chatListOpen));
       return Scaffold(
         backgroundColor: c.bg0,
         drawer: size == LayoutSize.tablet ? Drawer(backgroundColor: c.bg1, child: Sidebar(location: location)) : null,
         body: Column(children: [
-          _TopBar(location: location, compact: false, showMenu: size == LayoutSize.tablet),
+          _TopBar(location: location, compact: false, showMenu: size == LayoutSize.tablet, chatList: hasSidebar ? showSidebar : null),
           Expanded(
             child: Row(children: [
               _ActivityRail(area: area),
@@ -76,10 +78,11 @@ class AppShell extends ConsumerWidget {
 }
 
 class _TopBar extends ConsumerWidget {
-  const _TopBar({required this.location, required this.compact, required this.showMenu});
+  const _TopBar({required this.location, required this.compact, required this.showMenu, this.chatList});
   final String location;
   final bool compact;
   final bool showMenu;
+  final bool? chatList; // open or hidden; null = none on this page
 
   String _crumb(WidgetRef ref) {
     final seg = Uri.parse(location).pathSegments;
@@ -105,6 +108,7 @@ class _TopBar extends ConsumerWidget {
       case 'shared':
         return seg.length > 1 ? 'Shared with me / chat' : 'Shared with me';
       case 'settings':
+        if (seg.length > 2 && seg[2] == 'help') return 'Settings / AI model / Where to find the values';
         if (seg.length > 2) return seg[2] == 'new' ? 'Settings / AI model / New provider' : 'Settings / AI model / Edit';
         return seg.length > 1 ? 'Settings / AI model' : 'Settings';
     }
@@ -125,6 +129,13 @@ class _TopBar extends ConsumerWidget {
           child: Row(children: [
             if (showMenu)
               Builder(builder: (context) => StudioIconButton(icon: Icons.menu, tooltip: 'Chats and projects', onPressed: () => Scaffold.of(context).openDrawer())),
+            if (chatList case final open?)
+              StudioIconButton(
+                icon: open ? Icons.menu_open : Icons.menu,
+                tooltip: open ? 'Hide the chat list' : 'Show the chat list',
+                size: 32,
+                onPressed: ref.read(settingsViewModelProvider.notifier).toggleChatList,
+              ),
             const SizedBox(width: 6),
             const StudioMark(),
             const SizedBox(width: 10),

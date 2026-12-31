@@ -8,6 +8,7 @@ import '../../history/view_model/history_view_model.dart';
 import '../../inputs/view_model/inputs_view_model.dart';
 import '../../projects/view_model/projects_view_model.dart';
 import '../../welcome/view_model/welcome_view_model.dart';
+import '../../workspace/view_model/notices_view_model.dart';
 import '../../workspace/view_model/workspace_view_model.dart';
 
 /// Forgets everything loaded or typed by the person who was signed in.
@@ -33,6 +34,7 @@ void forgetAccountData(Ref ref) {
     ..invalidate(screenshotViewModelProvider)
     ..invalidate(welcomeViewModelProvider)
     ..invalidate(workspaceViewModelProvider)
+    ..invalidate(noticesProvider)
     ..invalidate(previewSettingsProvider)
     ..invalidate(historyViewModelProvider)
     ..invalidate(overviewDaysProvider)

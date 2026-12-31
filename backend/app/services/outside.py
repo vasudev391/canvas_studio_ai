@@ -8,37 +8,41 @@ The addresses are fixed here, so a saved key can't be sent anywhere else."""
 import json
 import os
 import re
+import ssl
 import time
-from pathlib import Path
 from typing import NamedTuple
 
 import httpx
 import jwt
+import truststore
 from sqlalchemy.orm import Session
 
 from app.models import LlmProviderRow
-from app.services import app_settings
+from app.services import app_settings, gcloud
 from app.services.privacy import hide_personal_data
 
 
 class Service(NamedTuple):
     name: str
     url: str
+    models: str = ""  # Google's own list says what each model can do; the others have only the usual one
+    keys: str = ""  # where its API keys are made
 
 
 # The names are the ones of LlmKind in the app. Not "openai": in server.env that
 # is a company server that speaks OpenAI's language.
 SERVICES = {
-    "gemini": Service("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
-    "geminiCloud": Service("Google Cloud", "https://{host}/v1/projects/{project}/locations/{location}/endpoints/openapi"),
-    "claude": Service("Anthropic Claude", "https://api.anthropic.com"),
-    "openAiCloud": Service("OpenAI", "https://api.openai.com/v1"),
+    "gemini": Service("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/models", "aistudio.google.com/api-keys"),
+    "geminiCloud": Service("Google Cloud", "https://{host}/v1/projects/{project}/locations/{location}/endpoints/openapi", "https://{host}/v1beta1/publishers/google/models"),
+    "claude": Service("Anthropic Claude", "https://api.anthropic.com", keys="platform.claude.com/settings/keys"),
+    "openAiCloud": Service("OpenAI", "https://api.openai.com/v1", keys="platform.openai.com/api-keys"),
 }
 RETRIES = 2
 OFF = "AI models outside the company (Gemini, Claude, OpenAI) are turned off. A super admin can allow them in Admin → Settings."
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 NOT_A_FILE = "This isn't a Google Cloud service account file. In the Google Cloud console open IAM → Service accounts → Keys → Add key → JSON, and use that file."
-NOT_SIGNED_IN = "This computer isn't signed in to Google Cloud. On the computer that runs the Studio server, run: gcloud auth application-default login"
+NOT_SIGNED_IN = "The computer that runs the Studio isn't signed in to Google Cloud. Press Sign in with Google in Settings → AI model, or run there: gcloud auth login --update-adc"
+_TLS = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # trusts what this computer trusts: an office network may check traffic with a certificate of its own
 ROOMY = {"max_output_tokens": 32000, "context_window": 200000, "timeout_seconds": 900}  # as in the app's form
 OWN_WAY = ("chat_path", "models_path", "auth_header", "auth_prefix", "extra_headers")  # for the company's own servers only
 
@@ -93,11 +97,14 @@ def _project(value) -> str:
     return value
 
 
+def _host(location: str) -> str:
+    return "aiplatform.googleapis.com" if location == "global" else f"{location}-aiplatform.googleapis.com"
+
+
 def cloud_url(account: dict, location: str) -> str:
     if not re.fullmatch(r"[a-z]+(-[a-z]+)*\d*", location):
         raise ValueError("Enter a Google Cloud region, such as asia-south1, or global.")
-    host = "aiplatform.googleapis.com" if location == "global" else f"{location}-aiplatform.googleapis.com"
-    return SERVICES["geminiCloud"].url.format(host=host, project=_project(account.get("project_id")), location=location)
+    return SERVICES["geminiCloud"].url.format(host=_host(location), project=_project(account.get("project_id")), location=location)
 
 
 def _service_account(text: str) -> dict:
@@ -116,11 +123,10 @@ def _service_account(text: str) -> dict:
 
 def _pc_sign_in() -> dict:
     """Left by gcloud: https://cloud.google.com/docs/authentication/application-default-credentials"""
-    file = Path(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or Path.home() / ".config/gcloud/application_default_credentials.json")
     try:
-        text = file.read_text(encoding="utf-8")
+        text = gcloud.sign_in_file().read_text(encoding="utf-8")
         d = json.loads(text)
-        return _service_account(text) if d["type"] == "service_account" else {k: d[k] for k in ("client_id", "client_secret", "refresh_token")} | {"quota": d.get("quota_project_id")}
+        return _service_account(text) if d["type"] == "service_account" else {k: d[k] for k in ("client_id", "client_secret", "refresh_token")}
     except (OSError, ValueError, KeyError, TypeError):
         raise RuntimeError(NOT_SIGNED_IN) from None
 
@@ -154,10 +160,10 @@ def _token(a: dict) -> str:
     else:
         data = {"grant_type": "refresh_token", **{k: a[k] for k in ("client_id", "client_secret", "refresh_token")}}
     try:
-        r = httpx.post(TOKEN_URL, data=data, timeout=30)
+        r = httpx.post(TOKEN_URL, data=data, timeout=30, verify=_TLS)
         d = r.json()
-    except (httpx.HTTPError, ValueError):
-        raise RuntimeError(f"Couldn't reach Google to sign in. This computer needs internet access to {TOKEN_URL}.") from None
+    except (httpx.HTTPError, ValueError) as e:
+        raise RuntimeError(f"Couldn't reach Google to sign in. {_no_way(TOKEN_URL, e)}") from None
     if r.status_code != 200 or not d.get("access_token"):
         who_was = "the service account" if "private_key" in a else "the sign-in of this computer"
         raise RuntimeError(f"Google refused {who_was}: {str(d.get('error_description') or d.get('error') or r.status_code)[:200]}")
@@ -181,10 +187,62 @@ def problem(kind: str, key: str | None, settings: dict) -> str | None:
 # ---------------------------------------------------------------- asking
 
 
+def _no_way(address: str, e: Exception) -> str:
+    why = str(e.__cause__ or e)[:200]
+    if "certificate" in why.lower():
+        return f"The network answered with a certificate this computer doesn't trust. Ask IT to allow {address}. ({why})"
+    return f"The computer that runs the Studio needs internet access to {address}. ({why or type(e).__name__})"
+
+
+def _cloud(provider: LlmProviderRow, key: str) -> tuple[str, dict]:
+    """The address of the project on Google Cloud, and the headers of who asks."""
+    account = _account(provider, key)
+    try:
+        url = cloud_url(account, _location(provider))
+    except ValueError as e:
+        raise RuntimeError(str(e)) from None
+    headers = {"Authorization": f"Bearer {_token(account)}"}
+    if "private_key" not in account:  # a person's sign-in belongs to no project: Google refuses it unless one is named
+        headers["x-goog-user-project"] = account["project_id"]
+    return url, headers
+
+
+def _location(provider: LlmProviderRow) -> str:
+    return (provider.settings_json or {}).get("location") or "global"
+
+
+def _needs_key(provider: LlmProviderRow, key: str) -> None:
+    if not key and provider.kind != "geminiCloud":
+        raise RuntimeError(f"{SERVICES[provider.kind].name} needs an API key. Add it in Settings → AI model.")
+
+
+def _reason(answer, key: str) -> str:
+    """What the service itself says is wrong, without the key."""
+    try:
+        d = answer.json()
+        d = d[0] if isinstance(d, list) else d
+        said = str(d["error"]["message"])
+    except Exception:  # noqa: BLE001 — not every answer has one, or is JSON
+        return ""
+    return (said.replace(key, "…") if key else said).strip()[:400]
+
+
+def _refusal(provider: LlmProviderRow, status: int, said: str) -> str:
+    """What to do when the service doesn't let us in."""
+    s = SERVICES[provider.kind]
+    said = f' It says: "{said}"' if said else ""
+    if provider.kind == "geminiCloud":
+        return f"Google Cloud doesn't let this account use Gemini ({status}).{said} The project needs billing and the Vertex AI API (aiplatform.googleapis.com) turned on, and the account the role roles/aiplatform.user."
+    more = " A key from the Google Cloud console works only if it may use the Generative Language API, and a new key can take a minute." if provider.kind == "gemini" else ""
+    return f"{s.name} refused the API key ({status}).{said} Check that the whole key was copied, or make a new one at {s.keys}.{more}"
+
+
+_BAD_KEY = re.compile(r"\b(api|auth) key\b", re.IGNORECASE)  # Google answers 400, not 401, to a wrong one
+
+
 def _client(provider: LlmProviderRow, key: str):
     s = SERVICES[provider.kind]
-    if not key and provider.kind != "geminiCloud":
-        raise RuntimeError(f"{s.name} needs an API key. Add it in Settings → AI model.")
+    _needs_key(provider, key)
     # Loaded here: most installations never use them.
     import anthropic
     import openai
@@ -194,14 +252,9 @@ def _client(provider: LlmProviderRow, key: str):
     settings = provider.settings_json or {}
     more = {"base_url": s.url}
     if provider.kind == "geminiCloud":
-        account = _account(provider, key)
-        try:
-            more["base_url"] = cloud_url(account, settings.get("location") or "global")
-        except ValueError as e:
-            raise RuntimeError(str(e)) from None
-        key = _token(account)
-        if account.get("quota"):
-            more["default_headers"] = {"x-goog-user-project": account["quota"]}
+        more["base_url"], headers = _cloud(provider, key)
+        key = headers.pop("Authorization").removeprefix("Bearer ")
+        more["default_headers"] = headers
     return lib, make(api_key=key, timeout=float(settings.get("timeout_seconds") or 600), max_retries=RETRIES, **more)
 
 
@@ -214,9 +267,7 @@ def _asked(provider: LlmProviderRow, key: str, ask):
         with client:
             return ask(client)
     except (lib.AuthenticationError, lib.PermissionDeniedError) as e:
-        if cloud:
-            raise RuntimeError(f"Google Cloud doesn't let this account use Gemini ({e.status_code}). Give it the role roles/aiplatform.user, and turn on the Vertex AI API (aiplatform.googleapis.com) in the project.") from None
-        raise RuntimeError(f"{name} refused the API key ({e.status_code}). Check the key, and that it may use this model.") from None
+        raise RuntimeError(_refusal(provider, e.status_code, _reason(e.response, key))) from None
     except lib.NotFoundError:
         if cloud:
             raise RuntimeError(f"Google Cloud doesn't know the model '{provider.model}' in this region. Check its name, or use the region global.") from None
@@ -224,19 +275,34 @@ def _asked(provider: LlmProviderRow, key: str, ask):
     except lib.RateLimitError:
         raise RuntimeError(f"{name} says a limit is reached: too many requests, or no credit left. Wait a minute, or check the account.") from None
     except lib.APIStatusError as e:
-        raise RuntimeError(f"{name} answered {e.status_code}: {str(e.message).replace(key, '…')[:300]}") from None
+        said = _reason(e.response, key)
+        if _BAD_KEY.search(said):
+            raise RuntimeError(_refusal(provider, e.status_code, said)) from None
+        raise RuntimeError(f"{name} answered {e.status_code}: {said or 'no reason given'}") from None
     except lib.APITimeoutError:
         raise RuntimeError(f"{name} didn't answer in time. Raise the timeout in Settings → AI model, or ask for less at once.") from None
-    except lib.APIConnectionError:
-        raise RuntimeError(f"Couldn't reach {name}. This computer needs internet access to {'aiplatform.googleapis.com' if cloud else SERVICES[provider.kind].url}.") from None
+    except lib.APIConnectionError as e:
+        raise RuntimeError(f"Couldn't reach {name}. {_no_way('aiplatform.googleapis.com' if cloud else SERVICES[provider.kind].url, e)}") from None
     except lib.APIError as e:
         raise RuntimeError(f"{name} stopped with an error: {str(e.message).replace(key, '…')[:300]}") from None
 
 
 def _gemini(client, provider, messages, most) -> tuple[str, bool, int, int]:
+    import openai
+
+    try:
+        return _gemini_asked(client, provider, messages, {"max_tokens": most, "reasoning_effort": _effort(provider)})
+    except openai.BadRequestError as e:
+        # Not every Gemini knows these two, or as much room; none needs them.
+        if not re.search(r"reasoning|thinking|max_?(output_?)?tokens|maxOutputTokens", _reason(e.response, ""), re.IGNORECASE):
+            raise
+        return _gemini_asked(client, provider, messages, {})
+
+
+def _gemini_asked(client, provider, messages, options: dict) -> tuple[str, bool, int, int]:
     text, refused, size = "", False, None
     model = provider.model if provider.kind == "gemini" or "/" in provider.model else f"google/{provider.model}"
-    for chunk in client.chat.completions.create(model=model, messages=messages, max_tokens=most, reasoning_effort=_effort(provider), stream=True, stream_options={"include_usage": True}):
+    for chunk in client.chat.completions.create(model=model, messages=messages, **options, stream=True, stream_options={"include_usage": True}):
         size = chunk.usage or size
         for c in chunk.choices[:1]:
             text += (c.delta.content if c.delta else None) or ""
@@ -298,6 +364,7 @@ def complete(provider: LlmProviderRow, messages: list[dict], key: str) -> tuple[
     """Returns (answer text, usage dict), like llm_client.complete. The answer
     is streamed, as a long one would outlast a single reply. No temperature:
     the newest models refuse one."""
+    key = key.strip()  # a copied key often brings a space or a new line
     most = int((provider.settings_json or {}).get("max_output_tokens") or 32000)
     text, refused, read, written = _asked(provider, key, lambda c: _ASK[provider.kind](c, provider, _clean(messages), most))
     if refused:
@@ -313,7 +380,49 @@ def can_chat(names: list[str]) -> list[str]:
     return [n for n in names if not _OTHER_WORK.search(n)]
 
 
-def models(provider: LlmProviderRow, key: str) -> list[str]:
+def newest_first(names: list[str]) -> list[str]:
+    """Google's names, by version. The plain model of a version comes before its variants."""
+    def place(name: str):
+        version = re.match(r"gemini-(\d+)(?:\.(\d+))?", name)
+        return not name.startswith("gemini"), -int(version[1]) if version else 0, -int(version[2] or 0) if version else 0, name
+
+    return sorted(names, key=place)
+
+
+def _google_models(provider: LlmProviderRow, key: str) -> list[str]:
+    s = SERVICES[provider.kind]
     if provider.kind == "geminiCloud":
-        return []  # Google Cloud has no such list; the question that follows tells whether it works
-    return can_chat([m.id.removeprefix("models/") for m in _asked(provider, key, lambda c: list(c.models.list()))])
+        _, headers = _cloud(provider, key)
+        url, size = s.models.format(host=_host(_location(provider))), 100
+    else:
+        headers, url, size = {"x-goog-api-key": key}, s.models, 1000
+    names, page = [], ""
+    try:
+        with httpx.Client(headers=headers, timeout=30, verify=_TLS) as client:
+            for _ in range(20):
+                r = client.get(url, params={"pageSize": size, **({"pageToken": page} if page else {})})
+                if r.status_code != 200:
+                    said = _reason(r, key)
+                    if r.status_code in (401, 403) or _BAD_KEY.search(said):
+                        raise RuntimeError(_refusal(provider, r.status_code, said))
+                    raise RuntimeError(f"{s.name} didn't send its list of models ({r.status_code}). {said}".strip())
+                d = r.json()
+                for m in d.get("models") or d.get("publisherModels") or []:
+                    if "generateContent" in m.get("supportedGenerationMethods", ["generateContent"]):
+                        names.append(m["name"].rsplit("/", 1)[-1])
+                if not (page := d.get("nextPageToken") or ""):
+                    break
+    except (httpx.HTTPError, ValueError) as e:
+        raise RuntimeError(f"Couldn't reach {s.name}. {_no_way(httpx.URL(url).host, e)}") from None
+    if provider.kind == "geminiCloud":  # its list also has the ones for other work
+        names = [n for n in names if n.startswith("gemini")]
+    return newest_first(list(dict.fromkeys(names)))
+
+
+def models(provider: LlmProviderRow, key: str) -> list[str]:
+    """Every model of this key that can make a screen."""
+    key = key.strip()
+    _needs_key(provider, key)
+    if SERVICES[provider.kind].models:
+        return can_chat(_google_models(provider, key))
+    return can_chat([m.id for m in _asked(provider, key, lambda c: list(c.models.list()))])

@@ -11,4 +11,7 @@ class LlmRepository {
   Future<void> delete(String id) => _source.deleteLlmProvider(id);
   Future<void> setActive(String id) => _source.setActiveLlm(id);
   Future<LlmTestResult> test(LlmProvider p) => _source.testLlm(p);
+  Future<LlmTestResult> models(LlmProvider p) => _source.listLlmModels(p);
+  Future<GoogleSignIn> googleSignIn() => _source.googleSignIn();
+  Future<void> startGoogleSignIn() => _source.startGoogleSignIn();
 }

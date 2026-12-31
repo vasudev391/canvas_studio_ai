@@ -236,4 +236,14 @@ class HttpStudioDataSource implements StudioDataSource {
   @override
   Future<LlmTestResult> testLlm(LlmProvider p) async =>
       LlmTestResult.fromJson(await _api.post('/api/llm/test', body: {if (!p.isNew) 'id': p.id, ...p.toJson()}) as Map<String, dynamic>);
+
+  @override
+  Future<LlmTestResult> listLlmModels(LlmProvider p) async =>
+      LlmTestResult.fromJson(await _api.post('/api/llm/models', body: {if (!p.isNew) 'id': p.id, ...p.toJson()}) as Map<String, dynamic>);
+
+  @override
+  Future<GoogleSignIn> googleSignIn() async => GoogleSignIn.fromJson(await _api.get('/api/llm/google') as Map<String, dynamic>);
+
+  @override
+  Future<void> startGoogleSignIn() => _api.post('/api/llm/google/sign-in');
 }

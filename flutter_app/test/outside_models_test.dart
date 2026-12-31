@@ -27,9 +27,13 @@ import 'widget_test.dart' show settle;
 
 /// A Studio server that knows one Qwen, and remembers what it was sent.
 class Server {
-  Server({this.allowed = false, this.extra = const [], this.role = 'super_admin', this.refuse});
+  Server({this.allowed = false, this.extra = const [], this.role = 'super_admin', this.refuse, this.models = const ['gemini-4-carbon', 'gemini-3.8-flash'], this.google = const {'installed': true, 'busy': false, 'signed_in': false, 'error': '', 'projects': []}, this.afterSignIn});
   final String role;
   final String? refuse; // the model name it won't save
+  List<String>? models; // of the key; null: the key is wrong
+  Map<String, dynamic> google; // the Google Cloud sign-in of its computer
+  final Map<String, dynamic>? afterSignIn;
+  final listed = <Map<String, dynamic>>[]; // whose models were asked for
   bool allowed;
   final List<Map<String, dynamic>> extra;
   final sent = <(String, Map<String, dynamic>)>[];
@@ -38,6 +42,10 @@ class Server {
   late final client = MockClient((r) async {
     http.Response ok(Object b) => http.Response(jsonEncode(b), 200, headers: {'content-type': 'application/json'});
     final p = r.url.path;
+    if (p == '/api/llm/models') {
+      listed.add(jsonDecode(r.body) as Map<String, dynamic>);
+      return ok(models == null ? {'ok': false, 'message': 'Google Gemini refused the API key (400).', 'models': []} : {'ok': true, 'message': '', 'models': models});
+    }
     if (r.method != 'GET' && p != '/api/auth/login') sent.add(('${r.method} $p', r.body.startsWith('{') ? jsonDecode(r.body) as Map<String, dynamic> : {}));
     if (p == '/api/auth/login') return ok({'access': 'a', 'refresh': 'r', 'user': {'id': 'boss', 'name': 'Boss', 'email': 'boss@example.com', 'role': role, 'status': 'active'}});
     if (p == '/api/llm/providers' && r.method == 'GET') {
@@ -51,6 +59,15 @@ class Server {
       final b = jsonDecode(r.body) as Map<String, dynamic>;
       if (b['model'] == refuse) return http.Response(jsonEncode({'detail': 'No room'}), 422, headers: {'content-type': 'application/json'});
       return ok({...b, 'id': r.method == 'PATCH' ? p.split('/').last : 'new${sent.length}', 'has_api_key': true});
+    }
+    if (p == '/api/llm/google') {
+      final now = google;
+      if (google['busy'] == true) google = afterSignIn!; // the person finished on Google's page
+      return ok(now);
+    }
+    if (p == '/api/llm/google/sign-in') {
+      google = {...google, 'busy': true};
+      return ok({'busy': true});
     }
     if (p == '/api/llm/test') return ok({'ok': true, 'message': 'Answered', 'models': ['gemini-4-carbon', 'gemini-3.8-flash'], 'model_found': true});
     if (p == '/api/admin/plans') return ok([{'id': 'p', 'is_default': true, 'monthly_generations': 100, 'daily_generations': 20, 'max_upload_mb': 25}]);
@@ -121,7 +138,7 @@ void main() {
     expect(find.textContaining('A super admin can allow them in Admin → Settings'), findsOneWidget);
   });
 
-  testWidgets('Gemini needs only a key: no address, and it says what leaves the company', (tester) async {
+  testWidgets('Gemini needs only a key: no address, and it says once who gets the files', (tester) async {
     final s = Server(allowed: true);
     await open(tester, s, Routes.aiModelEdit('new'));
     for (final x in services) {
@@ -133,6 +150,7 @@ void main() {
     expect(find.text('Custom on-prem server'), findsOneWidget); // the chip, not the panel
     expect(find.text('HTML prototype'), findsNothing); // temperatures: these models refuse them
     expect(find.textContaining('are sent to Google'), findsOneWidget);
+    expect(find.textContaining(RegExp('outside', caseSensitive: false)), findsNothing);
     expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Max output tokens')).controller!.text, '32000'); // what will be saved
     expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Context window')).controller!.text, '200000');
 
@@ -175,15 +193,17 @@ void main() {
     expect(body.containsKey('api_key'), isFalse);
   });
 
-  testWidgets('in the list and in the chat an outside model is marked', (tester) async {
+  testWidgets('the list and the chat don’t repeat where a model is', (tester) async {
     final s = Server(allowed: true, extra: [{'id': 'g', 'name': 'Company Gemini', 'kind': 'gemini', 'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai', 'model': 'gemini-4-carbon', 'has_api_key': true}]);
     final c = await open(tester, s, Routes.aiModels);
-    expect(find.text('outside the company'), findsOneWidget);
+    expect(find.text('Company Gemini'), findsOneWidget);
+    expect(find.textContaining('outside', findRichText: true), findsNothing);
     c.read(routerProvider).go(Routes.newChat);
     await settle(tester);
     await tester.tap(find.text('q'));
     await settle(tester);
-    expect(find.text('outside the company'), findsOneWidget);
+    expect(find.text('Company Gemini'), findsOneWidget);
+    expect(find.textContaining('outside'), findsNothing);
     await tester.pump(const Duration(seconds: 10)); // the drawing on that page
   });
 
@@ -287,9 +307,9 @@ void main() {
       await open(tester, s, Routes.aiModelEdit('new'));
       await tester.tap(chip('Google Gemini'));
       await settle(tester);
-      await tester.tap(find.text('This computer’s sign-in'));
+      await tester.tap(find.text('Google sign-in'));
       await settle(tester);
-      expect(find.textContaining('gcloud auth application-default login'), findsOneWidget);
+      expect(button('Sign in with Google'), findsOneWidget);
       await tester.tap(button('Save'));
       await settle(tester);
       expect(find.text('Enter the Google Cloud project ID'), findsOneWidget);
@@ -312,7 +332,7 @@ void main() {
 
       await tap(chip('Google Gemini'));
       final marked = tester.widget<ChoiceChip>(chip('Google Gemini')).side;
-      await tap(find.text('This computer’s sign-in'));
+      await tap(find.text('Google sign-in'));
       await tap(find.text('Google Cloud file'));
       await tap(button('Choose file'));
       expect(tester.widget<ChoiceChip>(chip('Google Gemini')).side, marked);
@@ -323,7 +343,7 @@ void main() {
       await tester.tap(chip('Google Gemini'));
       await settle(tester);
       expect(find.text('Google Cloud file'), findsOneWidget);
-      expect(find.text('This computer’s sign-in'), findsNothing);
+      expect(find.text('Google sign-in'), findsNothing);
     });
 
     test('a pasted service account file is understood', () {

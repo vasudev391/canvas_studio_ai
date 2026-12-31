@@ -9,7 +9,7 @@ from app.deps import client_ip, current_user, get_session, get_settings
 from app.models import LlmProviderRow, User, UserLimit
 from app.schemas.studio import IdIn, ProviderIn
 from app.serializers import provider_json
-from app.services import addresses, audit, outside, running
+from app.services import addresses, audit, gcloud, llm_client, outside, running
 from app.services.secrets import encrypt
 
 router = APIRouter(prefix="/api/llm", tags=["ai models"])
@@ -26,7 +26,7 @@ def _apply(p: LlmProviderRow, body: ProviderIn, settings: Settings) -> None:
         p.base_url = outside.shown_url(body.kind)
         p.settings_json = {k: v for k, v in p.settings_json.items() if k not in outside.OWN_WAY}
     if body.api_key is not None:  # empty string clears it
-        p.api_key_encrypted = encrypt(body.api_key, settings.key_encryption_key or settings.jwt_secret)
+        p.api_key_encrypted = encrypt(body.api_key.strip(), settings.key_encryption_key or settings.jwt_secret)
 
 
 def _is_admin(user: User) -> bool:
@@ -178,19 +178,60 @@ def set_active(body: IdIn, request: Request, user: User = Depends(current_user),
     return Response(status_code=204)
 
 
-@router.post("/test")
-def test(body: ProviderIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
+def _as_filled_in(body: ProviderIn, user: User, session: Session, settings: Settings) -> LlmProviderRow:
+    """The model of the form, not saved, with the saved key when none was typed."""
     pid = (body.model_extra or {}).get("id")
     saved = session.get(LlmProviderRow, pid) if pid else None
     if saved is not None and not _visible(saved, user):
         _404()
     if saved is not None and not _editable(saved, user):
         _only_if_allowed(session, saved.kind)
-        p = saved  # as saved: a changed address would receive the shared key
-    else:
-        _check(session, user, body)
-        p = LlmProviderRow(owner_id=None if _is_admin(user) else user.id, kind=saved.kind if saved else None, settings_json=dict(saved.settings_json) if saved else {}, api_key_encrypted=saved.api_key_encrypted if saved else "")
-        _apply(p, body, settings)
+        return saved  # as saved: a changed address would receive the shared key
+    _check(session, user, body)
+    p = LlmProviderRow(owner_id=None if _is_admin(user) else user.id, kind=saved.kind if saved else None, settings_json=dict(saved.settings_json) if saved else {}, api_key_encrypted=saved.api_key_encrypted if saved else "")
+    _apply(p, body, settings)
+    return p
+
+
+@router.post("/models")
+def models(body: ProviderIn, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
+    """What the key in the form gives, before anything is saved."""
+    p = _as_filled_in(body, user, session, settings)
+    session.commit()  # don't hold the database while the service answers
+    result = llm_client.models(p, key_secret=settings.key_encryption_key or settings.jwt_secret)
+    return {**result, "at": datetime.now(UTC).isoformat()}
+
+
+def _may_sign_in(session: Session, user: User) -> None:
+    if not _is_admin(user):
+        raise HTTPException(403, "Only an admin can use the Google Cloud sign-in of this computer.")
+    _only_if_allowed(session, "geminiCloud")
+
+
+@router.get("/google")
+def google(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Is this computer signed in to Google Cloud, and to which projects?"""
+    _may_sign_in(session, user)
+    session.commit()
+    return gcloud.status()
+
+
+@router.post("/google/sign-in")
+def google_sign_in(request: Request, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Opens Google's sign-in page on the computer that runs this server."""
+    _may_sign_in(session, user)
+    try:
+        gcloud.sign_in()
+    except RuntimeError as e:
+        raise HTTPException(422, str(e)) from None
+    audit.log(session, user, "model.google_sign_in", "llm_provider", ip=client_ip(request))
+    session.commit()
+    return {"busy": True}
+
+
+@router.post("/test")
+def test(body: ProviderIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
+    p = _as_filled_in(body, user, session, settings)
     with running.job(session, user, limited=False):
         session.commit()  # the test can take a minute; don't hold the database meanwhile
         result = request.app.state.llm_probe(p, key_secret=settings.key_encryption_key or settings.jwt_secret)

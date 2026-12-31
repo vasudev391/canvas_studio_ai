@@ -2,6 +2,20 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 31 December 2026, only HTML, models by key, Google sign-in, where to find the values
+
+- **Only HTML screens are made.** When a model answers with Flutter or other program code, it is asked once more for the same screen as HTML. If that fails too, a short message says so, without the code. The setting "HTML → Flutter code" is gone.
+- **The models load by themselves** as soon as a key is entered: all models of the key that can make a screen, newest first, with a search box. This works for Gemini, Claude, OpenAI and company servers. If the suggested model isn't on the key, another one is chosen.
+- **A refused key says why**, in the words of the service, and where to make a new one. Spaces around a copied key no longer matter. A Gemini model that doesn't know an option is asked without it. The certificates of the office network are trusted, as the computer does.
+- **Sign in with Google.** In the Gemini form, an admin presses the button, finishes on Google's page on the computer that runs the Studio, and picks a project. It needs Google's tool gcloud there. The chosen project is now always named to Google, which refused many sign-ins without it.
+- **Where to find the values:** a page in Settings → AI model, and a button in the form, say for every box what to enter and where to get it.
+- "Outside the company" is no longer repeated in the chat and the list. The form says once who gets your files.
+- **The sign-in boxes are empty after signing in**, and after changing between User login and Admin login. The browser no longer fills them in by itself.
+- **Drag the preview to any size.** Pull the right edge, the bottom edge or the corner of the device. Mobile, Tablet and Desktop each keep their own size until a refresh. A double-click on the edge brings the normal size back. The full screen and the PDF use the same size.
+- **The menus on the left get small.** In the admin panel only the icons stay; beside a chat the chat list hides. The choice is kept in the browser.
+- **You see when a chat is done.** Under the newest answer: Finished, Your turn, or It didn’t work, with what you can do next. In the chat list: a mark. On another page: a message with **Open**. In another tab or program: a notification of the browser, which asks once if it may. And a short sound. Settings → **When the AI is done** turns the last two off. Browser notifications need https or the app on this computer; at a plain http address on the office network the other signs still work.
+- The database has not changed, so the version before this one still opens it.
+
 ## 31 December 2026, requirement check, tap to change, views, approval, PDF
 
 - **Check requirements.** On the newest answer of a chat with a document, the AI compares the screens with your files and lists what is done, what is missing and which screens aren't made yet. **Add it** asks for a missing one, **Add all** for every one. "Done" needs words that are really on the screen, and a point that isn't in your files is left out. The AI can still be wrong. It doesn't count as a generation; long files are read in up to 12 parts.

@@ -524,6 +524,7 @@ class DesignPlan {
   final List<String> answers; // same order as questions; '' = not answered
 
   bool get waiting => status == PlanStatus.waiting;
+  String get startLabel => built.isEmpty ? 'Start building' : 'Go on';
 
   DesignPlan approved(List<String> answers) => _with(PlanStatus.approved, answers, findings);
   DesignPlan reopened() => _with(PlanStatus.waiting, const [], findings);
@@ -1061,6 +1062,24 @@ class LlmProvider {
       lastTest: j['last_test'] is Map ? LlmTestResult.fromJson(j['last_test'] as Map<String, dynamic>) : null,
     );
   }
+}
+
+/// The Google Cloud sign-in of the computer that runs the Studio server.
+class GoogleSignIn {
+  const GoogleSignIn({this.installed = false, this.busy = false, this.signedIn = false, this.error = '', this.projects = const []});
+  final bool installed; // gcloud, Google's own tool
+  final bool busy; // somebody is on Google's page now
+  final bool signedIn;
+  final String error;
+  final List<({String id, String name})> projects;
+
+  factory GoogleSignIn.fromJson(Map<String, dynamic> j) => GoogleSignIn(
+        installed: j['installed'] as bool? ?? false,
+        busy: j['busy'] as bool? ?? false,
+        signedIn: j['signed_in'] as bool? ?? false,
+        error: j['error'] as String? ?? '',
+        projects: [for (final p in j['projects'] as List? ?? const []) if (p is Map) (id: '${p['id']}', name: '${p['name']}')],
+      );
 }
 
 class LlmTestResult {

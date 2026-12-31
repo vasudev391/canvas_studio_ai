@@ -16,6 +16,7 @@ import '../../auth/view_model/session_view_model.dart';
 import '../../chat/view_model/chats_view_model.dart';
 import '../../chat/view_model/file_box.dart';
 import '../../collab/view_model/collab_view_models.dart';
+import 'notices_view_model.dart';
 
 // ------------------------------------------------------- Preview settings
 
@@ -35,19 +36,28 @@ extension PreviewDeviceX on PreviewDevice {
 }
 
 class PreviewSettings {
-  const PreviewSettings({this.device = PreviewDevice.mobile, this.zoom = 1, this.chatPanelOpen = true});
+  const PreviewSettings({this.device = PreviewDevice.mobile, this.zoom = 1, this.chatPanelOpen = true, this.sizes = const {}});
   final PreviewDevice device;
   final double zoom;
   final bool chatPanelOpen;
-  PreviewSettings copyWith({PreviewDevice? device, double? zoom, bool? chatPanelOpen}) =>
-      PreviewSettings(device: device ?? this.device, zoom: zoom ?? this.zoom, chatPanelOpen: chatPanelOpen ?? this.chatPanelOpen);
+  final Map<PreviewDevice, Size> sizes; // changed by dragging
+  Size get size => sizes[device] ?? device.size;
+  PreviewSettings copyWith({PreviewDevice? device, double? zoom, bool? chatPanelOpen, Map<PreviewDevice, Size>? sizes}) =>
+      PreviewSettings(device: device ?? this.device, zoom: zoom ?? this.zoom, chatPanelOpen: chatPanelOpen ?? this.chatPanelOpen, sizes: sizes ?? this.sizes);
 }
 
-/// Device size, zoom and chat panel: kept when you switch chats.
+/// Device, its size, zoom and chat panel: kept when you switch chats.
 class PreviewSettingsViewModel extends Notifier<PreviewSettings> {
   @override
   PreviewSettings build() => const PreviewSettings();
   void setDevice(PreviewDevice d) => state = state.copyWith(device: d);
+
+  /// Of the device on screen, in whole pixels; null = its normal size.
+  void setSize(Size? s) => state = state.copyWith(sizes: {
+        for (final e in state.sizes.entries)
+          if (e.key != state.device) e.key: e.value,
+        if (s != null) state.device: Size(s.width.clamp(240, 2560).roundToDouble(), s.height.clamp(320, 2560).roundToDouble()),
+      });
   void setZoom(double z) => state = state.copyWith(zoom: z.clamp(0.5, 1.5).toDouble());
   void toggleChatPanel() => state = state.copyWith(chatPanelOpen: !state.chatPanelOpen);
 }
@@ -57,7 +67,7 @@ final previewSettingsProvider = NotifierProvider<PreviewSettingsViewModel, Previ
 // ------------------------------------------------------- Workspace (chat)
 
 class WorkspaceState {
-  const WorkspaceState({this.viewingRevisionId, this.generating = false, this.received = 0, this.attachments = const [], this.stopping = false, this.editing = false, this.error, this.picking = false, this.part, this.view = ''});
+  const WorkspaceState({this.viewingRevisionId, this.generating = false, this.received = 0, this.attachments = const [], this.stopping = false, this.editing = false, this.error, this.picking = false, this.part, this.view = '', this.typeHere = 0});
   final bool picking; // the next tap on the screen picks a part of it
   final PickedPart? part; // what the next message is about; null = the whole screen
   final String view; // empty, error or loading; '' = normal
@@ -68,8 +78,10 @@ class WorkspaceState {
   final bool stopping; // Stop was pressed, the work hasn't ended yet
   final bool editing; // what is sent next takes the place of my last message
   final String? error;
+  final int typeHere; // goes up when the cursor should go to the chat box
 
-  WorkspaceState copyWith({Object? viewingRevisionId = _keep, bool? generating, int? received, List<Attachment>? attachments, bool? stopping, bool? editing, Object? error = _keep, bool? picking, Object? part = _keep, String? view}) => WorkspaceState(
+  WorkspaceState copyWith({int? typeHere, Object? viewingRevisionId = _keep, bool? generating, int? received, List<Attachment>? attachments, bool? stopping, bool? editing, Object? error = _keep, bool? picking, Object? part = _keep, String? view}) => WorkspaceState(
+        typeHere: typeHere ?? this.typeHere,
         picking: picking ?? this.picking,
         part: part == _keep ? this.part : part as PickedPart?,
         view: view ?? this.view,
@@ -96,7 +108,10 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
   @override
   WorkspaceState build() {
     final guard = ref.read(leaveGuardProvider);
-    listenSelf((_, s) => guard.set(chatId, s.generating));
+    listenSelf((old, s) {
+      guard.set(chatId, s.generating);
+      if ((old?.generating ?? false) != s.generating) ref.read(noticesProvider.notifier).working(chatId, s.generating);
+    });
     ref.onDispose(() => guard.set(chatId, false));
     return const WorkspaceState();
   }
@@ -138,6 +153,12 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
 
   /// The message being typed: kept while the chat box is off the screen.
   String draft = '';
+
+  /// Puts the cursor in the chat box, with [start] when nothing is typed there.
+  void writeNext([String start = '']) {
+    if (draft.trim().isEmpty) draft = start;
+    state = state.copyWith(typeHere: state.typeHere + 1);
+  }
 
   String _draftBefore = ''; // what I was typing when I started to edit
 
@@ -550,6 +571,7 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
     _following++; // nobody needs to hear how far it is now
     state = state.copyWith(generating: false, stopping: false);
     ref.invalidate(myUsageProvider);
+    ref.read(noticesProvider.notifier).finished(chatId);
     await _chats.persist(chatId);
   }
 
@@ -701,7 +723,10 @@ class WorkspaceViewModel extends Notifier<WorkspaceState> with FileBox<Workspace
         _step('Comparing REV ${chat.current!.id} with your files');
         try {
           final (:id, :reply) = await ref.read(chatRepositoryProvider).checkRequirements(chatId, llm);
-          if (ref.mounted) _setLast((m) => ChatMessage(id: id, sender: Sender.ai, text: reply));
+          if (ref.mounted) {
+            _setLast((m) => ChatMessage(id: id, sender: Sender.ai, text: reply));
+            ref.read(noticesProvider.notifier).finished(chatId);
+          }
           return true;
         } catch (e, st) {
           if (!ref.mounted) return false;

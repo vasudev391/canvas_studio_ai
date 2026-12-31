@@ -69,7 +69,6 @@ class _ModelPickerChipState extends ConsumerState<ModelPickerChip> {
           for (final p in s.providers)
             PopupMenuItem(
               value: 'use:${p.id}',
-              padding: EdgeInsets.symmetric(horizontal: 12, vertical: p.kind.isOutside ? 6 : 0), // three lines
               child: Row(children: [
                 Icon(p.id == s.activeId ? Icons.radio_button_checked : Icons.radio_button_off, size: 16, color: p.id == s.activeId ? c.accent : c.lineStrong),
                 const SizedBox(width: 10),
@@ -77,7 +76,6 @@ class _ModelPickerChipState extends ConsumerState<ModelPickerChip> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text(p.name, overflow: TextOverflow.ellipsis),
                     Text('${p.model.isEmpty ? 'no model set' : p.model}${p.personal ? ' · only you' : ''}', overflow: TextOverflow.ellipsis, style: mono(context, size: 11, color: c.text3)),
-                    if (p.kind.isOutside) Text('outside the company', overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: c.warning)),
                   ]),
                 ),
               ]),

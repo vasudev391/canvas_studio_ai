@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
@@ -72,9 +74,11 @@ final aiModelsViewModelProvider = AsyncNotifierProvider<AiModelsViewModel, LlmSe
 final activeLlmProvider = Provider<LlmProvider?>((ref) => ref.watch(aiModelsViewModelProvider).value?.active);
 
 /// A refusal (an address outside the company network, say) is a result to show.
-Future<LlmTestResult> _tested(Ref ref, LlmProvider p) async {
+Future<LlmTestResult> _tested(Ref ref, LlmProvider p) => _orWhy(() => ref.read(llmRepositoryProvider).test(p));
+
+Future<LlmTestResult> _orWhy(Future<LlmTestResult> Function() ask) async {
   try {
-    return await ref.read(llmRepositoryProvider).test(p);
+    return await ask();
   } on ApiException catch (e) {
     return LlmTestResult(ok: false, message: e.message, at: DateTime.now());
   }
@@ -86,12 +90,15 @@ Future<LlmTestResult> _tested(Ref ref, LlmProvider p) async {
 Map<String, String> llmProblems(LlmProvider p) => LlmEditorState(draft: p).errors;
 
 class LlmEditorState {
-  const LlmEditorState({required this.draft, this.testing = false, this.saving = false, this.test, this.showErrors = false});
+  const LlmEditorState({required this.draft, this.testing = false, this.saving = false, this.test, this.showErrors = false, this.models = const [], this.listing = false, this.noModels});
   final LlmProvider draft;
   final bool testing;
   final bool saving;
   final LlmTestResult? test;
   final bool showErrors; // only after the user tries to save
+  final List<String> models; // what the key gives
+  final bool listing; // they are on their way
+  final String? noModels; // why there are none
 
   /// Field → message, for inline errors.
   Map<String, String> get errors {
@@ -113,12 +120,15 @@ class LlmEditorState {
     return e;
   }
 
-  LlmEditorState copyWith({LlmProvider? draft, bool? testing, bool? saving, Object? test = _keep, bool? showErrors}) => LlmEditorState(
+  LlmEditorState copyWith({LlmProvider? draft, bool? testing, bool? saving, Object? test = _keep, bool? showErrors, List<String>? models, bool? listing, Object? noModels = _keep}) => LlmEditorState(
         draft: draft ?? this.draft,
         testing: testing ?? this.testing,
         saving: saving ?? this.saving,
         test: test == _keep ? this.test : test as LlmTestResult?,
         showErrors: showErrors ?? this.showErrors,
+        models: models ?? this.models,
+        listing: listing ?? this.listing,
+        noModels: noModels == _keep ? this.noModels : noModels as String?,
       );
   static const _keep = Object();
 }
@@ -130,11 +140,52 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
 
   @override
   LlmEditorState build() {
+    ref.onDispose(() => _soon?.cancel());
     final existing = ref.read(aiModelsViewModelProvider).value?.providers.where((p) => p.id == id).firstOrNull;
-    return LlmEditorState(draft: existing ?? LlmProvider.blank(LlmKind.vllm), test: existing?.lastTest);
+    final draft = existing ?? LlmProvider.blank(LlmKind.vllm);
+    if (draft.kind.isOutside && _hasKey(draft)) _soon = Timer(Duration.zero, listModels);
+    return LlmEditorState(draft: draft, test: existing?.lastTest, models: existing?.lastTest?.models ?? const []);
   }
 
-  void edit(LlmProvider Function(LlmProvider) change) => state = state.copyWith(draft: change(state.draft));
+  void edit(LlmProvider Function(LlmProvider) change) {
+    final before = state.draft;
+    state = state.copyWith(draft: change(before));
+    if (_who(before) != _who(state.draft)) _listSoon();
+  }
+
+  // ---------------------------------------------- the models of the key
+  Timer? _soon;
+  int _asked = 0;
+
+  /// Whose models they are.
+  static Object _who(LlmProvider p) => (p.kind, p.apiKey?.trim(), p.googlePcSignIn, p.project, p.location);
+
+  static bool _hasKey(LlmProvider p) => p.kind == LlmKind.geminiCloud && p.googlePcSignIn ? p.project.trim().length > 5 : (p.apiKey?.trim() ?? (p.hasApiKey ? 'a saved one' : '')).length > 5;
+
+  /// With another key the list starts again, once the typing stops.
+  void _listSoon() {
+    _soon?.cancel();
+    _asked++;
+    state = state.copyWith(models: const [], listing: false, noModels: null);
+    if (_hasKey(state.draft) && !state.errors.containsKey('baseUrl')) _soon = Timer(const Duration(milliseconds: 700), listModels);
+  }
+
+  Future<void> listModels() async {
+    final mine = ++_asked;
+    state = state.copyWith(listing: true, noModels: null);
+    final r = await _orWhy(() => ref.read(llmRepositoryProvider).models(state.draft));
+    if (!ref.mounted || mine != _asked) return;
+    _took(r.models);
+    state = state.copyWith(listing: false, noModels: r.models.isEmpty ? r.message : null);
+  }
+
+  /// Shows [models]. The suggested model gives way when this key doesn't have it.
+  void _took(List<String> models) {
+    final d = state.draft;
+    final open = d.model.trim().isEmpty || d.isNew && d.model == d.kind.suggestedModel;
+    final best = models.where((m) => !RegExp('preview|exp|lite|nano|mini|latest').hasMatch(m)).firstOrNull ?? models.firstOrNull;
+    state = state.copyWith(models: models, draft: open && d.kind.isOutside && best != null && !models.contains(d.model) ? d.copyWith(model: best) : d);
+  }
 
   /// Takes over pasted settings (the same model when one is being edited) and tests them.
   Future<void> fill(LlmProvider p) {
@@ -152,6 +203,7 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
       final fresh = LlmProvider.blank(k);
       final ownName = LlmKind.values.every((x) => LlmProvider.blank(x).name != d.name);
       state = state.copyWith(draft: fresh.copyWith(id: d.id, name: ownName ? d.name : null), test: null);
+      _listSoon();
       return;
     }
     final typed = LlmKind.values.every((x) => x.defaultBaseUrl != d.baseUrl);
@@ -191,7 +243,13 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
   Future<void> test() async {
     state = state.copyWith(testing: true, test: null);
     final r = await _tested(ref, state.draft.copyWith(model: state.draft.modelNames.firstOrNull ?? ''));
-    if (ref.mounted) state = state.copyWith(testing: false, test: r);
+    if (!ref.mounted) return;
+    state = state.copyWith(testing: false, test: r);
+    if (r.models.isEmpty) return;
+    _soon?.cancel();
+    _asked++; // the test brought them along
+    _took(r.models);
+    state = state.copyWith(listing: false, noModels: null);
   }
 
   /// Returns true when saved.
@@ -219,3 +277,36 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
 }
 
 final llmEditorViewModelProvider = NotifierProvider.autoDispose.family<LlmEditorViewModel, LlmEditorState, String>(LlmEditorViewModel.new);
+
+// ------------------------------------------------- Google Cloud sign-in
+
+/// The sign-in of the computer that runs the server; looks again while
+/// somebody is on Google's page.
+class GoogleSignInViewModel extends AsyncNotifier<GoogleSignIn> {
+  Timer? _again;
+
+  @override
+  Future<GoogleSignIn> build() {
+    ref.onDispose(() => _again?.cancel());
+    return _look();
+  }
+
+  Future<GoogleSignIn> _look() async {
+    final s = await ref.read(llmRepositoryProvider).googleSignIn();
+    if (ref.mounted && s.busy) _again = Timer(const Duration(seconds: 2), refresh);
+    return s;
+  }
+
+  Future<void> refresh() async {
+    _again?.cancel();
+    final s = await AsyncValue.guard(_look);
+    if (ref.mounted) state = s;
+  }
+
+  Future<void> signIn() async {
+    await ref.read(llmRepositoryProvider).startGoogleSignIn();
+    if (ref.mounted) await refresh();
+  }
+}
+
+final googleSignInProvider = AsyncNotifierProvider.autoDispose<GoogleSignInViewModel, GoogleSignIn>(GoogleSignInViewModel.new, retry: (_, __) => null);

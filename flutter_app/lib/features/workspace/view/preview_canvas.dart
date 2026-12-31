@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -109,7 +110,7 @@ class PreviewToolbar extends ConsumerWidget {
           tooltip: 'Download',
           onSelected: (v) async {
             if (v == 'pdf') {
-              HtmlPreview.printScreens(shown.html, device: settings.device.size, title: '${chat.title} · REV ${shown.id}');
+              HtmlPreview.printScreens(shown.html, device: settings.size, title: '${chat.title} · REV ${shown.id}');
               return showStudioSnack(context, 'The print window opens. Choose “Save as PDF” there.');
             }
             final ok = v == 'zip'
@@ -203,7 +204,7 @@ class PreviewCanvas extends ConsumerWidget {
 
     return DraftingGrid(
       child: LayoutBuilder(builder: (context, box) {
-        final dev = settings.device.size;
+        final dev = settings.size;
         final showChrome = box.maxWidth > 520;
         // Room for the dimension lines (left and top) and a margin all round.
         final padL = showChrome ? 40.0 : 12.0, padT = showChrome ? 32.0 : 12.0, pad = showChrome ? 24.0 : 12.0;
@@ -214,6 +215,8 @@ class PreviewCanvas extends ConsumerWidget {
         final w = dev.width * scale, h = dev.height * scale;
         final viewingOld = shown != null && shown.id != chat?.current?.id;
         final labels = showChrome && w >= 90 && h >= 90;
+        // Centred, an edge moves by half of what the size changes.
+        final perX = (w + padL + pad <= box.maxWidth ? 2 : 1) / scale, perY = (h + padT + pad <= box.maxHeight ? 2 : 1) / scale;
 
         // The device lays out at its real size (so the page renders as on that
         // device), then FittedBox scales it. The board is at least as big as
@@ -224,16 +227,20 @@ class PreviewCanvas extends ConsumerWidget {
           height: math.max(box.maxHeight, h + padT + pad),
           child: Center(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(padL, padT, pad, pad),
+              padding: EdgeInsets.only(left: padL, top: padT),
               child: SizedBox(
-                width: w,
-                height: h,
+                width: w + pad, // the room for the handles
+                height: h + pad,
                 child: Stack(clipBehavior: Clip.none, children: [
                   if (labels) ...[
-                    Positioned(left: 0, right: 0, top: -24, child: _Dimension('${dev.width.round()} px', horizontal: true, color: c.reference)),
-                    Positioned(top: 0, bottom: 0, left: -32, child: _Dimension('${dev.height.round()} px', horizontal: false, color: c.reference)),
+                    Positioned(left: 0, width: w, top: -24, child: _Dimension('${dev.width.round()} px', horizontal: true, color: c.reference)),
+                    Positioned(top: 0, height: h, left: -32, child: _Dimension('${dev.height.round()} px', horizontal: false, color: c.reference)),
                   ],
-                  Positioned.fill(
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    width: w,
+                    height: h,
                     child: FittedBox(
                       fit: BoxFit.fill,
                       child: SizedBox(
@@ -257,6 +264,11 @@ class PreviewCanvas extends ConsumerWidget {
                       ),
                     ),
                   ),
+                  if (showChrome) ...[
+                    Positioned(left: w, top: 0, width: pad, height: h, child: _SizeHandle(key: const Key('size-width'), perX: perX)),
+                    Positioned(left: 0, top: h, width: w, height: pad, child: _SizeHandle(key: const Key('size-height'), perY: perY)),
+                    Positioned(left: w, top: h, width: pad, height: pad, child: _SizeHandle(key: const Key('size-both'), perX: perX, perY: perY)),
+                  ],
                 ]),
               ),
             ),
@@ -265,6 +277,8 @@ class PreviewCanvas extends ConsumerWidget {
 
         return ClipRect(
           child: Stack(children: [
+          // Behind the device, so it never covers the screen or a handle.
+          if (box.maxWidth > 760 && chat != null && shown != null && settings.zoom <= 1) Positioned(right: 16, bottom: 16, child: TitleBlock(chat: chat, revision: shown)),
           Positioned.fill(child: _ZoomScroll(child: board)),
           if (ws.generating) Positioned(top: 0, left: 0, right: 0, child: LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent)),
           if (ws.generating && shown != null)
@@ -304,10 +318,59 @@ class PreviewCanvas extends ConsumerWidget {
                 ]),
               ),
             ),
-          if (box.maxWidth > 760 && chat != null && shown != null && settings.zoom <= 1) Positioned(right: 16, bottom: 16, child: TitleBlock(chat: chat, revision: shown)),
         ]),
         );
       }),
+    );
+  }
+}
+
+/// An edge or the corner of the device: drag it to change the size. [perX] and
+/// [perY]: pixels of the device per pixel dragged; 0 = not in that direction.
+class _SizeHandle extends ConsumerStatefulWidget {
+  const _SizeHandle({super.key, this.perX = 0, this.perY = 0});
+  final double perX, perY;
+  @override
+  ConsumerState<_SizeHandle> createState() => _SizeHandleState();
+}
+
+class _SizeHandleState extends ConsumerState<_SizeHandle> {
+  bool _hover = false;
+  Size? _to; // where the drag is, also past the smallest and biggest size
+
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    final vm = ref.read(previewSettingsProvider.notifier);
+    final x = widget.perX > 0, y = widget.perY > 0;
+    final color = _hover || _to != null ? c.accent : c.lineStrong;
+    void end() => setState(() => _to = null);
+    return Tooltip(
+      message: 'Drag to change the ${x && y ? 'size' : x ? 'width' : 'height'}. Double-click for the normal size.',
+      waitDuration: const Duration(milliseconds: 600),
+      child: MouseRegion(
+        cursor: x && y ? SystemMouseCursors.resizeUpLeftDownRight : x ? SystemMouseCursors.resizeLeftRight : SystemMouseCursors.resizeUpDown,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onDoubleTap: () => vm.setSize(null),
+          onPanStart: (_) => setState(() => _to = ref.read(previewSettingsProvider).size),
+          onPanUpdate: (d) => vm.setSize(_to = Size(_to!.width + d.delta.dx * widget.perX, _to!.height + d.delta.dy * widget.perY)),
+          onPanEnd: (_) => end(),
+          onPanCancel: end,
+          child: x && y
+              ? Align(alignment: Alignment.topLeft, child: Icon(Icons.south_east, size: 14, color: color))
+              : Center(
+                  child: Container(
+                    width: x ? 4 : 40,
+                    height: x ? 40 : 4,
+                    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+                  ),
+                ),
+        ),
+      ),
     );
   }
 }

@@ -12,6 +12,7 @@ class Routes {
   static const shared = '/shared';
   static const settings = '/settings';
   static const aiModels = '/settings/ai-model';
+  static const aiModelHelp = '/settings/ai-model/help';
   static const changePassword = '/account/password';
 
   // Admin panel (admins only; the router sends everyone else to /new).

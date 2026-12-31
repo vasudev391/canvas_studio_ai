@@ -97,4 +97,11 @@ abstract interface class StudioDataSource {
   Future<void> deleteLlmProvider(String id);
   Future<void> setActiveLlm(String id);
   Future<LlmTestResult> testLlm(LlmProvider p);
+
+  /// The models this address and key give, without asking one anything.
+  Future<LlmTestResult> listLlmModels(LlmProvider p);
+  Future<GoogleSignIn> googleSignIn();
+
+  /// Opens Google's page on the computer that runs the server.
+  Future<void> startGoogleSignIn();
 }

@@ -14,6 +14,7 @@ import '../../data/sources/http_studio_data_source.dart';
 import '../../data/sources/llm_probe.dart';
 import '../../data/sources/local_studio_data_source.dart';
 import '../../data/sources/studio_data_source.dart';
+import '../../services/attention.dart';
 import '../../services/file_drop.dart';
 import '../../services/file_service.dart';
 import '../../services/leave_guard.dart';
@@ -72,6 +73,9 @@ final leaveGuardProvider = Provider<LeaveGuard>((ref) {
   ref.onDispose(watchLeaving(guard));
   return guard;
 });
+
+/// Browser notifications and the sound (tests put a fake one here).
+final attentionProvider = Provider<Attention>((ref) => openAttention());
 
 final fileServiceProvider = Provider<FileService>((ref) => FileService());
 

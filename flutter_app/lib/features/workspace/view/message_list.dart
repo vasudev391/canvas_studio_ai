@@ -151,9 +151,9 @@ mixin ChatBoxText<W extends ConsumerStatefulWidget> on ConsumerState<W> {
   }
 
   /// Call in build.
-  void watchEditing() => ref.listen(workspaceViewModelProvider(chatId).select((s) => s.editing), (_, editing) {
+  void watchEditing() => ref.listen(workspaceViewModelProvider(chatId).select((s) => (s.editing, s.typeHere)), (old, now) {
         _show(_kept.draft);
-        if (editing) inputFocus.requestFocus();
+        if (now.$1 || old?.$2 != now.$2) inputFocus.requestFocus();
       });
 
   void _show(String text) {

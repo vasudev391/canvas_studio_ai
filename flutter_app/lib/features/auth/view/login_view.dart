@@ -58,12 +58,25 @@ class _SignInPanel extends ConsumerStatefulWidget {
 }
 
 class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: 2, vsync: this)..addListener(() => setState(() {}));
+  late final _tabs = TabController(length: 2, vsync: this)..addListener(_tabChanged);
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _show = false;
 
   bool get _admin => _tabs.index == 1;
+  int _tab = 0;
+
+  /// The other tab starts empty: these are different accounts.
+  void _tabChanged() {
+    if (_tabs.index == _tab) return;
+    _email.clear();
+    _password.clear();
+    ref.read(sessionViewModelProvider.notifier).forgetError();
+    setState(() {
+      _tab = _tabs.index;
+      _show = false;
+    });
+  }
 
   @override
   void dispose() {
@@ -73,7 +86,12 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
     super.dispose();
   }
 
-  void _go() => ref.read(sessionViewModelProvider.notifier).signIn(email: _email.text, password: _password.text, asAdmin: _admin);
+  Future<void> _go() async {
+    await ref.read(sessionViewModelProvider.notifier).signIn(email: _email.text, password: _password.text, asAdmin: _admin);
+    if (!mounted || !ref.read(sessionViewModelProvider).signedIn) return;
+    _email.clear();
+    _password.clear();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -96,8 +114,8 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
                 : SingleChildScrollView(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 380),
-                      child: AutofillGroup(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      // No autofill: the browser would fill the boxes in for the next person.
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                           const Text('Sign in to NJ Canvas AI', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600, height: 1.2)),
                           const SizedBox(height: 20),
                           TabBar(
@@ -114,14 +132,14 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
                             autofocus: true,
                             keyboardType: TextInputType.emailAddress,
                             textInputAction: TextInputAction.next,
-                            autofillHints: const [AutofillHints.username, AutofillHints.email],
+                            autofillHints: null, // not the same as leaving it out: that turns it on
                             decoration: const InputDecoration(labelText: 'Work email'),
                           ),
                           const SizedBox(height: 12),
                           TextField(
                             controller: _password,
                             obscureText: !_show,
-                            autofillHints: const [AutofillHints.password],
+                            autofillHints: null,
                             onSubmitted: (_) => _go(),
                             decoration: InputDecoration(
                               labelText: 'Password',
@@ -192,7 +210,6 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
                             ]),
                           ),
                         ]),
-                      ),
                     ),
                   ),
           ),

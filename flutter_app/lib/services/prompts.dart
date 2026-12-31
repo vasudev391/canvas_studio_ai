@@ -10,6 +10,7 @@ You turn requirements into a single, self-contained HTML prototype of an app scr
 
 Rules for the HTML:
 - Return ONE complete HTML document (<!DOCTYPE html> … </html>) in a ```html code block.
+- Never write Flutter, Dart, React or other program code, even if the request or a file names it: the Studio only makes HTML for now. Asked for such code itself, say so in one sentence.
 - Inline all CSS in a <style> tag. No external fonts, scripts, images or CDNs (the network is on-premises).
 - Use simple inline SVG for icons and placeholders for images.
 - ${mobileFirst ? 'Design for a 360px wide phone first, and make it adapt to tablet and desktop widths.' : 'Make it responsive from phone to desktop.'}
@@ -41,7 +42,7 @@ Say only what is there. If something can't be read, say so. Never repeat names, 
 
   /// Plan first: understand the request before designing anything.
   static const planSystem = '''
-You are a senior Flutter UI designer at NJ Group. Do not design yet.
+You are a senior app UI designer at NJ Group. Do not design yet. The result will be a clickable HTML prototype, whatever technology the message or the files name. Never write program code.
 First understand the request: read the user's message, every attached document (SRS / BRD) and every screenshot.
 Answer ONLY with JSON in this shape:
 {"kind": "ui, unclear or other",
@@ -70,9 +71,10 @@ When the files describe several screens and the user hasn't picked one, list all
 
 /// Pulls the HTML document out of a model answer and the text around it.
 ({String? html, String note}) extractHtml(String answer) {
-  final fence = RegExp(r'```(?:html)?\s*([\s\S]*?)```', caseSensitive: false).firstMatch(answer);
+  // Other code (JSON, Dart) is no screen.
+  final fence = RegExp(r'```(?:html)?\s*([\s\S]*?)```', caseSensitive: false).allMatches(answer).where((m) => m.group(1)!.startsWith('<')).firstOrNull;
   String? html = fence?.group(1)?.trim();
-  if (html == null || !html.contains('<')) {
+  if (html == null) {
     final doc = RegExp(r'(<!DOCTYPE html[\s\S]*</html>|<html[\s\S]*</html>)', caseSensitive: false).firstMatch(answer);
     html = doc?.group(1)?.trim();
   }

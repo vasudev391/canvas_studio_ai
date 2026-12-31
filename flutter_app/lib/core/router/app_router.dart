@@ -10,6 +10,7 @@ import '../../features/admin/view/admin_settings_views.dart';
 import '../../features/admin/view/admin_shell.dart';
 import '../../features/admin/view/admin_user_detail_view.dart';
 import '../../features/admin/view/admin_users_view.dart';
+import '../../features/ai_model/view/ai_model_help_view.dart';
 import '../../features/ai_model/view/ai_models_view.dart';
 import '../../features/analysis/view/analysis_view.dart';
 import '../../features/auth/view/change_password_view.dart';
@@ -112,6 +113,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           ]),
           GoRoute(path: Routes.settings, pageBuilder: (c, s) => _page(s, const SettingsView()), routes: [
             GoRoute(path: 'ai-model', pageBuilder: (c, s) => _page(s, const AiModelsView()), routes: [
+              GoRoute(path: 'help', pageBuilder: (c, s) => _page(s, const AiModelHelpView())),
               GoRoute(path: ':id', pageBuilder: (c, s) => _page(s, AiModelEditorView(providerId: s.pathParameters['id']!))),
             ]),
           ]),

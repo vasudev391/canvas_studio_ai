@@ -130,31 +130,38 @@ def complete(provider: LlmProviderRow, messages: list[dict], temperature: float,
     return strip_thinking(text), data.get("usage") or {}
 
 
-def probe(provider: LlmProviderRow, *, key_secret: str = "") -> dict:
-    """GET {base}{models_path}, then a one-word question: is the server up, is
-    the key good, and does this model really answer?"""
-    s = provider.settings_json or {}
-    url = provider.base_url.rstrip("/") + (s.get("models_path") or "/models")
+def models(provider: LlmProviderRow, *, key_secret: str = "") -> dict:
+    """The models this address and key give, without asking one anything."""
     result = {"ok": False, "models": [], "model_found": False}
-    away = provider.kind in outside.SERVICES
+    url = provider.base_url.rstrip("/") + ((provider.settings_json or {}).get("models_path") or "/models")
     try:
-        if away:
-            result["models"] = outside.models(provider, _key(provider, key_secret))
+        if provider.kind in outside.SERVICES:
+            names = outside.models(provider, _key(provider, key_secret))
         else:
             _check_address(provider, url)
+            r = httpx.get(url, headers=_headers(provider, key_secret), timeout=15)
+            if r.status_code in (401, 403):
+                return {**result, "message": f"The server is there, but it refused the API key ({r.status_code})."}
+            try:  # a gateway may have no model list
+                names = [m.get("id", "") for m in r.json().get("data") or []] if r.status_code == 200 else []
+            except (ValueError, AttributeError):
+                names = []
+    except httpx.HTTPError as e:
+        return {**result, "message": f"Couldn't reach {url}: {e or type(e).__name__}"}
     except RuntimeError as e:
         return {**result, "message": str(e)}
-    if not away:
-        try:
-            r = httpx.get(url, headers=_headers(provider, key_secret), timeout=15)
-        except httpx.HTTPError as e:
-            return {**result, "message": f"Couldn't reach {url}: {e or type(e).__name__}"}
-        if r.status_code in (401, 403):
-            return {**result, "message": f"The server is there, but it refused the API key ({r.status_code})."}
-        try:  # a gateway may have no model list; the question below still tells
-            result["models"] = [m.get("id", "") for m in r.json().get("data") or []] if r.status_code == 200 else []
-        except (ValueError, AttributeError):
-            pass
+    return {"ok": True, "models": names, "model_found": provider.model in names, "message": f"{len(names)} models" if names else "There is no list of models here. Type the model name."}
+
+
+def probe(provider: LlmProviderRow, *, key_secret: str = "") -> dict:
+    """The list of models, then a one-word question: is the server up, is the
+    key good, and does this model really answer?"""
+    s = provider.settings_json or {}
+    away = provider.kind in outside.SERVICES
+    listing = models(provider, key_secret=key_secret)
+    if not listing["ok"] and provider.kind != "geminiCloud":  # there the question still tells
+        return listing
+    result = {"ok": False, "models": listing["models"], "model_found": False}
     listed = provider.model in result["models"]
     short = LlmProviderRow(
         owner_id=provider.owner_id, name=provider.name, kind=provider.kind, base_url=provider.base_url, model=provider.model, api_key_encrypted=provider.api_key_encrypted,
@@ -183,6 +190,7 @@ You turn requirements into a single, self-contained HTML prototype of an app scr
 
 Rules for the HTML:
 - Return ONE complete HTML document (<!DOCTYPE html> … </html>) in a ```html code block.
+- Never write Flutter, Dart, React or other program code, even if the request or a file names it: the Studio only makes HTML for now. Asked for such code itself, say so in one sentence.
 - Inline all CSS in a <style> tag. No external fonts, scripts, images or CDNs (the network is on-premises).
 - Use simple inline SVG for icons and placeholders for images.
 - Design for a 360px wide phone first, and make it adapt to tablet and desktop widths.
@@ -209,7 +217,7 @@ Text or a part of a screen crossed out in a picture was removed: leave it out an
 Say only what is there. If something can't be read, say so. Never repeat names, phone numbers or other personal data of real people."""
 
 
-PLAN_SYSTEM = """You are a senior Flutter UI designer at NJ Group. Do not design yet.
+PLAN_SYSTEM = """You are a senior app UI designer at NJ Group. Do not design yet. The result will be a clickable HTML prototype, whatever technology the message or the files name.
 First understand the request: read the user's message, every attached document (SRS / BRD) and every screenshot.
 Answer ONLY with JSON in this shape:
 {"kind": "ui, unclear or other",
@@ -219,7 +227,7 @@ Answer ONLY with JSON in this shape:
  "from_docs": "what the documents say together: purpose, users, main features, fields and rules (empty string if none)",
  "from_images": "what you see in the screenshots: layout, sections, components, colours (empty string if none)",
  "screens": [{"name": "Screen name", "purpose": "what the person does there", "from": "name of the file it comes from, empty if none"}],
- "approach": "2-4 sentences: how you will design it (layout, navigation, components, style)",
+ "approach": "2-4 sentences: how you will design it (layout, navigation, components, style), without naming a programming language or framework",
  "assumptions": ["short statement of something you decided yourself"],
  "questions": [{"question": "a question whose answer changes the design", "options": ["short option", "short option"]}]}
 The user's latest message comes last and decides what you do. Choose "kind" first:
@@ -227,6 +235,7 @@ The user's latest message comes last and decides what you do. Choose "kind" firs
 - "unclear": it is about a screen or an app but you can't tell which one, or the screenshot is not an app screen or can't be read, or the document has nothing to build a screen from. In "reply", say what you did understand and ask the ONE question that helps most.
 - "other": a greeting, small talk, or a question they want answered, also about their files or the plan. In "reply", answer it like a helpful colleague from the conversation and the files. A message that asks for information ("which tab…?", "what does…?") is always "other". If no plan is waiting, also ask what screen they need.
 This is a conversation. Read all of it together: once the messages so far say which screen is wanted, choose "ui". Never ask again what they already told you.
+Never write program code in a reply. Asked for Flutter or other code, say that the Studio only makes HTML screens for now.
 For "unclear" and "other" fill in only "kind" and "reply", in the language the user writes in. Never invent a screen the user did not ask for.
 Ask 0 to 3 questions. Ask only when the answer would change the screen and nobody can guess it. No questions is a good answer when the request is clear.
 Before each question, check the messages, files, picked answers and reference: if they answer it, don't ask. When a reference is given, never ask about branding, colours, fonts or style.
@@ -350,17 +359,37 @@ def system_prompt(profile: dict | None, project_name: str | None, change: bool =
 
 
 def extract_html(answer: str) -> tuple[str | None, str]:
-    fence = re.search(r"```(?:html)?\s*([\s\S]*?)```", answer, re.IGNORECASE)
+    # Other code (JSON, Dart) is no screen.
+    fence = next((m for m in re.finditer(r"```(?:html)?\s*([\s\S]*?)```", answer, re.IGNORECASE) if m[1].startswith("<")), None)
     html = fence.group(1).strip() if fence else None
-    if not html or not html.startswith("<"):  # other code (JSON, Dart) is no screen
+    if not html:
         doc = re.search(r"(<!DOCTYPE html[\s\S]*</html>|<html[\s\S]*</html>)", answer, re.IGNORECASE)
         html = doc.group(1).strip() if doc else None
     if html and "<html" not in html.lower():
         html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>{html}</body></html>'
     note = answer.replace(fence.group(0), "") if fence else answer
     note = re.sub(r"<!DOCTYPE html[\s\S]*</html>", "", note, flags=re.IGNORECASE).strip()
+    if html:  # setup steps and other code next to it are not for here
+        note = re.sub(r"```[\s\S]*?(```|\Z)", "", note).strip()
     # Next to a screen a short note is enough; an answer in words is shown whole.
     return html, (note[:600] + "…") if html and len(note) > 600 else note[:4000]
+
+
+# The last line of a request for a new screen: a model follows best what it reads last.
+ONLY_HTML = "The screen must be one complete HTML document (<!DOCTYPE html> … </html>). Never write Flutter, Dart, React or other code, even if the request or a file names it."
+NOT_THIS_CODE = "That is program code, and the Studio can only show HTML. Make the same screen now, with the same content and look, as HTML with its CSS and JavaScript inside. No other code and no setup steps. If they asked for the code itself and not for a screen, only say in one sentence that the Studio makes HTML screens and no other code for now."
+HTML_FOR_NOW = "I only make HTML screens for now, no Flutter or other code. Tell me which screen you need, and I'll plan it."
+ONLY_CODE = (
+    "The AI wrote program code instead of a screen, twice, so nothing was changed. Press Resend to try again. "
+    "If it keeps happening, leave out words like Flutter, or choose another model."
+)
+_CODE = re.compile(r"^\s*(import\s|from \S+ import|class \w+|void main|@override|package \S+;|export (default|const|function)|(const|final|var|let) \w+ ?=|function \w+|def \w+\(|#include)", re.M)
+
+
+def other_code(answer: str) -> bool:
+    """Flutter or other program code, and no screen."""
+    blocks = re.findall(r"```[^\n]*\n([\s\S]*?)(?:```|\Z)", answer)
+    return extract_html(answer)[0] is None and any(_CODE.search(b) for b in blocks)
 
 
 CUT_OFF = (

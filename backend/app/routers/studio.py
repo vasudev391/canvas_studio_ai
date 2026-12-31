@@ -19,7 +19,7 @@ from app.routers.llm import get_provider
 from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CheckIn, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, RestoreIn, WidgetPatch
 from app.serializers import chat_json, chats_json, project_json, revision_json
 from app.services import design_check, design_kit, git_source, intake, limits, page_edits, running, srs_check
-from app.services.llm_client import CUT_OFF, NO_ANSWER, NOT_CHANGED, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, NoScreen, as_list, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, one_screen, plan_text, system_prompt
+from app.services.llm_client import CUT_OFF, HTML_FOR_NOW, NO_ANSWER, NOT_CHANGED, NOT_THIS_CODE, ONLY_CODE, ONLY_HTML, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, NoScreen, as_list, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, one_screen, other_code, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
@@ -305,6 +305,20 @@ def _whole_answer(request: Request, settings: Settings, provider, messages: list
     if not answer.strip():
         raise NoScreen(NO_ANSWER)
     return answer, usage
+
+
+def _screen_answer(request: Request, settings: Settings, provider, messages: list[dict], temperature: float) -> tuple[str, dict]:
+    """[_whole_answer], and once more when the model wrote Flutter or other code
+    instead of a screen."""
+    answer, usage = _whole_answer(request, settings, provider, messages, temperature)
+    if page_edits.has_blocks(answer) or not other_code(answer):
+        return answer, usage
+    # Its start is enough to go by; a long one would take the room of the answer.
+    more = [{"role": "assistant", "content": answer[:2000]}, {"role": "user", "content": f"{NOT_THIS_CODE} {ONLY_HTML}"}]
+    answer, used = _whole_answer(request, settings, provider, messages + more, temperature)
+    if other_code(answer) and not page_edits.has_blocks(answer):
+        raise NoScreen(ONLY_CODE)
+    return answer, _add(usage, used)
 
 
 def _add(a: dict, b: dict) -> dict:
@@ -619,7 +633,8 @@ def _plan(body: PlanIn, request: Request, chat: Chat, user: User, session: Sessi
     seconds = time.perf_counter() - start
     data = extract_json(answer)
     if data and str(data.get("kind") or "ui").strip().lower() in ("unclear", "other"):
-        reply = str(data.get("reply") or "").strip()[:1500] or intake.UNCLEAR
+        reply = str(data.get("reply") or "").strip()
+        reply = HTML_FOR_NOW if other_code(reply) else reply[:1500] or intake.UNCLEAR
         if body.findings and "?" not in reply:
             reply += f"\n\n{intake.NEXT_SCREEN}"  # never explain a file and then fall silent
         reply = "\n\n".join([*(f"**{f.title}**\n{f.text}" for f in body.findings), reply])
@@ -701,6 +716,8 @@ def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, sessio
     if page:
         text = _with_page(page, text)
     text = _with_kit(profile, asked, provider, text)
+    if page is None:
+        text += f"\n\n{ONLY_HTML}"
     messages = [{"role": "system", "content": system_prompt(profile, project_name, change=page is not None)}, {"role": "user", "content": _content(text, files, provider)}]
 
     if not again:
@@ -717,10 +734,10 @@ def _generate(body: GenerateIn, request: Request, chat: Chat, user: User, sessio
     start = time.perf_counter()
     usage: dict = {}
     try:
-        answer, usage = _whole_answer(request, settings, provider, messages, temp)
+        answer, usage = _screen_answer(request, settings, provider, messages, temp)
         html, note = _read_screen(page, answer)
         if page is not None:
-            html, note, usage = _really_changed(page, asked, answer, html, note, usage, lambda more: _whole_answer(request, settings, provider, messages + more, temp))
+            html, note, usage = _really_changed(page, asked, answer, html, note, usage, lambda more: _screen_answer(request, settings, provider, messages + more, temp))
     except Exception as e:  # noqa: BLE001 — shown to the user, recorded for admins
         seconds = time.perf_counter() - start
         shown_error = _why(e)
@@ -806,17 +823,19 @@ def _build_screens(request, chat: Chat, user: User, session: Session, settings: 
         text = f"{said}\n\n{one_screen(plan_msg.plan_json, i, built)}"
         text = _with_page(page, text) if page is not None else text
         text = _with_kit(profile, f"{s['name']} {s['purpose']}", provider, text)
+        if page is None:
+            text += f"\n\n{ONLY_HTML}"
         messages = [
             {"role": "system", "content": system_prompt(profile, project_name, change=page is not None)},
             {"role": "user", "content": _content(text, _for_screen(files, s.get("from") or ""), provider)},
         ]
         try:
-            answer, used = _whole_answer(request, settings, provider, messages, temp)
+            answer, used = _screen_answer(request, settings, provider, messages, temp)
             usage = _add(usage, used)
             html, note = _read_screen(page, answer)
             if page is not None:
                 task = f"Add or change the screen {s['name']}: {s['purpose']}".replace("?", ".")
-                html, note, usage = _really_changed(page, task, answer, html, note, usage, lambda more, m=messages: _whole_answer(request, settings, provider, m + more, temp))
+                html, note, usage = _really_changed(page, task, answer, html, note, usage, lambda more, m=messages: _screen_answer(request, settings, provider, m + more, temp))
             if not html:
                 raise NoScreen(f"The AI answered without a screen: {note[:600]}")
         except Exception as e:  # noqa: BLE001 — shown to the user, recorded for admins

@@ -562,6 +562,15 @@ class LocalStudioDataSource implements StudioDataSource {
   @override
   Future<LlmTestResult> testLlm(LlmProvider p) async => probe.test(p, apiKey: p.apiKey ?? (p.isNew ? null : await _key(p.id)));
 
+  @override
+  Future<LlmTestResult> listLlmModels(LlmProvider p) => testLlm(p.copyWith(model: '')); // without a model it only lists
+
+  @override
+  Future<GoogleSignIn> googleSignIn() async => const GoogleSignIn();
+
+  @override
+  Future<void> startGoogleSignIn() async => throw const ApiException('This needs the Studio server.');
+
   // ------------------------------------------------------------ helpers
   String _nextRevisionId(Chat c) {
     final used = c.revisions.where((r) => r.id.length == 1).map((r) => r.id.codeUnitAt(0));

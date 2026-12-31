@@ -25,6 +25,7 @@ class AiModelsView extends ConsumerWidget {
         description: 'Point the Studio at your own self-hosted model: the NJ Qwen server, Ollama, LM Studio, llama.cpp, or any on-prem server with an OpenAI-compatible API. Gemini, Claude and OpenAI work too when a super admin allows them. A model you add is only for you, unless you’re an admin. The one in use makes your screens.',
         actions: [
           StudioButton(label: 'Back to settings', icon: Icons.arrow_back, kind: BtnKind.ghost, onPressed: () => context.go(Routes.settings)),
+          StudioButton(label: 'Where to find the values', icon: Icons.help_outline, onPressed: () => context.go(Routes.aiModelHelp)),
           StudioButton(label: 'Add provider', icon: Icons.add, kind: BtnKind.primary, onPressed: () => context.go(Routes.aiModelEdit('new'))),
         ],
       ),
@@ -49,7 +50,7 @@ class AiModelsView extends ConsumerWidget {
       ),
       const SizedBox(height: 20),
       Text(
-        'API keys are sent to the Studio server once and never shown again. Only the server talks to the model. Don’t send client data to a model outside the company.',
+        'API keys are sent to the Studio server once and never shown again. Only the server talks to the model.',
         style: TextStyle(fontSize: 12, height: 1.5, color: c.text3),
       ),
     ]);
@@ -102,7 +103,7 @@ class _ProviderCardState extends ConsumerState<_ProviderCard> {
             : t.ok
                 ? ('Connected · model not found', c.warning)
                 : ('Can’t connect', c.accent);
-    final offNetwork = !looksSelfHosted(p.baseUrl);
+    final offNetwork = !p.kind.isOutside && !looksSelfHosted(p.baseUrl);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -137,7 +138,7 @@ class _ProviderCardState extends ConsumerState<_ProviderCard> {
             if (p.personal) Text('only you', style: mono(context, size: 11, color: c.text3)),
             if (!p.editable) Text('shared by your admin', style: mono(context, size: 11, color: c.text3)),
             if (p.vision) Text('vision', style: mono(context, size: 11, color: c.reference)),
-            if (p.kind.isOutside) StatusText('outside the company', c.warning) else if (offNetwork) StatusText('outside company network?', c.warning),
+            if (offNetwork) StatusText('check the address', c.warning),
           ]),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [

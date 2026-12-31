@@ -79,6 +79,7 @@ ThemeData buildStudioTheme(Brightness brightness) {
       textStyle: TextStyle(color: c.text, fontSize: 13),
     ),
     snackBarTheme: SnackBarThemeData(
+      actionTextColor: c.accent,
       backgroundColor: c.bg2,
       contentTextStyle: TextStyle(color: c.text),
       behavior: SnackBarBehavior.floating,

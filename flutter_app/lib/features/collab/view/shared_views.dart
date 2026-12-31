@@ -253,8 +253,7 @@ class _SharedPreview extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = StudioColors.of(context);
-    final device = ref.watch(previewSettingsProvider.select((s) => s.device));
-    final size = device.size;
+    final (device, size) = ref.watch(previewSettingsProvider.select((s) => (s.device, s.size)));
     if (revision == null) {
       return DraftingGrid(child: Center(child: Text('No screen has been generated in this chat yet.', style: TextStyle(color: c.text3))));
     }

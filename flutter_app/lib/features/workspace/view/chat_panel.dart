@@ -22,6 +22,7 @@ import '../../chat/view_model/chats_view_model.dart';
 import '../../collab/view/comments_panel.dart';
 import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view/reference_picker.dart';
+import '../view_model/notices_view_model.dart';
 import '../view_model/workspace_view_model.dart';
 import '../../../services/copy_text.dart';
 import 'chat_text.dart';
@@ -447,6 +448,55 @@ class MessageView extends ConsumerWidget {
           PanelChip(label: 'Check model settings', icon: Icons.tune, onTap: () => context.go(Routes.aiModels)),
         ],
         if (!msg.pending && msg.text.isNotEmpty) ...[const SizedBox(height: 4), CopyButton(msg.plan?.toText() ?? msg.text)],
+        _HowItEnded(chatId: chatId, index: index),
+      ]),
+    );
+  }
+}
+
+/// Under the newest answer: is it finished, or is it my turn, and what now.
+class _HowItEnded extends ConsumerWidget {
+  const _HowItEnded({required this.chatId, required this.index});
+  final String chatId;
+  final int index;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final last = ref.watch(chatByIdProvider(chatId).select((c) => c != null && index == c.messages.length - 1 ? c.messages.last : null));
+    final outcome = last == null || ref.watch(workspaceViewModelProvider(chatId).select((s) => s.generating)) ? null : outcomeOf([last]);
+    if (outcome == null) return const SizedBox.shrink();
+    final c = StudioColors.of(context);
+    final vm = ref.read(workspaceViewModelProvider(chatId).notifier);
+    final (icon, color, text) = switch (outcome) {
+      ChatOutcome.done => (Icons.check_circle_outline, c.success, last!.revision == null ? 'Finished.' : 'Finished. REV ${last.revision} is ready.'),
+      ChatOutcome.yourTurn => (Icons.reply, c.warning, switch (last!.plan) {
+          null => 'Your turn. The AI has answered.',
+          final p when p.questions.isNotEmpty => 'Your turn. Answer above, or press ${p.startLabel}.',
+          final p => 'Your turn. Press ${p.startLabel}, or say what to change.',
+        }),
+      ChatOutcome.failed => (Icons.error_outline, c.accent, 'It didn’t work. Press Resend to try again.'),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Semantics(
+          liveRegion: true,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Expanded(child: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+          ]),
+        ),
+        if (outcome != ChatOutcome.failed) ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            if (outcome == ChatOutcome.done) ...[
+              PanelChip(label: 'Ask for a change', icon: Icons.edit_outlined, onTap: vm.writeNext),
+              PanelChip(label: 'Add another screen', icon: Icons.add, onTap: () => vm.writeNext('Add a screen for ')),
+            ] else
+              PanelChip(label: last!.plan == null ? 'Write an answer' : 'Change the plan', icon: Icons.edit_outlined, onTap: vm.writeNext),
+          ]),
+        ],
       ]),
     );
   }

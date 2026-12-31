@@ -4,8 +4,10 @@ services are played by one small server here, so their real libraries run."""
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import truststore
 
 from app.models import AppSetting, LlmProviderRow
 from app.services import llm_client, outside
@@ -23,6 +25,11 @@ class Service:
 
     def __init__(self):
         self.sent, self.status, self.ending, self.text = [], 200, "ok", ["<p>", "Hello</p>"]
+        self.error = {"type": "x", "message": "no good: secret-key"}
+        self.unknown = ()  # parts of a request this model refuses
+        # Google's lists, page by page; None: there is none
+        self.gemini = [[("gemini-3.8-flash", "generateContent"), ("gemini-embedding-2", "embedContent")], [("gemini-4-carbon", "generateContent"), ("gemini-4-carbon-live", "bidiGenerateContent")]]
+        self.cloud = [["gemini-3.8-flash", "imagen-4"], ["gemini-4-carbon"]]
 
 
 def _events(path: str, s: Service) -> list[tuple[str, dict]]:
@@ -71,9 +78,20 @@ def service(monkeypatch):
             path = self.path.split("?")[0]
             s.sent.append({"path": path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
             if s.status != 200:
-                return self._reply(s.status, "application/json", json.dumps({"type": "error", "error": {"type": "x", "message": "no good: secret-key"}}).encode())
+                return self._reply(s.status, "application/json", json.dumps({"type": "error", "error": s.error}).encode())
+            if refused := [k for k in s.unknown if k in (body or {})]:
+                return self._reply(400, "application/json", json.dumps([{"error": {"code": 400, "message": f"{refused[0]} is not supported by this model"}}]).encode())
+            if path in ("/gemini/list", "/cloud/list"):
+                pages = s.gemini if path == "/gemini/list" else s.cloud
+                if pages is None:
+                    return self._reply(404, "application/json", b"{}")
+                query = parse_qs(urlsplit(self.path).query)
+                n = int(query.get("pageToken", ["0"])[0])
+                more = {"nextPageToken": str(n + 1)} if n + 1 < len(pages) else {}
+                found = {"models": [{"name": f"models/{m}", "supportedGenerationMethods": [does]} for m, does in pages[n]]} if path == "/gemini/list" else {"publisherModels": [{"name": f"publishers/google/models/{m}"} for m in pages[n]]}
+                return self._reply(200, "application/json", json.dumps({**found, **more}).encode())
             if path.endswith("/models"):
-                ids = ["models/gemini-4-carbon"] if "gemini" in path else ["model-a", "model-b"]
+                ids = ["model-a", "model-b"]
                 return self._reply(200, "application/json", json.dumps({"object": "list", "data": [{"id": i, "object": "model", "type": "model", "display_name": i, "created": 1, "created_at": "2026-01-01T00:00:00Z", "owned_by": "x"} for i in ids], "has_more": False}).encode())
             data = "".join((f"event: {e}\n" if e else "") + f"data: {json.dumps(d)}\n\n" for e, d in _events(path, s))
             self._reply(200, "text/event-stream", data.encode())
@@ -88,7 +106,7 @@ def service(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     root = f"http://127.0.0.1:{server.server_port}"
     for kind, path in (("gemini", "/gemini"), ("claude", ""), ("openAiCloud", "/v1")):
-        monkeypatch.setitem(outside.SERVICES, kind, outside.SERVICES[kind]._replace(url=root + path))
+        monkeypatch.setitem(outside.SERVICES, kind, outside.SERVICES[kind]._replace(url=root + path, models=root + "/gemini/list" if kind == "gemini" else ""))
     monkeypatch.setattr(outside, "RETRIES", 0)
     yield s
     server.shutdown()
@@ -215,6 +233,73 @@ def test_the_connection_test_names_a_wrong_key(service):
     service.status = 401
     r = llm_client.probe(row("gemini"), key_secret=SECRET)
     assert not r["ok"] and "refused the API key" in r["message"]
+
+
+# ------------------------------------------------------ the models of a key
+
+
+def test_all_models_of_a_gemini_key_newest_first(service):
+    r = llm_client.probe(row("gemini", model="gemini-4-carbon"), key_secret=SECRET)
+    assert r["models"] == ["gemini-4-carbon", "gemini-3.8-flash"] and r["model_found"]
+    pages = [s for s in service.sent if s["path"] == "/gemini/list"]
+    assert len(pages) == 2 and all(s["headers"]["x-goog-api-key"] == "secret-key" for s in pages)
+
+
+def test_the_order_of_the_list():
+    names = ["gemini-flash-latest", "gemma-3-27b-it", "gemini-2.5-pro", "gemini-2.11-pro", "gemini-3.8-flash-lite", "gemini-3.8-flash", "gemini-4-carbon-preview", "gemini-4-carbon"]
+    assert outside.newest_first(names) == ["gemini-4-carbon", "gemini-4-carbon-preview", "gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-2.11-pro", "gemini-2.5-pro", "gemini-flash-latest", "gemma-3-27b-it"]
+
+
+@pytest.mark.parametrize(("status", "says"), [(400, "Please pass a valid API key"), (400, "API key not valid. Please pass a valid API key."), (401, "Invalid Auth key."), (403, "Requests to this API are blocked for secret-key")])
+def test_googles_reason_for_refusing_a_key_is_shown(service, status, says):
+    service.status, service.error = status, {"code": status, "message": says}
+    m = llm_client.probe(row("gemini"), key_secret=SECRET)["message"]
+    assert "refused the API key" in m and says.replace("secret-key", "…") in m and "aistudio.google.com" in m and "secret-key" not in m
+
+
+def test_spaces_around_a_pasted_key_do_no_harm(service, client, session, admin_token):
+    assert ask("gemini", key="  secret-key\n")[0] == "<p>Hello</p>"
+    assert service.sent[-1]["headers"]["authorization"] == "Bearer secret-key"
+
+
+@pytest.mark.parametrize("unknown", [("reasoning_effort",), ("reasoning_effort", "max_tokens")])
+def test_a_gemini_that_refuses_an_option_is_asked_without_it(service, unknown):
+    service.unknown = unknown
+    assert ask("gemini")[0] == "<p>Hello</p>"
+    assert len(service.sent) == 2 and "reasoning_effort" not in service.sent[1]["body"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_models_come_with_the_key_alone_and_nothing_is_asked(service, client, session, admin_token, kind):
+    allow(session)
+    r = client.post("/api/llm/models", json=body(kind, model=""), headers=bearer(admin_token))
+    assert r.status_code == 200 and r.json()["ok"] and len(r.json()["models"]) == 2
+    assert all(s["body"] is None for s in service.sent)  # only GETs
+
+
+def test_a_wrong_key_brings_the_reason_instead_of_models(service, client, session, admin_token):
+    allow(session)
+    service.status = 401
+    r = client.post("/api/llm/models", json=body("gemini"), headers=bearer(admin_token)).json()
+    assert (r["ok"], r["models"]) == (False, []) and "refused the API key" in r["message"]
+
+
+def test_the_models_of_a_saved_key(service, client, session, admin_token, user_token):
+    allow(session)
+    pid = client.post("/api/llm/providers", json=body("claude"), headers=bearer(admin_token)).json()["id"]
+    again = {**body("claude"), "api_key": None, "id": pid}
+    assert client.post("/api/llm/models", json=again, headers=bearer(admin_token)).json()["models"] == ["model-a", "model-b"]
+    assert service.sent[-1]["headers"]["authorization"] == "Bearer secret-key"
+    allow(session, False)
+    assert client.post("/api/llm/models", json=again, headers=bearer(admin_token)).status_code == 403
+
+
+def test_the_models_of_a_company_server(client, session, admin_token, monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(llm_client.httpx, "get", lambda url, headers, timeout: httpx.Response(200, json={"data": [{"id": "qwen-35b"}]}, request=httpx.Request("GET", url)))
+    r = client.post("/api/llm/models", json=body("vllm", base_url="http://10.0.0.5/v1", model=""), headers=bearer(admin_token)).json()
+    assert (r["ok"], r["models"]) == (True, ["qwen-35b"])
 
 
 def test_the_real_addresses():
@@ -348,11 +433,12 @@ def google(service, monkeypatch):
     import httpx
 
     root = outside.SERVICES["claude"].url
-    monkeypatch.setitem(outside.SERVICES, "geminiCloud", outside.SERVICES["geminiCloud"]._replace(url=root + "/cloud/{host}/{project}/{location}"))
+    monkeypatch.setitem(outside.SERVICES, "geminiCloud", outside.SERVICES["geminiCloud"]._replace(url=root + "/cloud/{host}/{project}/{location}", models=root + "/cloud/list"))
     outside.forget_tokens()
     asked = []
 
-    def post(url, data, timeout):
+    def post(url, data, timeout, verify):
+        assert isinstance(verify, truststore.SSLContext)  # trusts what the computer trusts, such as a company proxy
         asked.append((url, data))
         return httpx.Response(google_says[0], json=google_says[1], request=httpx.Request("POST", url))
 
@@ -395,8 +481,21 @@ def test_a_refused_sign_in_says_so_without_the_file(google, account):
 
 
 def test_the_cloud_connection_test_works_without_a_model_list(google, account):
+    google.cloud = None
     r = llm_client.probe(row("geminiCloud", key=json.dumps(account)), key_secret=SECRET)
-    assert r["ok"] and r["models"] == [] and [s["path"].rsplit("/", 1)[1] for s in google.sent] == ["completions"]
+    assert r["ok"] and r["models"] == [] and [s["path"].rsplit("/", 1)[1] for s in google.sent] == ["list", "completions"]
+
+
+def test_google_cloud_lists_its_models_too(google, account):
+    r = llm_client.probe(row("geminiCloud", key=json.dumps(account), model="gemini-4-carbon"), key_secret=SECRET)
+    assert r["models"] == ["gemini-4-carbon", "gemini-3.8-flash"] and r["model_found"]
+    assert google.sent[0]["headers"]["authorization"] == "Bearer short-token"
+
+
+def test_google_clouds_own_reason_is_shown(google, account):
+    google.status, google.error = 403, {"code": 403, "message": "Vertex AI API has not been used in project nj-ui-123 before or it is disabled."}
+    with pytest.raises(RuntimeError, match="has not been used in project nj-ui-123"):
+        ask("geminiCloud", key=json.dumps(account))
 
 
 @pytest.mark.parametrize("change", [{"type": "authorized_user"}, {"project_id": "../../x"}, {"project_id": None}, {"private_key": "nonsense"}, {"client_email": ""}])
@@ -484,9 +583,17 @@ def test_the_sign_in_of_this_computer_needs_no_key(google, signed_in):
     assert sent["headers"]["x-goog-user-project"] == "nj-ui-123"
 
 
+def test_the_chosen_project_pays_also_when_the_sign_in_names_none(google, signed_in):
+    d = json.loads(signed_in.read_text())
+    del d["quota_project_id"]
+    signed_in.write_text(json.dumps(d))
+    llm_client.probe(row("geminiCloud", key="", **PC), key_secret=SECRET)
+    assert [s["headers"].get("x-goog-user-project") for s in google.sent] == ["nj-ui-123"] * 3  # two pages of the list, and the question
+
+
 def test_a_computer_that_is_not_signed_in_says_how(google, signed_in):
     signed_in.unlink()
-    with pytest.raises(RuntimeError, match="gcloud auth application-default login"):
+    with pytest.raises(RuntimeError, match="Sign in with Google.*gcloud auth login --update-adc"):
         ask("geminiCloud", key="", **PC)
 
 

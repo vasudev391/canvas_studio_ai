@@ -51,6 +51,10 @@ class SessionViewModel extends Notifier<SessionState> {
     state = SessionState(someoneLeft: true, error: error);
   }
 
+  void forgetError() {
+    if (state.error != null && !state.busy) state = SessionState(user: state.user, openAdmin: state.openAdmin, someoneLeft: state.someoneLeft);
+  }
+
   /// [asAdmin]: the Admin login tab. Errors are shown under the form.
   Future<void> signIn({required String email, required String password, bool asAdmin = false}) async {
     if (state.busy) return;

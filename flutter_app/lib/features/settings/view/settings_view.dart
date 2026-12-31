@@ -7,6 +7,7 @@ import '../../../core/router/routes.dart';
 import '../../../core/di/providers.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
+import '../../../services/attention.dart';
 import '../../ai_model/view_model/ai_model_view_model.dart';
 import '../../auth/view_model/session_view_model.dart';
 import '../../workspace/view_model/workspace_view_model.dart';
@@ -151,15 +152,43 @@ class SettingsView extends ConsumerWidget {
       ]),
     );
 
+    final attention = ref.read(attentionProvider);
+    final permission = attention.permission;
+    final noNotice = switch (permission) {
+      NoticePermission.blocked => 'Notifications are blocked in this browser. Allow them in the browser’s settings for this site.',
+      NoticePermission.impossible => 'Browser notifications don’t work at this address: they need https, or the app on this computer.',
+      _ => null,
+    };
+    final done = Panel(
+      title: 'When the AI is done',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        row(
+          'Browser notification, when I’m in another tab or app',
+          Switch(
+            key: const Key('browser-notice'),
+            value: s.browserNotice && permission != NoticePermission.impossible,
+            onChanged: permission == NoticePermission.impossible
+                ? null
+                : (on) async {
+                    if (on && attention.permission == NoticePermission.notAsked) await attention.ask();
+                    vm.setBrowserNotice(on);
+                  },
+          ),
+        ),
+        row('Sound', Switch(key: const Key('sound'), value: s.sound, onChanged: vm.setSound), last: true),
+        if (noNotice != null) Text(noNotice, style: TextStyle(fontSize: 12, height: 1.5, color: c.text3)),
+      ]),
+    );
+
     return PageBody(maxWidth: 1100, children: [
       const PageHeading(kicker: 'Settings', title: 'Settings & profile'),
       const SizedBox(height: 22),
       LayoutBuilder(builder: (context, box) {
-        if (box.maxWidth < 820) return Column(children: [aiModel, const SizedBox(height: 16), account, const SizedBox(height: 16), appearance, const SizedBox(height: 16), generation]);
+        if (box.maxWidth < 820) return Column(children: [aiModel, const SizedBox(height: 16), account, const SizedBox(height: 16), appearance, const SizedBox(height: 16), done, const SizedBox(height: 16), generation]);
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: account),
           const SizedBox(width: 20),
-          Expanded(child: Column(children: [aiModel, const SizedBox(height: 20), appearance, const SizedBox(height: 20), generation])),
+          Expanded(child: Column(children: [aiModel, const SizedBox(height: 20), appearance, const SizedBox(height: 20), done, const SizedBox(height: 20), generation])),
         ]);
       }),
     ]);

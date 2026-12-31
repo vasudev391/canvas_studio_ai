@@ -147,7 +147,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
           Align(
             alignment: Alignment.centerLeft,
             child: StudioButton(
-              label: p.built.isEmpty ? 'Start building' : 'Go on',
+              label: p.startLabel,
               icon: Icons.play_arrow_rounded,
               kind: BtnKind.primary,
               dense: true,
