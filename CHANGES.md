@@ -2,6 +2,11 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 1 January 2027, Gemini model list asked the way Google shows it
+
+- **The Gemini models are now asked for exactly as in Google's own example**: the list of models with only the key, and nothing else. Before, an extra page size was sent along. Gemini on Google Cloud is unchanged.
+- The database has not changed, so the version before this one still opens it.
+
 ## 1 January 2027, Gemini by key, with a model dropdown
 
 - **No model is named before there is a key.** Until now the form already said gemini-4-carbon, which a free Google key can't use, so every test and every screen failed.

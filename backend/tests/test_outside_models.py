@@ -83,7 +83,7 @@ def service(monkeypatch):
 
         def _answer(self, body):
             path = self.path.split("?")[0]
-            s.sent.append({"path": path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+            s.sent.append({"path": path, "query": parse_qs(urlsplit(self.path).query), "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
             if s.status != 200:
                 return self._reply(s.status, "application/json", json.dumps({"type": "error", "error": s.error}).encode())
             if refused := [k for k in s.unknown if k in (body or {})]:
@@ -344,6 +344,8 @@ def test_all_models_of_a_gemini_key_newest_first(service):
     assert r["models"] == ["gemini-4-carbon", "gemini-3.8-flash"] and r["model_found"]
     pages = [s for s in service.sent if s["path"] == "/gemini/list"]
     assert len(pages) == 2 and all(s["headers"]["x-goog-api-key"] == "secret-key" for s in pages)
+    # The same call as Google's own example: no pageSize, a page token only for the next page.
+    assert [s["query"] for s in pages] == [{}, {"pageToken": ["1"]}]
 
 
 def names_of(key_row):

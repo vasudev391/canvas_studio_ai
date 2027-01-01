@@ -412,12 +412,15 @@ def _google_models(provider: LlmProviderRow, key: str) -> list[str]:
         _, headers = _cloud(provider, key)
         url, size = s.models.format(host=_host(_location(provider))), 100
     else:
-        headers, url, size = {"x-goog-api-key": key}, s.models, 1000
+        headers, url, size = {"x-goog-api-key": key}, s.models, None
     names, page = [], ""
     try:
         with httpx.Client(headers=headers, timeout=30, verify=_TLS) as client:
             for _ in range(20):
-                r = client.get(url, params={"pageSize": size, **({"pageToken": page} if page else {})})
+                # Gemini: the same call as Google's own example, GET /v1beta/models with only
+                # the x-goog-api-key header; a page token is added only for the next page.
+                extra = {} if provider.kind == "gemini" else {"pageSize": size}
+                r = client.get(url, params={**extra, **({"pageToken": page} if page else {})})
                 if r.status_code != 200:
                     said = _reason(r, key)
                     if r.status_code in (401, 403) or _BAD_KEY.search(said):
