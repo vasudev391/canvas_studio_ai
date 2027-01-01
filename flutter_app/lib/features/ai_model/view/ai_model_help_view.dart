@@ -25,7 +25,7 @@ const _company = _Way(
     (box: 'Server type', where: 'vLLM for most company servers. Not sure? Choose Custom on-prem server.', page: null),
     (box: 'Base URL', where: 'The address of the server with its port, usually ending in /v1. Example: http://10.0.0.5:8000/v1', page: null),
     (box: 'API key', where: 'Only if the server asks for one. For vLLM it is the value after --api-key in its start command.', page: null),
-    (box: 'Model name', where: 'Press Test connection: the names on the server appear, and you tap one. It must match exactly.', page: null),
+    (box: 'Model name', where: 'Press Test connection: the box becomes a list of the names on the server. Choose one.', page: null),
     (box: 'Max output tokens · Context window', where: 'Ask for the server’s limits. The context window is the value after --max-model-len in its start command.', page: null),
   ],
 );
@@ -35,7 +35,7 @@ const _geminiKey = _Way(
   'The easiest way. You need a Google account that may use Google AI Studio.',
   [
     (box: 'API key', where: 'Open Google AI Studio, press Create API key, choose a project and copy the whole key. A new key can take a minute to work.', page: 'https://aistudio.google.com/api-keys'),
-    (box: 'Model name', where: 'Nothing to look up: all models of your key load by themselves. Tap one or more.', page: null),
+    (box: 'Model', where: 'Nothing to look up: once the key is in, the list fills with the models of your key. Choose one, then press Test connection. If it says that your plan does not include the model, choose another: a free key usually has the Flash models, not the biggest ones.', page: null),
   ],
   note: 'A Gemini app subscription gives no API key. Paid use needs billing on the project of the key.',
 );
@@ -47,7 +47,7 @@ const _geminiFile = _Way(
     (box: 'Vertex AI API', where: 'Choose your project at the top of this page, then press Enable. The project needs billing.', page: 'https://console.cloud.google.com/apis/library/aiplatform.googleapis.com'),
     (box: 'Service account file', where: 'Create a service account with the role roles/aiplatform.user. Open it, then Keys → Add key → Create new key → JSON. The file downloads once, so keep it safe.', page: 'https://console.cloud.google.com/iam-admin/serviceaccounts'),
     (box: 'Region', where: 'Leave it at global, unless your company wants one region, such as asia-south1 (Mumbai).', page: null),
-    (box: 'Model name', where: 'The models load by themselves once the file is chosen.', page: null),
+    (box: 'Model', where: 'The list fills by itself once the file is chosen.', page: null),
   ],
 );
 
@@ -68,7 +68,7 @@ const _claude = _Way(
   'You need a Claude Console account with credit. A Claude chat subscription alone gives no key.',
   [
     (box: 'API key', where: 'Open the Claude Console, press Create key and copy it. It is shown only once.', page: 'https://platform.claude.com/settings/keys'),
-    (box: 'Model name', where: 'All models of your key load by themselves. Tap one or more.', page: null),
+    (box: 'Model', where: 'Once the key is in, the list fills with the models of your key. Choose one.', page: null),
   ],
 );
 
@@ -77,7 +77,7 @@ const _openAi = _Way(
   'You need an OpenAI Platform account with credit. A ChatGPT subscription gives no key.',
   [
     (box: 'API key', where: 'Open the OpenAI Platform, press Create new secret key and copy it. It is shown only once.', page: 'https://platform.openai.com/api-keys'),
-    (box: 'Model name', where: 'All models of your key load by themselves. Tap one or more.', page: null),
+    (box: 'Model', where: 'Once the key is in, the list fills with the models of your key. Choose one.', page: null),
   ],
 );
 

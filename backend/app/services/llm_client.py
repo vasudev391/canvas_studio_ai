@@ -159,13 +159,15 @@ def probe(provider: LlmProviderRow, *, key_secret: str = "") -> dict:
     s = provider.settings_json or {}
     away = provider.kind in outside.SERVICES
     listing = models(provider, key_secret=key_secret)
+    if not provider.model.strip():
+        return {**listing, "message": "Connected. Choose a model."} if listing["models"] else listing
     if not listing["ok"] and provider.kind != "geminiCloud":  # there the question still tells
         return listing
     result = {"ok": False, "models": listing["models"], "model_found": False}
     listed = provider.model in result["models"]
     short = LlmProviderRow(
         owner_id=provider.owner_id, name=provider.name, kind=provider.kind, base_url=provider.base_url, model=provider.model, api_key_encrypted=provider.api_key_encrypted,
-        settings_json={**s, "max_output_tokens": 1024 if away else 16, "timeout_seconds": 60},  # outside ones think before they answer
+        settings_json={**s, "max_output_tokens": 1024 if away else 16, "timeout_seconds": 60, "retries": 0},  # outside ones think before they answer
     )
     start = time.perf_counter()
     try:
@@ -180,7 +182,7 @@ def probe(provider: LlmProviderRow, *, key_secret: str = "") -> dict:
 
 def strip_thinking(text: str) -> str:
     # Without an end the model was still thinking when it had to stop.
-    return re.sub(r"<think>[\s\S]*?(</think>|\Z)", "", text).strip()
+    return re.sub(r"<(think|thought)>[\s\S]*?(</\1>|\Z)", "", text).strip()
 
 
 _WHOLE_PAGE = "- Return ONE complete HTML document (<!DOCTYPE html> … </html>) in a ```html code block."

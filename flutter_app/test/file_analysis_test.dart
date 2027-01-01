@@ -127,7 +127,7 @@ void main() {
       got = r;
       return http.Response('{"message":{"content":"Hel"}}\n{"message":{"content":"lo"},"done":true}\n', 200, headers: {'content-type': 'application/x-ndjson'});
     }));
-    final p = LlmProvider.blank(LlmKind.ollama);
+    final p = LlmProvider.blank(LlmKind.ollama).copyWith(model: 'qwen3:8b');
     expect(await client.complete(provider: p, temperature: 0.1, messages: [
       {'role': 'user', 'content': [{'type': 'text', 'text': 'hi'}, {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,QUJD'}}]},
     ]), 'Hello');

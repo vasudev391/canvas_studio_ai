@@ -46,7 +46,7 @@ def _wait(p: subprocess.Popen) -> None:
     global _running, _error
     try:
         said = p.communicate(timeout=PATIENCE)[1]
-        why = "" if p.returncode == 0 else next((x.strip() for x in reversed(said.splitlines()) if x.strip()), "gcloud gave no reason")
+        why = "" if p.returncode == 0 else _last(said)
     except subprocess.TimeoutExpired:
         p.kill()
         p.communicate()
@@ -54,7 +54,7 @@ def _wait(p: subprocess.Popen) -> None:
     with _lock:
         if _running is p:
             _running = None
-            _error = f"The sign-in didn't work. {why[:300]} You can also run this on the computer of the Studio: gcloud auth login --update-adc" if why else ""
+            _error = f"The sign-in didn't work. {why} You can also run this on the computer of the Studio: gcloud auth login --update-adc" if why else ""
 
 
 def stop() -> None:
@@ -68,13 +68,22 @@ def stop() -> None:
 def status() -> dict:
     program, busy = _program(), _running is not None
     signed_in = sign_in_file().is_file()
-    return {"installed": program is not None, "busy": busy, "signed_in": signed_in, "error": _error, "projects": _projects(program) if program and signed_in and not busy else []}
+    projects, why = _projects(program) if program and signed_in and not busy else ([], "")
+    return {"installed": program is not None, "busy": busy, "signed_in": signed_in, "error": _error or why, "projects": projects}
 
 
-def _projects(program: str) -> list[dict]:
-    """To pick from; without them the project ID can still be typed."""
+def _last(said: str) -> str:
+    """What gcloud says last is what went wrong."""
+    return next((x.strip() for x in reversed(said.splitlines()) if x.strip()), "gcloud gave no reason")[:300]
+
+
+def _projects(program: str) -> tuple[list[dict], str]:
+    """To pick from, or why there are none; the project ID can still be typed."""
     try:
         r = subprocess.run([program, "projects", "list", "--format=json(projectId,name)", "--limit=300", "--quiet"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40)
-        return [{"id": p["projectId"], "name": p.get("name") or p["projectId"]} for p in json.loads(r.stdout)] if r.returncode == 0 else []
-    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
-        return []
+        if r.returncode:
+            return [], f"Your projects can't be read. {_last(r.stderr)} Press Sign in again, or type the project ID."
+        found = [{"id": p["projectId"], "name": p.get("name") or p["projectId"]} for p in json.loads(r.stdout)]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as e:
+        return [], f"Your projects can't be read ({type(e).__name__}). Press Check again, or type the project ID."
+    return found, "" if found else "This Google account has no Google Cloud project. Make one at console.cloud.google.com, sign in with another account, or use an API key."

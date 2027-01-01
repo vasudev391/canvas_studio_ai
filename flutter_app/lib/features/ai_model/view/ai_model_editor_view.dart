@@ -18,7 +18,7 @@ import '../../auth/view_model/session_view_model.dart';
 import '../view_model/ai_model_view_model.dart';
 import 'ai_model_help_view.dart';
 import 'google_sign_in_panel.dart';
-import 'model_list.dart';
+import 'model_field.dart';
 import 'paste_provider_dialog.dart';
 
 /// Add or edit one AI model provider. [providerId] is an id or 'new'.
@@ -303,12 +303,13 @@ class _EditorState extends ConsumerState<_Editor> {
             labelText: 'API key',
             errorText: err['apiKey'],
             helperText: switch (d.kind) {
+              _ when d.hasApiKey && d.apiKey == null => 'A key is saved. Type a new one to replace it.',
               LlmKind.gemini => 'From Google AI Studio (aistudio.google.com)',
               LlmKind.claude => 'From the Claude Console (platform.claude.com)',
               LlmKind.openAiCloud => 'From the OpenAI Platform (platform.openai.com)',
               _ => null,
             },
-            hintText: d.hasApiKey ? '•••••••• saved — type to replace' : (outside != null ? 'A chat subscription is not enough; it needs a key' : d.kind.needsKeyByDefault ? 'If your server needs one' : 'Usually not needed'),
+            hintText: d.hasApiKey && d.apiKey == null ? '••••••••' : (outside != null ? 'A chat subscription is not enough; it needs a key' : d.kind.needsKeyByDefault ? 'If your server needs one' : 'Usually not needed'),
             suffixIcon: IconButton(
               tooltip: showKey ? 'Hide key' : 'Show key',
               icon: Icon(showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
@@ -321,14 +322,8 @@ class _EditorState extends ConsumerState<_Editor> {
             alignment: Alignment.centerLeft,
             child: TextButton(onPressed: () => vm.edit((p) => p.copyWith(apiKey: '')), child: Text('Remove saved key', style: TextStyle(fontSize: 12, color: c.text3))),
           ),
-        ModelList(state: st, onPick: (m) => vm.pick(m, st.models), onRetry: vm.listModels),
         const SizedBox(height: 14),
-        TextField(
-          controller: model,
-          onChanged: (v) => vm.edit((p) => p.copyWith(model: v)),
-          style: mono(context, color: c.text),
-          decoration: InputDecoration(labelText: 'Model name', helperMaxLines: 2, helperText: d.modelNames.length > 1 ? 'Saves ${d.modelNames.length} models with the same ${cloud ? 'sign-in' : 'key'}. The first one is tested.' : 'Several? Put a comma between them.', hintText: 'e.g. ${outside != null ? d.kind.suggestedModel : 'Qwen/Qwen3.8-27B-Instruct'}', errorText: err['model']),
-        ),
+        ModelField(key: ValueKey(d.kind), state: st, vm: vm, typed: model, error: err['model']),
         const SizedBox(height: 14),
         Row(children: [
           StudioButton(label: 'Test connection', icon: Icons.network_check, busy: st.testing, onPressed: vm.test),

@@ -841,15 +841,6 @@ extension LlmKindX on LlmKind {
   String? get outsideCompany => switch (this) { LlmKind.gemini || LlmKind.geminiCloud => 'Google', LlmKind.claude => 'Anthropic', LlmKind.openAiCloud => 'OpenAI', _ => null };
   bool get isOutside => outsideCompany != null;
 
-  /// The model to begin with; empty = only you know its name.
-  String get suggestedModel => switch (this) {
-        LlmKind.ollama => 'qwen3:8b',
-        LlmKind.gemini => 'gemini-4-carbon',
-        LlmKind.geminiCloud => 'gemini-3.8-flash',
-        LlmKind.claude => 'claude-opus-5-6',
-        LlmKind.openAiCloud => 'gpt-6.2-sol',
-        _ => '',
-      };
 }
 
 enum ReasoningEffort { off, low, medium, high }
@@ -931,7 +922,7 @@ class LlmProvider {
         name: kind == LlmKind.vllm ? 'Qwen on NJ server' : kind.label,
         kind: kind,
         baseUrl: kind.defaultBaseUrl,
-        model: kind.suggestedModel,
+        model: '', // which ones there are, only the server or the key can say
         // Ollama really reserves it; more won't fit a small GPU. The outside ones can take more, but it costs more too.
         contextWindow: kind.isOutside ? 200000 : kind == LlmKind.ollama ? 16384 : 32768,
         maxOutputTokens: kind.isOutside ? 32000 : 8192, // their thinking counts too

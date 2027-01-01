@@ -10,6 +10,7 @@ import os
 import re
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 import httpx
@@ -216,7 +217,7 @@ def _needs_key(provider: LlmProviderRow, key: str) -> None:
         raise RuntimeError(f"{SERVICES[provider.kind].name} needs an API key. Add it in Settings → AI model.")
 
 
-def _reason(answer, key: str) -> str:
+def _reason(answer, key: str, most: int = 400) -> str:
     """What the service itself says is wrong, without the key."""
     try:
         d = answer.json()
@@ -224,7 +225,22 @@ def _reason(answer, key: str) -> str:
         said = str(d["error"]["message"])
     except Exception:  # noqa: BLE001 — not every answer has one, or is JSON
         return ""
-    return (said.replace(key, "…") if key else said).strip()[:400]
+    return (said.replace(key, "…") if key else said).strip()[:most]
+
+
+def _quoted(said: str) -> str:
+    """Its first sentence; the rest is for programmers."""
+    first = re.split(r"(?<=\.)\s", said, maxsplit=1)[0]
+    return f' It says: "{first[:200]}"' if first else ""
+
+
+def _limit(provider: LlmProviderRow, said: str) -> str:
+    """Too much was asked, or this model isn't in the plan of the key at all."""
+    name = SERVICES[provider.kind].name
+    if re.search(r"limit: 0(?![\d.])", said):
+        return f"The key works, but its {name} plan does not include '{provider.model}' (its limit is 0). Choose another model, or turn on billing for the project of the key."
+    when = re.search(r"retry in ([\dhm]+)", said)
+    return f"{name} says a limit is reached: too many requests, or no credit left.{_quoted(said)} " + (f"Try again in {when[1]}s, or choose another model." if when else "Wait a minute, or check the account.")
 
 
 def _refusal(provider: LlmProviderRow, status: int, said: str) -> str:
@@ -250,12 +266,12 @@ def _client(provider: LlmProviderRow, key: str):
     lib = anthropic if provider.kind == "claude" else openai
     make = anthropic.Anthropic if provider.kind == "claude" else openai.OpenAI
     settings = provider.settings_json or {}
-    more = {"base_url": s.url}
+    more = {"base_url": s.url, "http_client": lib.DefaultHttpxClient(verify=_TLS)}
     if provider.kind == "geminiCloud":
         more["base_url"], headers = _cloud(provider, key)
         key = headers.pop("Authorization").removeprefix("Bearer ")
         more["default_headers"] = headers
-    return lib, make(api_key=key, timeout=float(settings.get("timeout_seconds") or 600), max_retries=RETRIES, **more)
+    return lib, make(api_key=key, timeout=float(settings.get("timeout_seconds") or 600), max_retries=int(settings.get("retries", RETRIES)), **more)
 
 
 def _asked(provider: LlmProviderRow, key: str, ask):
@@ -268,12 +284,13 @@ def _asked(provider: LlmProviderRow, key: str, ask):
             return ask(client)
     except (lib.AuthenticationError, lib.PermissionDeniedError) as e:
         raise RuntimeError(_refusal(provider, e.status_code, _reason(e.response, key))) from None
-    except lib.NotFoundError:
+    except lib.NotFoundError as e:
+        said = _quoted(_reason(e.response, key))
         if cloud:
-            raise RuntimeError(f"Google Cloud doesn't know the model '{provider.model}' in this region. Check its name, or use the region global.") from None
-        raise RuntimeError(f"{name} doesn't know the model '{provider.model}'. Test the connection and pick one from the list.") from None
-    except lib.RateLimitError:
-        raise RuntimeError(f"{name} says a limit is reached: too many requests, or no credit left. Wait a minute, or check the account.") from None
+            raise RuntimeError(f"Google Cloud doesn't know the model '{provider.model}' in this region.{said} Check its name, or use the region global.") from None
+        raise RuntimeError(f"{name} doesn't know the model '{provider.model}', or not for this key.{said} Choose another one from the list.") from None
+    except lib.RateLimitError as e:
+        raise RuntimeError(_limit(provider, _reason(e.response, key, 2000))) from None
     except lib.APIStatusError as e:
         said = _reason(e.response, key)
         if _BAD_KEY.search(said):
@@ -372,7 +389,7 @@ def complete(provider: LlmProviderRow, messages: list[dict], key: str) -> tuple[
     return text, {"prompt_tokens": read, "completion_tokens": written}
 
 
-_OTHER_WORK = re.compile(r"embedding|image|imagen|veo|sora|dall-e|tts|live|audio|realtime|transcribe|whisper|moderation|robotics|computer-use")
+_OTHER_WORK = re.compile(r"embedding|image|imagen|nano-banana|veo|genie|sora|dall-e|lyria|tts|live|audio|realtime|transcribe|whisper|moderation|robotics|computer-use|deep-research|antigravity|^aqa$")
 
 
 def can_chat(names: list[str]) -> list[str]:
@@ -408,7 +425,8 @@ def _google_models(provider: LlmProviderRow, key: str) -> list[str]:
                     raise RuntimeError(f"{s.name} didn't send its list of models ({r.status_code}). {said}".strip())
                 d = r.json()
                 for m in d.get("models") or d.get("publisherModels") or []:
-                    if "generateContent" in m.get("supportedGenerationMethods", ["generateContent"]):
+                    # The list of Google Cloud doesn't say; in the other one, nothing said is no way to ask it.
+                    if provider.kind == "geminiCloud" or "generateContent" in m.get("supportedGenerationMethods", ()):
                         names.append(m["name"].rsplit("/", 1)[-1])
                 if not (page := d.get("nextPageToken") or ""):
                     break
@@ -419,10 +437,25 @@ def _google_models(provider: LlmProviderRow, key: str) -> list[str]:
     return newest_first(list(dict.fromkeys(names)))
 
 
+def _open(names: list[str], key: str) -> list[str]:
+    """Google also lists models it has closed for new keys. Counting the tokens
+    of a word tells which, and costs nothing."""
+    def closed(name: str) -> bool:
+        try:
+            return client.post(f"{SERVICES['gemini'].models}/{name}:countTokens", json={"contents": [{"parts": [{"text": "Hi"}]}]}).status_code == 404
+        except httpx.HTTPError:
+            return False
+
+    with httpx.Client(headers={"x-goog-api-key": key}, timeout=10, verify=_TLS) as client, ThreadPoolExecutor(8) as several:
+        left = [n for n, gone in zip(names, several.map(closed, names), strict=True) if not gone]
+    return left or names
+
+
 def models(provider: LlmProviderRow, key: str) -> list[str]:
     """Every model of this key that can make a screen."""
     key = key.strip()
     _needs_key(provider, key)
     if SERVICES[provider.kind].models:
-        return can_chat(_google_models(provider, key))
+        names = can_chat(_google_models(provider, key))
+        return _open(names, key) if provider.kind == "gemini" else names
     return can_chat([m.id for m in _asked(provider, key, lambda c: list(c.models.list()))])

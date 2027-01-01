@@ -2,6 +2,18 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 1 January 2027, Gemini by key, with a model dropdown
+
+- **No model is named before there is a key.** Until now the form already said gemini-4-carbon, which a free Google key can't use, so every test and every screen failed.
+- **The models of the key are in a dropdown.** Enter the key, wait a moment, open the list or type to search it, and choose one. **Add another model** saves several with the same key. A name that isn't in the list can still be typed.
+- **Models that Google has closed for new users are left out** of the Gemini list.
+- **When a model can't be used, the reason is shown**: the plan of the key doesn't include it, or its limit is reached and when to try again.
+- **Office networks with their own certificate work for the answers too**, not only for the list.
+- **Pasting `GEMINI_API_KEY: ...` alone is enough**; the models then load. The same for the key names of Claude and OpenAI.
+- **Google sign-in says why there is no project** to choose, with a button to look again.
+- A connection test asks once instead of three times, so it doesn't end in "took too long". A saved key is now said to be saved.
+- The database has not changed, so the version before this one still opens it.
+
 ## 31 December 2026, only HTML, models by key, Google sign-in, where to find the values
 
 - **Only HTML screens are made.** When a model answers with Flutter or other program code, it is asked once more for the same screen as HTML. If that fails too, a short message says so, without the code. The setting "HTML → Flutter code" is gone.

@@ -93,6 +93,9 @@ Map<String, Object?> _own(Map node) {
       }
     }
   });
+  // GEMINI_API_KEY and the like also say whose key it is.
+  final whose = [for (final s in const ['gemini', 'google', 'anthropic', 'claude', 'openai']) if (keys['${s}apikey'] != null) s].firstOrNull;
+  if (whose != null) out['keyOf'] = whose;
   for (final g in _groups) {
     if (keys[g] case final Map m) {
       final inner = _own(m);
@@ -134,7 +137,10 @@ bool _walk(Object? node, Map<String, Object?> above, String id, LlmProvider base
     }
   }
   if (any) return true;
-  if (all['url'] == null && _service(all) == null || (all['model'] ?? '').toString().trim().isEmpty) return false;
+  final service = _service(all);
+  if (all['url'] == null && service == null) return false;
+  // The key of a service tells its models; a company server's have to be named.
+  if ('${all['model'] ?? ''}'.trim().isEmpty && (service == null || '${all['key'] ?? ''}'.trim().isEmpty)) return false;
   found.add(_provider(all, base));
   return true;
 }
@@ -148,7 +154,7 @@ LlmKind? _service(Map<String, Object?> j) {
     if (k == LlmKind.geminiCloud && host.endsWith('-aiplatform.googleapis.com')) return k; // one region's
   }
   if (j['url'] != null) return null;
-  return switch (_norm(j['kind'] ?? '')) {
+  return switch (_norm(j['kind'] ?? j['keyOf'] ?? '')) {
     'gemini' || 'google' || 'googlegemini' => LlmKind.gemini,
     'geminicloud' || 'vertex' || 'vertexai' || 'googlecloud' || 'googlevertex' => LlmKind.geminiCloud,
     'claude' || 'anthropic' || 'anthropicclaude' => LlmKind.claude,

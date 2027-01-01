@@ -2,12 +2,18 @@
 services are played by one small server here, so their real libraries run."""
 
 import json
+import ssl
 import threading
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import truststore
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from app.models import AppSetting, LlmProviderRow
 from app.services import llm_client, outside
@@ -30,6 +36,7 @@ class Service:
         # Google's lists, page by page; None: there is none
         self.gemini = [[("gemini-3.8-flash", "generateContent"), ("gemini-embedding-2", "embedContent")], [("gemini-4-carbon", "generateContent"), ("gemini-4-carbon-live", "bidiGenerateContent")]]
         self.cloud = [["gemini-3.8-flash", "imagen-4"], ["gemini-4-carbon"]]
+        self.closed = {}  # model → how Google refuses to count its tokens for this key
 
 
 def _events(path: str, s: Service) -> list[tuple[str, dict]]:
@@ -81,6 +88,9 @@ def service(monkeypatch):
                 return self._reply(s.status, "application/json", json.dumps({"type": "error", "error": s.error}).encode())
             if refused := [k for k in s.unknown if k in (body or {})]:
                 return self._reply(400, "application/json", json.dumps([{"error": {"code": 400, "message": f"{refused[0]} is not supported by this model"}}]).encode())
+            if path.endswith(":countTokens"):
+                status = s.closed.get(path.rsplit("/", 1)[-1].removesuffix(":countTokens"), 200)
+                return self._reply(status, "application/json", b'{"totalTokens": 1}' if status == 200 else b'{"error": {"message": "no longer available to new users"}}')
             if path in ("/gemini/list", "/cloud/list"):
                 pages = s.gemini if path == "/gemini/list" else s.cloud
                 if pages is None:
@@ -88,7 +98,7 @@ def service(monkeypatch):
                 query = parse_qs(urlsplit(self.path).query)
                 n = int(query.get("pageToken", ["0"])[0])
                 more = {"nextPageToken": str(n + 1)} if n + 1 < len(pages) else {}
-                found = {"models": [{"name": f"models/{m}", "supportedGenerationMethods": [does]} for m, does in pages[n]]} if path == "/gemini/list" else {"publisherModels": [{"name": f"publishers/google/models/{m}"} for m in pages[n]]}
+                found = {"models": [{"name": f"models/{m}", **({"supportedGenerationMethods": [does]} if does else {})} for m, does in pages[n]]} if path == "/gemini/list" else {"publisherModels": [{"name": f"publishers/google/models/{m}"} for m in pages[n]]}
                 return self._reply(200, "application/json", json.dumps({**found, **more}).encode())
             if path.endswith("/models"):
                 ids = ["model-a", "model-b"]
@@ -199,6 +209,87 @@ def test_a_failure_says_what_to_do_and_never_shows_the_key(service, kind, status
     assert says in str(e.value) and "secret-key" not in str(e.value)
 
 
+# As Google sent them on 1 January 2027 for a free key.
+NO_QUOTA = """You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit.
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_input_token_count, limit: {limit}, model: some-model, description: Generate content input tokens per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.
+Please retry in 11h55m3.083323312s."""
+
+
+def test_a_model_the_plan_does_not_include_is_said_plainly(service):
+    service.status, service.error = 429, {"message": NO_QUOTA.format(limit=0)}
+    with pytest.raises(RuntimeError) as e:
+        ask("gemini")
+    m = str(e.value)
+    assert "'some-model'" in m and "billing" in m and "another model" in m and "The key works" in m
+    assert "Wait" not in m and "retry" not in m  # waiting doesn't help
+
+
+def test_a_used_up_limit_says_when_to_try_again(service):
+    service.status, service.error = 429, {"message": NO_QUOTA.format(limit=20)}
+    with pytest.raises(RuntimeError, match="limit is reached.*exceeded your current quota.*11h55m3s"):
+        ask("gemini")
+
+
+def test_a_closed_model_says_why(service):
+    service.status, service.error = 404, {"message": "This model models/some-model is no longer available to new users. Please update your code to use models/other."}
+    with pytest.raises(RuntimeError) as e:
+        ask("gemini")
+    assert "no longer available to new users" in str(e.value) and "update your code" not in str(e.value)
+
+
+@pytest.mark.parametrize("tag", ["think", "thought"])  # Qwen's, and Gemma's
+def test_what_a_model_thinks_is_no_part_of_the_answer(service, tag):
+    service.text = [f"<{tag}>* Goal: a page", f"</{tag}><p>Hello</p>"]
+    assert ask("gemini")[0] == "<p>Hello</p>"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_certificate_this_computer_trusts_is_enough(tmp_path, monkeypatch, kind):
+    """An office network may check traffic with a certificate of its own."""
+    trusted = office_certificate(tmp_path)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Nothing)
+    behind = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    behind.load_cert_chain(tmp_path / "cert.pem", tmp_path / "key.pem")
+    server.socket = behind.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(outside, "_TLS", trusted)
+    monkeypatch.setattr(outside, "RETRIES", 0)
+    monkeypatch.setitem(outside.SERVICES, kind, outside.SERVICES[kind]._replace(url=f"https://localhost:{server.server_port}"))
+    try:
+        with pytest.raises(RuntimeError, match="answered 418"):  # so it was reached
+            ask(kind)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+class Nothing(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(418)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def office_certificate(folder):
+    """Writes a certificate for localhost; returns what trusts it."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1)
+        .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    (folder / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (folder / "key.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    return ssl.create_default_context(cafile=str(folder / "cert.pem"))
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_without_internet_it_says_so(monkeypatch, kind):
     monkeypatch.setitem(outside.SERVICES, kind, outside.SERVICES[kind]._replace(url="http://127.0.0.1:9"))
@@ -229,6 +320,16 @@ def test_the_connection_test_lists_the_models(service, kind):
     assert r["ok"] and r["model_found"] and model in r["models"] and "answered in" in r["message"]
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_connection_test_asks_once(service, monkeypatch, kind):
+    """The person waits for it; asked three times, the app would give up first."""
+    monkeypatch.setattr(outside, "RETRIES", 2)
+    monkeypatch.setattr(llm_client, "models", lambda *_, **__: {"ok": True, "models": ["some-model"], "model_found": True, "message": ""})
+    service.status = 503
+    r = llm_client.probe(row(kind), key_secret=SECRET)
+    assert not r["ok"] and "503" in r["message"] and len(service.sent) == 1
+
+
 def test_the_connection_test_names_a_wrong_key(service):
     service.status = 401
     r = llm_client.probe(row("gemini"), key_secret=SECRET)
@@ -243,6 +344,37 @@ def test_all_models_of_a_gemini_key_newest_first(service):
     assert r["models"] == ["gemini-4-carbon", "gemini-3.8-flash"] and r["model_found"]
     pages = [s for s in service.sent if s["path"] == "/gemini/list"]
     assert len(pages) == 2 and all(s["headers"]["x-goog-api-key"] == "secret-key" for s in pages)
+
+
+def names_of(key_row):
+    return llm_client.models(key_row, key_secret=SECRET)["models"]
+
+
+def test_a_model_without_any_use_is_not_offered(service):
+    service.gemini = [[("gemini-3.8-flash", "generateContent"), ("genie-5", ""), ("gemini-duplex-1", "")]]
+    assert names_of(row("gemini")) == ["gemini-3.8-flash"]
+
+
+def test_models_google_closed_for_this_key_are_not_offered(service):
+    service.closed = {"gemini-4-carbon": 404}
+    assert names_of(row("gemini")) == ["gemini-3.8-flash"]
+
+
+def test_a_model_stays_when_google_cant_tell(service):
+    service.closed = {"gemini-4-carbon": 500}
+    assert names_of(row("gemini")) == ["gemini-4-carbon", "gemini-3.8-flash"]
+    service.closed = {"gemini-4-carbon": 404, "gemini-3.8-flash": 404}  # a gateway that can't count at all
+    assert names_of(row("gemini")) == ["gemini-4-carbon", "gemini-3.8-flash"]
+
+
+@pytest.mark.parametrize("kind", ["gemini", "openAiCloud", "vllm"])
+def test_without_a_model_the_test_only_checks_the_key(service, monkeypatch, kind):
+    r = row(kind, model="")
+    if kind == "vllm":
+        r.base_url = outside.SERVICES["openAiCloud"].url
+    t = llm_client.probe(r, key_secret=SECRET)
+    assert t["ok"] and len(t["models"]) == 2 and "Choose a model" in t["message"]
+    assert not [s for s in service.sent if s["body"] and "contents" not in s["body"]]  # nothing was asked
 
 
 def test_the_order_of_the_list():
@@ -274,7 +406,7 @@ def test_the_models_come_with_the_key_alone_and_nothing_is_asked(service, client
     allow(session)
     r = client.post("/api/llm/models", json=body(kind, model=""), headers=bearer(admin_token))
     assert r.status_code == 200 and r.json()["ok"] and len(r.json()["models"]) == 2
-    assert all(s["body"] is None for s in service.sent)  # only GETs
+    assert all(s["body"] is None or s["path"].endswith(":countTokens") for s in service.sent)  # only the list, and what is free
 
 
 def test_a_wrong_key_brings_the_reason_instead_of_models(service, client, session, admin_token):
@@ -541,7 +673,7 @@ def test_a_second_model_can_use_the_key_of_the_first(client, session, admin_toke
 
 
 def test_only_models_that_can_make_a_screen_are_listed():
-    names = ["gemini-4-carbon", "gemini-embedding-2", "gemini-2.5-flash-image", "gemini-3.8-flash-tts", "gemini-3.8-flash-live", "imagen-4", "gpt-6.2-sol", "gpt-realtime-2", "gpt-image-2", "text-embedding-3", "whisper-1", "claude-opus-5-6"]
+    names = ["gemini-4-carbon", "gemini-embedding-2", "gemini-2.5-flash-image", "gemini-3.8-flash-tts", "gemini-3.8-flash-live", "imagen-4", "gpt-6.2-sol", "gpt-realtime-2", "gpt-image-2", "text-embedding-3", "whisper-1", "claude-opus-5-6", "nano-banana-pro-preview", "gemini-nano-banana-3", "lyria-4", "genie-4", "deep-research-preview-04-2026", "antigravity-preview-latest", "aqa"]
     assert outside.can_chat(names) == ["gemini-4-carbon", "gpt-6.2-sol", "claude-opus-5-6"]
 
 

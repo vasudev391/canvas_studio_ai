@@ -100,3 +100,27 @@ def test_the_sign_in_is_in_the_audit_log(client, session, admin_token, pc):
     pc()
     client.post("/api/llm/google/sign-in", headers=bearer(admin_token))
     assert session.query(AuditLog).filter_by(action="model.google_sign_in").count() == 1
+
+
+def signed_in_before(pc, projects: str):
+    """The sign-in is there; [projects] is what gcloud does when asked for them."""
+    pc(f'#!/bin/sh\n{projects}\n')
+    (pc.config / "application_default_credentials.json").write_text("{}")
+
+
+def test_when_the_projects_cannot_be_read_it_says_why(client, admin_token, pc):
+    signed_in_before(pc, "echo 'ERROR: (gcloud.projects.list) You do not currently have an active account selected.' >&2; exit 1")
+    s = status(client, admin_token)
+    assert s["projects"] == [] and "active account" in s["error"] and "Sign in again" in s["error"]
+
+
+def test_an_account_without_a_project_is_told_so(client, admin_token, pc):
+    signed_in_before(pc, "echo '[]'")
+    s = status(client, admin_token)
+    assert s["projects"] == [] and "no Google Cloud project" in s["error"] and "API key" in s["error"]
+
+
+def test_with_projects_there_is_nothing_to_say(client, admin_token, pc):
+    signed_in_before(pc, """echo '[{"projectId":"nj-ui-123","name":"NJ UI"}]'""")
+    s = status(client, admin_token)
+    assert s["error"] == "" and s["projects"] == [{"id": "nj-ui-123", "name": "NJ UI"}]

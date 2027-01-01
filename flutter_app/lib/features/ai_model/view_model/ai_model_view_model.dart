@@ -100,6 +100,9 @@ class LlmEditorState {
   final bool listing; // they are on their way
   final String? noModels; // why there are none
 
+  /// Enough is filled in to ask which models there are.
+  bool get canList => draft.kind == LlmKind.geminiCloud && draft.googlePcSignIn ? draft.project.trim().length > 5 : (draft.apiKey?.trim() ?? (draft.hasApiKey ? 'a saved one' : '')).length > 5;
+
   /// Field → message, for inline errors.
   Map<String, String> get errors {
     final e = <String, String>{};
@@ -114,7 +117,7 @@ class LlmEditorState {
     } else if (draft.kind.isOutside && (draft.apiKey?.trim() ?? (draft.hasApiKey ? 'saved' : '')).isEmpty) {
       e['apiKey'] = cloud ? 'Choose the service account file' : 'Enter the API key';
     }
-    if (draft.modelNames.isEmpty) e['model'] = 'Enter the model name, or test the connection and pick one';
+    if (draft.modelNames.isEmpty) e['model'] = draft.kind.isOutside ? 'Choose a model' : 'Enter the model name, or test the connection and choose one';
     if (draft.maxOutputTokens <= 0) e['maxOutputTokens'] = 'Must be more than 0';
     if (draft.contextWindow < draft.maxOutputTokens) e['contextWindow'] = 'Must be at least the max output tokens';
     return e;
@@ -143,8 +146,9 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
     ref.onDispose(() => _soon?.cancel());
     final existing = ref.read(aiModelsViewModelProvider).value?.providers.where((p) => p.id == id).firstOrNull;
     final draft = existing ?? LlmProvider.blank(LlmKind.vllm);
-    if (draft.kind.isOutside && _hasKey(draft)) _soon = Timer(Duration.zero, listModels);
-    return LlmEditorState(draft: draft, test: existing?.lastTest, models: existing?.lastTest?.models ?? const []);
+    final s = LlmEditorState(draft: draft, test: existing?.lastTest, models: existing?.lastTest?.models ?? const []);
+    if (draft.kind.isOutside && s.canList) _soon = Timer(Duration.zero, listModels);
+    return s;
   }
 
   void edit(LlmProvider Function(LlmProvider) change) {
@@ -160,14 +164,15 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
   /// Whose models they are.
   static Object _who(LlmProvider p) => (p.kind, p.apiKey?.trim(), p.googlePcSignIn, p.project, p.location);
 
-  static bool _hasKey(LlmProvider p) => p.kind == LlmKind.geminiCloud && p.googlePcSignIn ? p.project.trim().length > 5 : (p.apiKey?.trim() ?? (p.hasApiKey ? 'a saved one' : '')).length > 5;
+  List<String> _before = const []; // the list before this one
 
   /// With another key the list starts again, once the typing stops.
   void _listSoon() {
     _soon?.cancel();
     _asked++;
+    if (state.models.isNotEmpty) _before = state.models;
     state = state.copyWith(models: const [], listing: false, noModels: null);
-    if (_hasKey(state.draft) && !state.errors.containsKey('baseUrl')) _soon = Timer(const Duration(milliseconds: 700), listModels);
+    if (state.canList && !state.errors.containsKey('baseUrl')) _soon = Timer(const Duration(milliseconds: 700), listModels);
   }
 
   Future<void> listModels() async {
@@ -179,18 +184,21 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
     state = state.copyWith(listing: false, noModels: r.models.isEmpty ? r.message : null);
   }
 
-  /// Shows [models]. The suggested model gives way when this key doesn't have it.
+  /// Shows [models]. Nothing is chosen for the person: a key can list a model
+  /// that its plan doesn't include. One chosen from the list of another key goes
+  /// when this one doesn't have it; a typed name stays.
   void _took(List<String> models) {
     final d = state.draft;
-    final open = d.model.trim().isEmpty || d.isNew && d.model == d.kind.suggestedModel;
-    final best = models.where((m) => !RegExp('preview|exp|lite|nano|mini|latest').hasMatch(m)).firstOrNull ?? models.firstOrNull;
-    state = state.copyWith(models: models, draft: open && d.kind.isOutside && best != null && !models.contains(d.model) ? d.copyWith(model: best) : d);
+    final lost = models.isEmpty ? const <String>{} : _before.toSet().difference(models.toSet());
+    state = state.copyWith(models: models, draft: d.modelNames.any(lost.contains) ? d.copyWith(model: [for (final m in d.modelNames) if (!lost.contains(m)) m].join(', ')) : d);
   }
 
-  /// Takes over pasted settings (the same model when one is being edited) and tests them.
+  /// Takes over pasted settings (the same model when one is being edited) and
+  /// tests them; with a key alone, shows its models.
   Future<void> fill(LlmProvider p) {
-    state = state.copyWith(draft: p, test: null);
-    return test();
+    _soon?.cancel();
+    state = state.copyWith(draft: p, test: null, models: const []);
+    return p.modelNames.isEmpty ? listModels() : test();
   }
 
   /// Switching type fills that server's usual address (unless you typed one).
@@ -218,12 +226,10 @@ class LlmEditorViewModel extends Notifier<LlmEditorState> {
     );
   }
 
-  /// Takes a model from the server's list, or leaves it out again.
-  void pick(String m, List<String> served) => edit((p) {
-        final now = p.modelNames;
-        final next = now.contains(m) ? [for (final x in now) if (x != m) x] : [if (now.any(served.contains)) ...now, m];
-        return p.copyWith(model: next.join(', '));
-      });
+  /// Puts [m] in place [i] of the chosen models, or after them.
+  void choose(int i, String m) => edit((p) => p.copyWith(model: [...p.modelNames.take(i), m, ...p.modelNames.skip(i + 1)].join(', ')));
+
+  void takeOut(String m) => edit((p) => p.copyWith(model: [for (final x in p.modelNames) if (x != m) x].join(', ')));
 
   /// Each model in the form with its own name; they share everything else.
   List<LlmProvider> _models(LlmProvider d) {

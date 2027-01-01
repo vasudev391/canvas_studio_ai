@@ -23,6 +23,7 @@ import 'package:nj_ui_studio/services/provider_import.dart';
 
 import 'admin_views_test.dart' show pumpAdmin;
 import 'http_admin_test.dart' show config;
+import 'model_keys_test.dart' show choose, chosen, menus, offered, tap, wait;
 import 'widget_test.dart' show settle;
 
 /// A Studio server that knows one Qwen, and remembers what it was sent.
@@ -160,7 +161,8 @@ void main() {
     expect(s.sent, isEmpty);
 
     await tester.enterText(find.widgetWithText(TextField, 'API key'), 'test-key');
-    await tester.pump();
+    await wait(tester);
+    await choose(tester, 'gemini-4-carbon');
     await tester.tap(find.widgetWithText(StudioButton, 'Save'));
     await settle(tester);
     final (path, body) = s.sent.single;
@@ -258,6 +260,11 @@ void main() {
       expect(one('{"provider": "anthropic", "model": "claude-opus-5-6", "api_key": "k"}').kind, LlmKind.claude);
       expect(one('{"provider": "openai", "model": "gpt-6.2-sol", "api_key": "k"}').kind, LlmKind.openAiCloud);
       expect(one('GEMINI_API_KEY: test-key\nprovider: google\nmodel: gemini-4-carbon').apiKey, 'test-key');
+      for (final (name, kind) in [('GEMINI_API_KEY', LlmKind.gemini), ('GOOGLE_API_KEY', LlmKind.gemini), ('ANTHROPIC_API_KEY', LlmKind.claude), ('OPENAI_API_KEY', LlmKind.openAiCloud)]) {
+        final p = one('$name: test-key'); // its models come from the key
+        expect((p.kind, p.apiKey, p.model), (kind, 'test-key', ''));
+      }
+      expect(one('OPENAI_API_KEY: test-key\nbase_url: http://10.0.0.5:8000/v1\nmodel: q').kind.isOutside, isFalse);
     });
 
     test('the service’s own address counts too; a company address stays a company server', () {
@@ -285,7 +292,9 @@ void main() {
       expect(find.textContaining('canvas@nj-ui-123.iam.gserviceaccount.com'), findsOneWidget);
       expect(find.textContaining('made-up'), findsNothing); // the key itself is never shown
       await tester.enterText(field('Region'), 'asia-south1');
-      await tester.tap(button('Save'));
+      await wait(tester);
+      await choose(tester, 'gemini-3.8-flash');
+      await tap(tester, button('Save'));
       await settle(tester);
       final b = saved(s).single;
       expect((b['kind'], b['google_sign_in'], b['location'], b['api_key']), ('geminiCloud', 'file', 'asia-south1', account));
@@ -314,7 +323,9 @@ void main() {
       await settle(tester);
       expect(find.text('Enter the Google Cloud project ID'), findsOneWidget);
       await tester.enterText(field('Project ID'), 'nj-ui-123');
-      await tester.tap(button('Save'));
+      await wait(tester);
+      await choose(tester, 'gemini-3.8-flash');
+      await tap(tester, button('Save'));
       await settle(tester);
       final b = saved(s).single;
       expect((b['kind'], b['google_sign_in'], b['project'], b['location'], b['api_key']), ('geminiCloud', 'pc', 'nj-ui-123', 'global', ''));
@@ -355,7 +366,7 @@ void main() {
   });
 
   group('several models at once', () {
-    testWidgets('tapped in the list of the service, saved with the same key', (tester) async {
+    testWidgets('chosen from the list of the service, saved with the same key', (tester) async {
       final s = Server(allowed: true);
       await open(tester, s, Routes.aiModelEdit('new'));
       await tester.tap(chip('Google Gemini'));
@@ -363,16 +374,34 @@ void main() {
       await tester.enterText(field('API key'), 'test-key');
       await tester.tap(button('Test connection'));
       await settle(tester);
-      await tester.ensureVisible(chip('gemini-3.8-flash'));
-      await tester.tap(chip('gemini-3.8-flash'));
-      await settle(tester);
-      expect(find.widgetWithText(TextField, 'gemini-4-carbon, gemini-3.8-flash'), findsOneWidget);
+      expect(find.text('Add another model'), findsNothing); // first one
+      await choose(tester, 'gemini-4-carbon');
+      await tap(tester, find.text('Add another model'));
+      expect(offered(tester, 1), 'gemini-3.8-flash'); // what is left
+      await choose(tester, 'gemini-3.8-flash', 1);
+      expect((chosen(tester), chosen(tester, 1)), ('gemini-4-carbon', 'gemini-3.8-flash'));
       expect(find.textContaining('Saves 2 models'), findsOneWidget);
+      expect(find.text('Add another model'), findsNothing); // none is left
       await tester.tap(button('Save & use'));
       await settle(tester);
       expect([for (final b in saved(s)) (b['name'], b['model'], b['api_key'])], [('gemini-4-carbon', 'gemini-4-carbon', 'test-key'), ('gemini-3.8-flash', 'gemini-3.8-flash', 'test-key')]);
       expect(s.sent.last.$1, 'POST /api/llm/active');
       expect(s.sent.last.$2, {'id': 'new2'}); // the first one is in use (the test was request 1)
+    });
+
+    testWidgets('one of them can be taken out again', (tester) async {
+      final s = Server(allowed: true, models: ['a1', 'b1', 'c1']);
+      await open(tester, s, Routes.aiModelEdit('new'));
+      await tap(tester, chip('Google Gemini'));
+      await tester.enterText(field('API key'), 'test-key');
+      await wait(tester);
+      await choose(tester, 'a1');
+      await tap(tester, find.text('Add another model'));
+      await choose(tester, 'b1', 1);
+      await tap(tester, find.byTooltip('Take a1 out'));
+      expect((menus().evaluate().length, chosen(tester)), (1, 'b1'));
+      await tap(tester, button('Save'));
+      expect([for (final b in saved(s)) b['model']], ['b1']);
     });
 
     testWidgets('typed with commas works for a company server too; the test asks the first', (tester) async {
@@ -392,6 +421,7 @@ void main() {
     testWidgets('added to a saved model, they use its key', (tester) async {
       final s = Server(allowed: true, extra: [{'id': 'g', 'name': 'Company Gemini', 'kind': 'gemini', 'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai', 'model': 'gemini-4-carbon', 'has_api_key': true, 'max_output_tokens': 32000, 'context_window': 200000}]);
       await open(tester, s, Routes.aiModelEdit('g'));
+      await tap(tester, find.text('Type the name instead'));
       await tester.enterText(field('Model name'), 'gemini-4-carbon, gemini-3.8-flash');
       await tester.tap(button('Save'));
       await settle(tester);

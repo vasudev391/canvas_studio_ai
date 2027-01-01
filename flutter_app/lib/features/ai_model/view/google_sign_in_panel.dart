@@ -50,6 +50,7 @@ class GoogleSignInPanel extends ConsumerWidget {
                 ),
               ]),
             if (s.error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText(s.error, style: small.copyWith(color: c.accent))),
+            if (s.installed && s.signedIn && !s.busy && s.projects.isEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: again),
             if (s.projects.isNotEmpty) ...[
               const SizedBox(height: 14),
               const MonoLabel('Your projects · tap the one with Gemini'),
