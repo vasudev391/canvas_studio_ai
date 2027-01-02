@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<base href="/canvas_studio_ai/app/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>NJ Canvas AI</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<style>
+  /* NJ Theme, as on the download page. */
+  :root { color-scheme: light; --line: #dee2e6; --field: #adb5bd; --text: #212529; --quiet: #495057; --accent: #1268c0; --accent-dark: #0e56a0; --bad: #c8171e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #ffffff; color: var(--text); font: 16px/1.6 "IBM Plex Sans", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #lock { border-top: 4px solid #e11b22; min-height: 100vh; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; gap: 10px; font-weight: 600; padding: 20px 0; border-bottom: 1px solid var(--line); }
+  header a { margin-left: auto; font-weight: 400; font-size: 15px; }
+  main { padding: 56px 0; }
+  h1 { font-size: clamp(30px, 5vw, 40px); line-height: 1.2; margin: 0 0 16px; font-weight: 500; color: var(--accent); }
+  p { margin: 0 0 16px; color: var(--quiet); }
+  a { color: var(--accent); }
+  label { display: block; font-weight: 600; margin: 28px 0 8px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  input { flex: 1 1 220px; max-width: 340px; font: inherit; color: var(--text); border: 1px solid var(--field); border-radius: 6px; padding: 12px 14px; }
+  input:focus { border-color: var(--accent); }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 12px 22px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #ffffff; cursor: pointer; }
+  button:hover { background: var(--accent-dark); }
+  button:disabled { opacity: .6; cursor: progress; }
+  :is(button, input, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .show { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-weight: 400; color: var(--quiet); }
+  .show input { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
+  .status { min-height: 1.6em; margin: 12px 0 0; }
+  .status.bad { color: var(--bad); }
+  .notes { margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); font-size: 14px; }
+  code { font: 13px/1.5 "IBM Plex Mono", ui-monospace, Consolas, monospace; background: #f6f6f6; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="lock">
+  <div class="wrap">
+    <header>
+      <svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="#1268c0" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="M10 0v20M0 10h20"/></svg>
+      NJ Canvas AI
+      <a href="../">Download page</a>
+    </header>
+    <main>
+      <form id="form">
+        <h1>Enter the password to open the web app</h1>
+        <p>This test version runs in your browser, with no server. Use the same password as the download page.</p>
+        <label for="password">Password</label>
+        <div class="row"><input id="password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="status" required><button id="unlock">Open</button></div>
+        <label class="show"><input id="show" type="checkbox">Show password</label>
+        <p id="status" class="status" role="status"></p>
+        <noscript><p class="status bad">This page needs JavaScript.</p></noscript>
+      </form>
+      <div class="notes">
+        <p>Accounts, chats, projects and model settings are kept in this browser only. The first account you create here is the admin.</p>
+        <p>To make screens, add a model under Admin, AI models. A model on this computer works, for example Ollama at <code>http://localhost:11434</code> started with <code>OLLAMA_ORIGINS=<span id="origin">https://vasudev391.github.io</span></code>. A model at another computer's <code>http://</code> address can't be reached from this <code>https://</code> page.</p>
+        <p>The browser keeps the unlocked app, so next time it opens at once. To lock it again, open <a href="./?lock">this page with ?lock</a>.</p>
+      </div>
+    </main>
+  </div>
+</div>
+<script>
+'use strict';
+// The app's files are encrypted (AES-256-GCM) with a key made from the password,
+// like the download page. Made by ci/lock_app.py.
+const LOCK = {"salt": "j1SrjA7tAGBhptKrAoJs/w==", "iterations": 600000, "iv": "yDXNeOj/xr4J5KNZ", "version": "0.1.28", "file": "app-0.1.28.enc", "size": 13323047};
+const PREFIX = 'nj-canvas-ai-app-';
+const CACHE = PREFIX + LOCK.version;
+const $ = id => document.getElementById(id);
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+const DONE = () => new URL('.unlocked', document.baseURI).href; // put last, so a broken download doesn't count
+const say = (text, bad = false) => { $('status').textContent = text; $('status').classList.toggle('bad', bad); };
+
+async function dropOld(keep) {
+  for (const name of await caches.keys()) if (name.startsWith(PREFIX) && name !== keep) await caches.delete(name);
+}
+
+// Starts Flutter once sw.js answers this page's requests.
+async function start() {
+  await navigator.serviceWorker.register('sw.js');
+  await navigator.serviceWorker.ready;
+  if (!navigator.serviceWorker.controller) {
+    await new Promise(done => navigator.serviceWorker.addEventListener('controllerchange', done, { once: true }));
+  }
+  $('lock').remove();
+  document.title = 'NJ Canvas AI';
+  const script = document.createElement('script');
+  script.src = 'flutter_bootstrap.js';
+  script.async = true;
+  document.body.append(script);
+}
+
+async function download() {
+  const res = await fetch(LOCK.file);
+  if (!res.ok) throw new Error('download');
+  const reader = res.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    say(`Downloading the app: ${Math.min(99, Math.round(got / LOCK.size * 100))}%`);
+  }
+  return new Blob(parts).arrayBuffer();
+}
+
+async function unlock(password) {
+  say('Checking the password…');
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.trim().normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(LOCK.salt), iterations: LOCK.iterations }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const box = await download();
+  let packed;
+  try {
+    packed = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(LOCK.iv), additionalData: new TextEncoder().encode(LOCK.file) }, key, box);
+  } catch {
+    throw new Error('password');
+  }
+  say('Opening the app…');
+  const blob = new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const size = new DataView(blob.buffer).getUint32(0);
+  const files = JSON.parse(new TextDecoder().decode(blob.subarray(4, 4 + size)));
+  await dropOld(null);
+  const cache = await caches.open(CACHE);
+  let at = 4 + size;
+  for (const f of files) {
+    await cache.put(new URL(f.p, document.baseURI).href, new Response(blob.slice(at, at + f.n), { headers: { 'Content-Type': f.t } }));
+    at += f.n;
+  }
+  await cache.put(DONE(), new Response('ok'));
+}
+
+$('show').addEventListener('change', e => { $('password').type = e.target.checked ? 'text' : 'password'; });
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('unlock').disabled = true;
+  try {
+    await unlock($('password').value);
+    say('Starting…');
+    await start();
+  } catch (err) {
+    say(err.message === 'password' ? "That password doesn't open it. Check it and try again."
+      : err.message === 'download' ? "The app couldn't be downloaded. Check the connection and try again."
+      : "The app couldn't be opened in this browser: " + err.message, true);
+    $('unlock').disabled = false;
+  }
+});
+
+(async () => {
+  if (!('serviceWorker' in navigator) || !window.caches || !window.DecompressionStream) {
+    say('This browser can’t run the web app here. Try a current Chrome, Edge or Firefox, outside a private window.', true);
+    $('unlock').disabled = true;
+    return;
+  }
+  if (location.search === '?lock') {
+    await dropOld(null);
+    history.replaceState(null, '', './');
+    say('Locked. The app was removed from this browser.');
+    return;
+  }
+  await dropOld(CACHE); // builds before this one
+  $('origin').textContent = location.origin;
+  if (await caches.has(CACHE) && await (await caches.open(CACHE)).match(DONE())) {
+    say('Starting…');
+    start().catch(err => say("The app couldn't be started: " + err.message, true));
+  }
+})();
+</script>
+</body>
+</html>
