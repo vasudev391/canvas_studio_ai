@@ -42,6 +42,9 @@ class HttpStudioDataSource implements StudioDataSource {
   }
 
   @override
+  Future<bool> firstAccountFree() async => false;
+
+  @override
   Future<bool> signupOpen() async => (await _api.get('/api/auth/options') as Map)['signup_open'] as bool? ?? true;
 
   @override

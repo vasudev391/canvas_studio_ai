@@ -77,6 +77,9 @@ class LocalStudioDataSource implements StudioDataSource {
   Future<bool> signupOpen() async => (await accounts.settings()).signupOpen;
 
   @override
+  Future<bool> firstAccountFree() => accounts.firstAccountFree();
+
+  @override
   Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''}) =>
       accounts.signUp(name: name, email: email, password: password, department: department, reason: reason);
 

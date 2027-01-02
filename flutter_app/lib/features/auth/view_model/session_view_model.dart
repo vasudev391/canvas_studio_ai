@@ -122,6 +122,9 @@ final sessionViewModelProvider = NotifierProvider<SessionViewModel, SessionState
 /// Whether the sign-in page offers "Create an account".
 final signupOpenProvider = FutureProvider.autoDispose<bool>((ref) => ref.read(authRepositoryProvider).signupOpen(), retry: (_, __) => null);
 
+/// The hosted test build with no account in this browser yet.
+final firstAccountFreeProvider = FutureProvider.autoDispose<bool>((ref) => ref.read(authRepositoryProvider).firstAccountFree(), retry: (_, __) => null);
+
 /// The signed-in person's usage meter. Refreshed after each generation.
 final myUsageProvider = FutureProvider.autoDispose<UsageSummary?>((ref) async {
   final signedIn = ref.watch(sessionViewModelProvider.select((s) => s.signedIn));

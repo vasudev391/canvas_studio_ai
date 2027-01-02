@@ -20,6 +20,10 @@ abstract interface class StudioDataSource {
   /// Whether new people may ask for an account. A super admin decides.
   Future<bool> signupOpen();
 
+  /// True only in the hosted test build while this browser has no account:
+  /// the sign-in page then offers to create the admin account.
+  Future<bool> firstAccountFree();
+
   /// Asks for an account. An admin approves it before the first sign-in.
   Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''});
   Future<void> signOut();

@@ -98,6 +98,7 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
   Widget build(BuildContext context) {
     final s = ref.watch(sessionViewModelProvider);
     final canSignUp = ref.watch(signupOpenProvider).value ?? false; // until the server says so
+    final first = ref.watch(firstAccountFreeProvider).value ?? false; // hosted test build, nobody here yet
     final local = ref.read(sessionViewModelProvider.notifier).isLocal;
     final c = StudioColors.of(context);
     return Padding(
@@ -116,103 +117,105 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 380),
                       // No autofill: the browser would fill the boxes in for the next person.
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          const Text('Sign in to NJ Canvas AI', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600, height: 1.2)),
-                          const SizedBox(height: 20),
-                          TabBar(
-                            controller: _tabs,
-                            labelColor: c.text,
-                            unselectedLabelColor: c.text3,
-                            indicatorColor: c.accent,
-                            dividerColor: c.line,
-                            tabs: const [Tab(text: 'User login'), Tab(text: 'Admin login')],
-                          ),
-                          const SizedBox(height: 20),
-                          TextField(
-                            controller: _email,
-                            autofocus: true,
-                            keyboardType: TextInputType.emailAddress,
-                            textInputAction: TextInputAction.next,
-                            autofillHints: null, // not the same as leaving it out: that turns it on
-                            decoration: const InputDecoration(labelText: 'Work email'),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _password,
-                            obscureText: !_show,
-                            autofillHints: null,
-                            onSubmitted: (_) => _go(),
-                            decoration: InputDecoration(
-                              labelText: 'Password',
-                              suffixIcon: IconButton(
-                                tooltip: _show ? 'Hide password' : 'Show password',
-                                icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
-                                onPressed: () => setState(() => _show = !_show),
+                      child: first
+                          ? const _FirstAccount()
+                          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                              const Text('Sign in to NJ Canvas AI', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600, height: 1.2)),
+                              const SizedBox(height: 20),
+                              TabBar(
+                                controller: _tabs,
+                                labelColor: c.text,
+                                unselectedLabelColor: c.text3,
+                                indicatorColor: c.accent,
+                                dividerColor: c.line,
+                                tabs: const [Tab(text: 'User login'), Tab(text: 'Admin login')],
                               ),
-                            ),
-                          ),
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 200),
-                            child: !_admin
-                                ? const SizedBox(width: double.infinity)
-                                : Container(
-                                    margin: const EdgeInsets.only(top: 14),
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(border: Border.all(color: c.reference.withAlpha(90)), borderRadius: BorderRadius.circular(6), color: c.reference.withAlpha(14)),
-                                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                      Icon(Icons.shield_outlined, size: 16, color: c.reference),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text("Admin accounts only. You'll open the admin panel to approve people, set limits and see usage.",
-                                            style: TextStyle(fontSize: 12, color: c.text2, height: 1.5)),
+                              const SizedBox(height: 20),
+                              TextField(
+                                controller: _email,
+                                autofocus: true,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: null, // not the same as leaving it out: that turns it on
+                                decoration: const InputDecoration(labelText: 'Work email'),
+                              ),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: _password,
+                                obscureText: !_show,
+                                autofillHints: null,
+                                onSubmitted: (_) => _go(),
+                                decoration: InputDecoration(
+                                  labelText: 'Password',
+                                  suffixIcon: IconButton(
+                                    tooltip: _show ? 'Hide password' : 'Show password',
+                                    icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                                    onPressed: () => setState(() => _show = !_show),
+                                  ),
+                                ),
+                              ),
+                              AnimatedSize(
+                                duration: const Duration(milliseconds: 200),
+                                child: !_admin
+                                    ? const SizedBox(width: double.infinity)
+                                    : Container(
+                                        margin: const EdgeInsets.only(top: 14),
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(border: Border.all(color: c.reference.withAlpha(90)), borderRadius: BorderRadius.circular(6), color: c.reference.withAlpha(14)),
+                                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                          Icon(Icons.shield_outlined, size: 16, color: c.reference),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text("Admin accounts only. You'll open the admin panel to approve people, set limits and see usage.",
+                                                style: TextStyle(fontSize: 12, color: c.text2, height: 1.5)),
+                                          ),
+                                        ]),
                                       ),
-                                    ]),
-                                  ),
-                          ),
-                          const SizedBox(height: 18),
-                          SizedBox(
-                            height: 48,
-                            child: StudioButton(
-                              label: _admin ? 'Sign in to admin panel' : 'Sign in',
-                              kind: BtnKind.primary,
-                              expand: true,
-                              busy: s.busy,
-                              onPressed: _go,
-                            ),
-                          ),
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 200),
-                            child: s.error == null
-                                ? const SizedBox(width: double.infinity)
-                                : Padding(
-                                    padding: const EdgeInsets.only(top: 12),
-                                    child: Semantics(liveRegion: true, child: Text(s.error!, style: TextStyle(color: c.accent, fontSize: 13))),
-                                  ),
-                          ),
-                          const SizedBox(height: 24),
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(6)),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              const MonoLabel('New here?'),
-                              const SizedBox(height: 6),
-                              Text(
-                                local && DevAccounts.firstAccountAdminBuild
-                                    ? 'Test build: accounts live in this browser. The first account you create here is the admin.'
-                                    : local
-                                    ? 'Demo mode: accounts live in this browser. Start the app with your dev_accounts.json to get the default admin and user.'
-                                    : canSignUp
-                                        ? 'Create an account and an admin will approve it, or ask an admin to add you.'
-                                        : 'Ask an admin to add you.',
-                                style: TextStyle(fontSize: 12, color: c.text2, height: 1.5),
                               ),
-                              if (canSignUp) ...[
-                                const SizedBox(height: 10),
-                                StudioButton(label: 'Create an account', dense: true, onPressed: () => context.go(Routes.signUp)),
-                              ],
+                              const SizedBox(height: 18),
+                              SizedBox(
+                                height: 48,
+                                child: StudioButton(
+                                  label: _admin ? 'Sign in to admin panel' : 'Sign in',
+                                  kind: BtnKind.primary,
+                                  expand: true,
+                                  busy: s.busy,
+                                  onPressed: _go,
+                                ),
+                              ),
+                              AnimatedSize(
+                                duration: const Duration(milliseconds: 200),
+                                child: s.error == null
+                                    ? const SizedBox(width: double.infinity)
+                                    : Padding(
+                                        padding: const EdgeInsets.only(top: 12),
+                                        child: Semantics(liveRegion: true, child: Text(s.error!, style: TextStyle(color: c.accent, fontSize: 13))),
+                                      ),
+                              ),
+                              const SizedBox(height: 24),
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(6)),
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  const MonoLabel('New here?'),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    local && DevAccounts.firstAccountAdminBuild
+                                        ? 'Test build: accounts live in this browser. The first account you create here is the admin.'
+                                        : local
+                                            ? 'Demo mode: accounts live in this browser. Start the app with your dev_accounts.json to get the default admin and user.'
+                                            : canSignUp
+                                                ? 'Create an account and an admin will approve it, or ask an admin to add you.'
+                                                : 'Ask an admin to add you.',
+                                    style: TextStyle(fontSize: 12, color: c.text2, height: 1.5),
+                                  ),
+                                  if (canSignUp) ...[
+                                    const SizedBox(height: 10),
+                                    StudioButton(label: 'Create an account', dense: true, onPressed: () => context.go(Routes.signUp)),
+                                  ],
+                                ]),
+                              ),
                             ]),
-                          ),
-                        ]),
                     ),
                   ),
           ),
@@ -220,6 +223,31 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
         Text(local ? 'Demo mode · 5 wrong tries locks for 15 min' : 'Server mode · 5 wrong tries locks for 15 min', style: mono(context, size: 11, color: c.text3)),
       ]),
     );
+  }
+}
+
+/// The hosted test build in a browser with no account yet: there is no preset
+/// password, so the way in is to create the admin account.
+class _FirstAccount extends StatelessWidget {
+  const _FirstAccount();
+  @override
+  Widget build(BuildContext context) {
+    final c = StudioColors.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Text('Welcome to NJ Canvas AI', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600, height: 1.2)),
+      const SizedBox(height: 14),
+      Text(
+        'This browser has no account yet, and there is no preset password. Create the first account: it becomes the admin, and you are signed in straight away.',
+        style: TextStyle(fontSize: 14, color: c.text2, height: 1.55),
+      ),
+      const SizedBox(height: 10),
+      Text('Accounts and chats are kept in this browser only.', style: TextStyle(fontSize: 12, color: c.text3, height: 1.5)),
+      const SizedBox(height: 22),
+      SizedBox(
+        height: 48,
+        child: StudioButton(label: 'Create the admin account', kind: BtnKind.primary, expand: true, onPressed: () => context.go(Routes.signUp)),
+      ),
+    ]);
   }
 }
 

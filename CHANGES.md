@@ -2,6 +2,11 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 2 January 2027, the web app asks for the first account
+
+- **A new browser now opens on Welcome to NJ Canvas AI**, with one button: **Create the admin account**. There is no preset password: choose your own, and you are signed in as the admin straight away. Until now the page showed only the sign-in form, with the way to create an account at the bottom.
+- Only the web app on the download site works this way. The download and its server are unchanged.
+
 ## 2 January 2027, the web app online
 
 - **NJ Canvas AI now also runs straight from the download site**, with no install: open **Try it in the browser** at the top of the download page, or add `app/` to its address, and enter the same password. Each build puts its own web app there.

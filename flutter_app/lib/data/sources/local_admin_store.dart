@@ -141,6 +141,9 @@ class LocalAdminStore implements AdminDataSource {
     return u;
   }
 
+  /// FIRST_ACCOUNT_ADMIN and no account in this browser yet.
+  Future<bool> firstAccountFree() async => _seed.firstAccountAdmin && (await _users()).isEmpty;
+
   Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''}) async {
     if (_seed.firstAccountAdmin && (await _users()).isEmpty) {
       await _newAccount(
