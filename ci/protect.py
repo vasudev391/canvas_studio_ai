@@ -62,7 +62,9 @@ def read_changes(text: str) -> list[dict]:
             days.append({"date": line[3:].strip(), "groups": []})
         elif line.startswith("### ") and days:
             days[-1]["groups"].append({"title": line[4:].strip(), "items": []})
-        elif line.startswith("- ") and days and days[-1]["groups"]:
+        elif line.startswith("- ") and days:
+            if not days[-1]["groups"]:  # items right under the date, with no ### title
+                days[-1]["groups"].append({"title": "", "items": []})
             days[-1]["groups"][-1]["items"].append(line[2:].strip())
     if not days:
         sys.exit("CHANGES.md has no '## date' section.")

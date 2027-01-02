@@ -2,6 +2,12 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 2 January 2027, the download page in NJ Theme
+
+- **The download page now has the NJ Theme look**: white, with the blue of njgroup.in for headings and buttons, its light grey band behind "How to start it", and the NJ logo red for the lock and the line at the top. Solid colours only.
+- **Every change note shows again.** Notes written right under a date, without a group title, were left off the page; bold words now show as bold.
+- The app itself is unchanged, and so is its database.
+
 ## 2 January 2027, NJ Theme
 
 - **A new choice under Settings > Appearance: NJ Theme.** It uses the three colours of njgroup.in: the blue of its headings for buttons and selections, the red of the NJ logo for marks, and white with the site's light grey behind the panels. Solid colours only, no gradients.
