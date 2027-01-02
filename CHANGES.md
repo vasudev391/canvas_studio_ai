@@ -2,6 +2,12 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 2 January 2027, NJ Theme
+
+- **A new choice under Settings > Appearance: NJ Theme.** It uses the three colours of njgroup.in: the blue of its headings for buttons and selections, the red of the NJ logo for marks, and white with the site's light grey behind the panels. Solid colours only, no gradients.
+- The choice is kept after a refresh, like Dark, Light and System.
+- The database has not changed, so the version before this one still opens it.
+
 ## 1 January 2027, Gemini model list asked the way Google shows it
 
 - **The Gemini models are now asked for exactly as in Google's own example**: the list of models with only the key, and nothing else. Before, an extra page size was sent along. Gemini on Google Cloud is unchanged.

@@ -5,9 +5,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
 
-class SettingsState {
-  const SettingsState({this.themeMode = ThemeMode.dark, this.askBeforeNewWidget = true, this.compact = false, this.chatListOpen = true, this.adminMenuOpen = true, this.browserNotice = true, this.sound = true});
+/// The choices under Settings > Appearance. NJ Theme is a light theme in the
+/// colours of njgroup.in.
+enum Appearance {
+  dark(ThemeMode.dark),
+  light(ThemeMode.light),
+  system(ThemeMode.system),
+  nj(ThemeMode.light);
+
+  const Appearance(this.themeMode);
   final ThemeMode themeMode;
+}
+
+class SettingsState {
+  const SettingsState({this.appearance = Appearance.dark, this.askBeforeNewWidget = true, this.compact = false, this.chatListOpen = true, this.adminMenuOpen = true, this.browserNotice = true, this.sound = true});
+  final Appearance appearance;
+  ThemeMode get themeMode => appearance.themeMode;
   final bool askBeforeNewWidget;
   final bool compact;
   final bool chatListOpen; // beside a chat, on a wide window
@@ -15,8 +28,8 @@ class SettingsState {
   final bool browserNotice; // when the AI is done
   final bool sound;
 
-  SettingsState copyWith({ThemeMode? themeMode, bool? askBeforeNewWidget, bool? compact, bool? chatListOpen, bool? adminMenuOpen, bool? browserNotice, bool? sound}) => SettingsState(
-        themeMode: themeMode ?? this.themeMode,
+  SettingsState copyWith({Appearance? appearance, bool? askBeforeNewWidget, bool? compact, bool? chatListOpen, bool? adminMenuOpen, bool? browserNotice, bool? sound}) => SettingsState(
+        appearance: appearance ?? this.appearance,
         askBeforeNewWidget: askBeforeNewWidget ?? this.askBeforeNewWidget,
         compact: compact ?? this.compact,
         chatListOpen: chatListOpen ?? this.chatListOpen,
@@ -36,7 +49,7 @@ class SettingsViewModel extends Notifier<SettingsState> {
     try {
       final j = jsonDecode(ref.read(deviceStorageProvider).read(_key) ?? '{}') as Map;
       return usual.copyWith(
-        themeMode: ThemeMode.values.asNameMap()[j['theme']],
+        appearance: Appearance.values.asNameMap()[j['theme']],
         askBeforeNewWidget: j['ask'] as bool?,
         compact: j['compact'] as bool?,
         chatListOpen: j['chatList'] as bool?,
@@ -49,7 +62,8 @@ class SettingsViewModel extends Notifier<SettingsState> {
     }
   }
 
-  void setTheme(ThemeMode m) => _set(state.copyWith(themeMode: m));
+  void setTheme(ThemeMode m) => setAppearance(Appearance.values.byName(m.name));
+  void setAppearance(Appearance a) => _set(state.copyWith(appearance: a));
   void toggleAskBeforeNewWidget() => _set(state.copyWith(askBeforeNewWidget: !state.askBeforeNewWidget));
   void toggleChatList() => _set(state.copyWith(chatListOpen: !state.chatListOpen));
   void toggleAdminMenu() => _set(state.copyWith(adminMenuOpen: !state.adminMenuOpen));
@@ -63,7 +77,7 @@ class SettingsViewModel extends Notifier<SettingsState> {
       ref.read(deviceStorageProvider).write(
             _key,
             jsonEncode({
-              'theme': s.themeMode.name,
+              'theme': s.appearance.name,
               'ask': s.askBeforeNewWidget,
               'compact': s.compact,
               'chatList': s.chatListOpen,

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/di/providers.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/studio_colors.dart';
 import 'core/widgets/common.dart' show Breakpoints;
 import 'core/router/routes.dart';
 import 'features/settings/view_model/settings_view_model.dart';
@@ -58,15 +59,15 @@ class _StudioAppState extends ConsumerState<StudioApp> {
 
   @override
   Widget build(BuildContext context) {
-    final themeMode = ref.watch(settingsViewModelProvider.select((s) => s.themeMode));
+    final appearance = ref.watch(settingsViewModelProvider.select((s) => s.appearance));
     ref.listen(noticesProvider.select((s) => s.latest), (_, n) => n == null ? null : _tell(n));
     return MaterialApp.router(
       scaffoldMessengerKey: _messenger,
       title: 'NJGroup AI UI Studio',
       debugShowCheckedModeBanner: false,
-      theme: buildStudioTheme(Brightness.light),
+      theme: buildStudioTheme(Brightness.light, colors: appearance == Appearance.nj ? StudioColors.nj : null),
       darkTheme: buildStudioTheme(Brightness.dark),
-      themeMode: themeMode,
+      themeMode: appearance.themeMode,
       themeAnimationDuration: const Duration(milliseconds: 250),
       routerConfig: ref.watch(routerProvider),
     );

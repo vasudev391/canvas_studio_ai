@@ -83,6 +83,34 @@ class StudioColors extends ThemeExtension<StudioColors> {
     accentTint: Color(0xFFF6E6DE),
   );
 
+  /// "NJ Theme": the three colours of njgroup.in, all solid (no gradients).
+  ///  * [njBlue]  headings and the "Group Websites" tab on the site.
+  ///  * [njRed]   the red of the NJ Group logo.
+  ///  * [njWhite] the page background; #F6F6F6 is the site's grey band and
+  ///    #212529 its body text.
+  static const njBlue = Color(0xFF1268C0);
+  static const njRed = Color(0xFFE11B22);
+  static const njWhite = Color(0xFFFFFFFF);
+
+  static const nj = StudioColors(
+    bg0: Color(0xFFF6F6F6),
+    bg1: njWhite,
+    bg2: njWhite,
+    sheet: njWhite,
+    gridLine: Color(0xFFF0F0F0),
+    line: Color(0xFFDEE2E6),
+    lineStrong: Color(0xFFC8C8C8),
+    text: Color(0xFF212529),
+    text2: Color(0xFF495057),
+    text3: Color(0xFF5C636A),
+    accent: njBlue,
+    onAccent: njWhite,
+    reference: njRed,
+    success: Color(0xFF237A4A),
+    warning: Color(0xFF9A6A10),
+    accentTint: Color(0xFFE7F0FA),
+  );
+
   static StudioColors of(BuildContext context) =>
       Theme.of(context).extension<StudioColors>() ?? dark;
 

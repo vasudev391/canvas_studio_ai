@@ -74,42 +74,55 @@ class SettingsView extends ConsumerWidget {
       title: 'Appearance',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          for (final (mode, label, bg, fg) in const [
-            (ThemeMode.dark, 'Dark', Color(0xFF14171B), Color(0xFFE8E4DA)),
-            (ThemeMode.light, 'Light', Color(0xFFF2F0EA), Color(0xFF1C1F24)),
-            (ThemeMode.system, 'System', Color(0xFF5A6068), Color(0xFFE8E4DA)),
-          ]) ...[
+          // (choice, label, background, side bar, body); all solid colours.
+          for (final (i, (look, label, bg, bar, body)) in const [
+            (Appearance.dark, 'Dark', Color(0xFF14171B), Color(0x5AE8E4DA), Color(0x28E8E4DA)),
+            (Appearance.light, 'Light', Color(0xFFF2F0EA), Color(0x5A1C1F24), Color(0x281C1F24)),
+            (Appearance.system, 'System', Color(0xFF5A6068), Color(0x5AE8E4DA), Color(0x28E8E4DA)),
+            (Appearance.nj, 'NJ Theme', StudioColors.njWhite, StudioColors.njBlue, Color(0xFFF6F6F6)),
+          ].indexed) ...[
+            if (i > 0) const SizedBox(width: 10),
             Expanded(
               child: Semantics(
                 button: true,
-                selected: s.themeMode == mode,
-                label: '$label theme',
+                selected: s.appearance == look,
+                label: look == Appearance.nj ? label : '$label theme',
                 child: InkWell(
-                  onTap: () => vm.setTheme(mode),
+                  onTap: () => vm.setAppearance(look),
                   borderRadius: BorderRadius.circular(6),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
                     padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(border: Border.all(color: s.themeMode == mode ? c.accent : c.line), borderRadius: BorderRadius.circular(6)),
+                    decoration: BoxDecoration(border: Border.all(color: s.appearance == look ? c.accent : c.line), borderRadius: BorderRadius.circular(6)),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Container(
                         height: 44,
                         padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4)),
+                        decoration: BoxDecoration(
+                          color: bg,
+                          borderRadius: BorderRadius.circular(4),
+                          border: look == Appearance.nj ? Border.all(color: const Color(0xFFDEE2E6)) : null,
+                        ),
                         child: Row(children: [
-                          Container(width: 12, color: fg.withAlpha(90)),
+                          Container(width: 12, color: bar),
                           const SizedBox(width: 4),
-                          Expanded(child: Container(color: fg.withAlpha(40))),
+                          Expanded(
+                            child: Container(
+                              color: body,
+                              alignment: Alignment.topLeft,
+                              // NJ Theme's third colour: the logo red.
+                              child: look == Appearance.nj ? Container(width: 14, height: 4, margin: const EdgeInsets.all(4), color: StudioColors.njRed) : null,
+                            ),
+                          ),
                         ]),
                       ),
                       const SizedBox(height: 6),
-                      Text(label, style: const TextStyle(fontSize: 12)),
+                      Text(label, style: const TextStyle(fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
                     ]),
                   ),
                 ),
               ),
             ),
-            if (mode != ThemeMode.system) const SizedBox(width: 10),
           ],
         ]),
       ]),

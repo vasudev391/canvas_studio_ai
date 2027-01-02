@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'studio_colors.dart';
 
-/// Builds the Material theme from the studio colours.
-ThemeData buildStudioTheme(Brightness brightness) {
-  final c = brightness == Brightness.dark ? StudioColors.dark : StudioColors.light;
+/// Builds the Material theme from the studio colours. [colors] picks another
+/// palette (NJ Theme); otherwise the dark or light one.
+ThemeData buildStudioTheme(Brightness brightness, {StudioColors? colors}) {
+  final c = colors ?? (brightness == Brightness.dark ? StudioColors.dark : StudioColors.light);
   final base = ThemeData(
     useMaterial3: true,
     brightness: brightness,
