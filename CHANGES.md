@@ -8,6 +8,7 @@ Newest first. Shown on the download page after the password is entered.
 - **The screen itself stays HTML.** The preview, tap to change, versions, the requirement check and the PDF work as before; run the Dart file in your Flutter project to see it. Each revision gets its own Flutter code, and the refresh button makes it again.
 - The choice of language is kept in the browser, and is also under **Settings → Generation**. The Flutter code of the newest screens is kept in the browser too, so it isn't asked for again after a refresh. **Download** on the canvas offers the `.dart` file once it is made.
 - Asked in the chat for Flutter code, the AI now says where to find it instead of only saying that it makes HTML.
+- Builds now come from the branch `flutter-studio-web-v3`. The download page and the web app are the same as before.
 - The database has not changed, so the version before this one still opens it.
 
 ## 2 January 2027, the web app asks for the first account

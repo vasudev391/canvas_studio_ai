@@ -8,9 +8,9 @@ name: Web build
 
 on:
   push:
-    branches: [feature/flutter-studio-web-v2]
+    branches: [flutter-studio-web-v3] # the main branch since 2 January 2027
   pull_request:
-    branches: [feature/flutter-studio-web-v2]
+    branches: [flutter-studio-web-v3] # the main branch since 2 January 2027
 
 permissions:
   contents: read
