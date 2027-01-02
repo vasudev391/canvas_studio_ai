@@ -2,6 +2,14 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 2 January 2027, Flutter code of a screen
+
+- **The Code tab has a language choice: HTML or Flutter.** HTML shows the screen's code as before. **Flutter** offers **Make Flutter code**: the AI writes one Dart file with the same texts, colours and layout as the screen on the canvas, with a `main()` so the file runs on its own. Copy it, or download it as a `.dart` file.
+- **The screen itself stays HTML.** The preview, tap to change, versions, the requirement check and the PDF work as before; run the Dart file in your Flutter project to see it. Each revision gets its own Flutter code, and the refresh button makes it again.
+- The choice of language is kept in the browser, and is also under **Settings → Generation**. The Flutter code of the newest screens is kept in the browser too, so it isn't asked for again after a refresh. **Download** on the canvas offers the `.dart` file once it is made.
+- Asked in the chat for Flutter code, the AI now says where to find it instead of only saying that it makes HTML.
+- The database has not changed, so the version before this one still opens it.
+
 ## 2 January 2027, the web app asks for the first account
 
 - **A new browser now opens on Welcome to NJ Canvas AI**, with one button: **Create the admin account**. There is no preset password: choose your own, and you are signed in as the admin straight away. Until now the page showed only the sign-in form, with the way to create an account at the bottom.

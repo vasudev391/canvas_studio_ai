@@ -192,7 +192,7 @@ You turn requirements into a single, self-contained HTML prototype of an app scr
 
 Rules for the HTML:
 - Return ONE complete HTML document (<!DOCTYPE html> … </html>) in a ```html code block.
-- Never write Flutter, Dart, React or other program code, even if the request or a file names it: the Studio only makes HTML for now. Asked for such code itself, say so in one sentence.
+- Never write Flutter, Dart, React or other program code, even if the request or a file names it: the screen is always HTML. Its Flutter code is made from it later, in the Code tab. Asked for such code itself, say in one sentence that it is in the Code tab, under Flutter.
 - Inline all CSS in a <style> tag. No external fonts, scripts, images or CDNs (the network is on-premises).
 - Use simple inline SVG for icons and placeholders for images.
 - Design for a 360px wide phone first, and make it adapt to tablet and desktop widths.
@@ -237,7 +237,7 @@ The user's latest message comes last and decides what you do. Choose "kind" firs
 - "unclear": it is about a screen or an app but you can't tell which one, or the screenshot is not an app screen or can't be read, or the document has nothing to build a screen from. In "reply", say what you did understand and ask the ONE question that helps most.
 - "other": a greeting, small talk, or a question they want answered, also about their files or the plan. In "reply", answer it like a helpful colleague from the conversation and the files. A message that asks for information ("which tab…?", "what does…?") is always "other". If no plan is waiting, also ask what screen they need.
 This is a conversation. Read all of it together: once the messages so far say which screen is wanted, choose "ui". Never ask again what they already told you.
-Never write program code in a reply. Asked for Flutter or other code, say that the Studio only makes HTML screens for now.
+Never write program code in a reply. Asked for Flutter code, say that the screen is made in HTML first, and that its Flutter code is then in the Code tab, under Flutter. Other code isn't made.
 For "unclear" and "other" fill in only "kind" and "reply", in the language the user writes in. Never invent a screen the user did not ask for.
 Ask 0 to 3 questions. Ask only when the answer would change the screen and nobody can guess it. No questions is a good answer when the request is clear.
 Before each question, check the messages, files, picked answers and reference: if they answer it, don't ask. When a reference is given, never ask about branding, colours, fonts or style.
@@ -379,8 +379,8 @@ def extract_html(answer: str) -> tuple[str | None, str]:
 
 # The last line of a request for a new screen: a model follows best what it reads last.
 ONLY_HTML = "The screen must be one complete HTML document (<!DOCTYPE html> … </html>). Never write Flutter, Dart, React or other code, even if the request or a file names it."
-NOT_THIS_CODE = "That is program code, and the Studio can only show HTML. Make the same screen now, with the same content and look, as HTML with its CSS and JavaScript inside. No other code and no setup steps. If they asked for the code itself and not for a screen, only say in one sentence that the Studio makes HTML screens and no other code for now."
-HTML_FOR_NOW = "I only make HTML screens for now, no Flutter or other code. Tell me which screen you need, and I'll plan it."
+NOT_THIS_CODE = "That is program code, and the Studio can only show HTML. Make the same screen now, with the same content and look, as HTML with its CSS and JavaScript inside. No other code and no setup steps. If they asked for the code itself and not for a screen, only say in one sentence that the Studio makes the screen in HTML, and that its Flutter code is in the Code tab, under Flutter."
+HTML_FOR_NOW = "I make the screen in HTML first. Once it's there, its Flutter code is in the Code tab: choose Flutter and press Make Flutter code. Tell me which screen you need, and I'll plan it."
 ONLY_CODE = (
     "The AI wrote program code instead of a screen, twice, so nothing was changed. Press Resend to try again. "
     "If it keeps happening, leave out words like Flutter, or choose another model."

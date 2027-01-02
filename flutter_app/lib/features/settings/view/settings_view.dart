@@ -159,6 +159,18 @@ class SettingsView extends ConsumerWidget {
             onChanged: (d) => d == null ? null : ref.read(previewSettingsProvider.notifier).setDevice(d),
           ),
         ),
+        row(
+          'Code language in the Code tab',
+          DropdownButton<CodeLanguage>(
+            key: const Key('code-language'),
+            value: s.codeLanguage,
+            isDense: true,
+            underline: const SizedBox.shrink(),
+            dropdownColor: c.bg2,
+            items: [for (final l in CodeLanguage.values) DropdownMenuItem(value: l, child: Text(l.label))],
+            onChanged: (l) => l == null ? null : vm.setCodeLanguage(l),
+          ),
+        ),
         row('Ask before creating a new widget', Switch(value: s.askBeforeNewWidget, onChanged: (_) => vm.toggleAskBeforeNewWidget())),
         row('Reuse existing widgets', Text('always · set by project', style: mono(context, color: c.reference))),
         row('Data', Text(config.localMode ? 'On this device · model called directly' : 'Studio server ${config.apiBaseUrl}', overflow: TextOverflow.ellipsis, style: mono(context, color: c.text2)), last: true),

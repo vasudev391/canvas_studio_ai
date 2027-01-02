@@ -13,6 +13,7 @@ class ChatRepository {
   Future<Revision> restore(Chat chat, String revisionId) => _source.restoreRevision(chat, revisionId);
   Future<({String reply, Revision revision})> fixDesign(String chatId) => _source.fixDesign(chatId);
   Future<({String id, String reply})> checkRequirements(String chatId, LlmProvider provider) => _source.checkRequirements(chatId, provider);
+  Future<FlutterCode> flutterCode({required Chat chat, required Revision revision, required LlmProvider provider}) => _source.flutterCode(chat: chat, revision: revision, provider: provider);
 
   Future<Chat> create({required String prompt, String? projectId, String? styleId, required InputKind input}) =>
       _source.createChat(title: titleFrom(prompt), projectId: projectId, styleId: styleId, input: input);

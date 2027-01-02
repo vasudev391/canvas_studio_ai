@@ -68,6 +68,10 @@ abstract interface class StudioDataSource {
   Future<({String id, String reply})> checkRequirements(String chatId, LlmProvider provider);
   Future<void> deleteChat(String id);
 
+  /// The Flutter code of a screen, made by the model from its HTML. Changes no
+  /// screen, adds no message and isn't saved with the chat.
+  Future<FlutterCode> flutterCode({required Chat chat, required Revision revision, required LlmProvider provider});
+
   /// Streams progress, then a final event with the reply and new revision.
   /// With [approval], builds from an approved plan (and its answers).
   /// [edit]: what my last message said; this one takes its place.

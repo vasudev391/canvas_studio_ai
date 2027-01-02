@@ -49,6 +49,11 @@ class CheckIn(BaseModel):
     provider_id: str | None = None
 
 
+class FlutterCodeIn(BaseModel):
+    provider_id: str | None = None
+    revision: str | None = Field(default=None, max_length=20)  # None: the newest screen
+
+
 class ReferenceIn(BaseModel):
     """What a chat's screens should look like: a project, a shared style, or neither."""
 

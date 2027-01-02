@@ -16,9 +16,9 @@ from app.db import utcnow
 from app.deps import current_user, get_session, get_settings
 from app.models import AttachmentRow, Chat, DesignProfileRow, Message, Project, Revision, Style, User
 from app.routers.llm import get_provider
-from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CheckIn, CloneIn, FileIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, RestoreIn, WidgetPatch
+from app.schemas.studio import AnalyzeIn, ChatIn, ChatPatch, CheckIn, CloneIn, FileIn, FlutterCodeIn, GenerateIn, PdfIn, PlanIn, ProfileIn, ProjectIn, ReadPartIn, ReferenceIn, RestoreIn, WidgetPatch
 from app.serializers import chat_json, chats_json, project_json, revision_json
-from app.services import design_check, design_kit, git_source, intake, limits, page_edits, running, srs_check
+from app.services import design_check, design_kit, flutter_code, git_source, intake, limits, page_edits, running, srs_check
 from app.services.llm_client import CUT_OFF, HTML_FOR_NOW, NO_ANSWER, NOT_CHANGED, NOT_THIS_CODE, ONLY_CODE, ONLY_HTML, PLAN_SYSTEM, READ_SYSTEM, SRS_SYSTEM, NoScreen, as_list, clean_plan, cut_off, design_text, doc_chars, extract_html, extract_json, one_screen, other_code, plan_text, system_prompt
 
 router = APIRouter(prefix="/api", tags=["studio"])
@@ -195,6 +195,57 @@ def _check_requirements(body: CheckIn, request: Request, chat: Chat, user: User,
     msg = _say(session, chat, reply)
     limits.record(session, user, success=True, **event, **usage)
     return {"message_id": msg.id, "reply": reply}
+
+
+@router.post("/chats/{chat_id}/flutter-code")
+def make_flutter_code(chat_id: str, body: FlutterCodeIn, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
+    """The Flutter code of a screen, made from its HTML. Changes no screen, isn't
+    saved (the app keeps it) and doesn't count as a generation."""
+    chat = _own_chat(session, user, chat_id)
+    with running.job(session, user, chat_id=chat.id, limited=False):
+        return _flutter_code(body, request, chat, user, session, settings)
+
+
+def _flutter_code(body: FlutterCodeIn, request: Request, chat: Chat, user: User, session: Session, settings: Settings) -> dict:
+    if body.revision:
+        page = session.scalar(select(Revision).where(Revision.chat_id == chat.id, Revision.label == body.revision))
+    else:
+        page = _newest(session, chat)
+    if page is None:
+        raise HTTPException(409 if not body.revision else 404, "There is no screen to make Flutter code from yet." if not body.revision else f"REV {body.revision} wasn't found.")
+    provider = get_provider(session, body.provider_id, user)
+    temp = float(((provider.settings_json or {}).get("temperature") or {}).get("flutter", 0.1))
+    messages = flutter_code.messages(page.html, page.label, doc_chars(provider))
+    running.show(kind="flutter")
+    session.commit()  # see plan()
+    start = time.perf_counter()
+    event = {"kind": "flutter", "provider_id": provider.id, "model": provider.model, "chat_id": chat.id}
+    usage = _usage({})
+    try:
+        answer, used = _call(request, settings, provider, messages, temp)
+        usage = _add(usage, used)
+        for _ in range(MORE_PARTS):
+            if not flutter_code.cut_off(answer):
+                break
+            so_far = page_edits.whole_lines(answer)
+            more, used = _call(request, settings, provider, [*messages, {"role": "assistant", "content": so_far}, {"role": "user", "content": page_edits.GO_ON}], temp)
+            usage = _add(usage, used)
+            if not more.strip():
+                break
+            answer = page_edits.join(answer, more)
+    except running.Stopped as e:
+        raise _error(e)
+    except Exception as e:  # noqa: BLE001 — the model or its server failed
+        limits.record(session, user, success=False, error=_why(e), seconds=time.perf_counter() - start, **event, **usage)
+        raise _error(e)
+    code = flutter_code.extract(answer)
+    seconds = time.perf_counter() - start
+    if code is None:
+        why = flutter_code.TOO_LONG if flutter_code.cut_off(answer) else flutter_code.NO_CODE
+        limits.record(session, user, success=False, error=why, seconds=seconds, **event, **usage)
+        raise HTTPException(502, why)
+    limits.record(session, user, success=True, seconds=seconds, **event, **usage)
+    return {"revision": page.label, "code": code, "file_name": flutter_code.file_name(chat.title or "screen", page.label), "model": provider.model, "seconds": seconds}
 
 
 @router.get("/chats/{chat_id}/progress")

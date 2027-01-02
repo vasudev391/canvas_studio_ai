@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../core/network/api_client.dart';
 import '../../core/network/token_store.dart';
+import '../../services/flutter_code.dart';
 import '../../services/project_scanner.dart';
 import '../models/models.dart';
 import 'studio_data_source.dart';
@@ -120,6 +121,20 @@ class HttpStudioDataSource implements StudioDataSource {
   Future<({String id, String reply})> checkRequirements(String chatId, LlmProvider provider) async {
     final j = await _api.post('/api/chats/$chatId/check-requirements', body: {'provider_id': provider.id}, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
     return (id: j['message_id'].toString(), reply: j['reply'] as String? ?? '');
+  }
+
+  @override
+  Future<FlutterCode> flutterCode({required Chat chat, required Revision revision, required LlmProvider provider}) async {
+    final j = await _api.post('/api/chats/${chat.id}/flutter-code', body: {'provider_id': provider.id, 'revision': revision.id}, timeout: ApiClient.modelTimeout) as Map<String, dynamic>;
+    return FlutterCode(
+      revisionId: j['revision']?.toString() ?? revision.id,
+      code: j['code'] as String? ?? '',
+      fileName: j['file_name'] as String? ?? dartFileName(chat.title, revision.id),
+      model: j['model'] as String? ?? provider.model,
+      seconds: (j['seconds'] as num?)?.toDouble(),
+      htmlSize: revision.size ?? revision.html.length,
+      time: DateTime.now(),
+    );
   }
 
   @override

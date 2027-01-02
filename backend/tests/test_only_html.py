@@ -89,7 +89,7 @@ def test_code_in_the_reply_before_a_build_is_not_shown_either(client, admin_toke
     _provider(client, admin_token)
     client.app.state.llm = Says(json.dumps({"kind": "other", "reply": "Sure:\n" + DART}))
     r = client.post("/api/plan-ui", json={"chat_id": _chat(client, user_token)["id"], "prompt": "Give me the Flutter code of a login page", "files": []}, headers=bearer(user_token))
-    assert r.status_code == 200 and "import" not in r.text and "only make HTML" in r.json()["reply"]
+    assert r.status_code == 200 and "import" not in r.text and "Code tab" in r.json()["reply"]
 
 
 def test_a_new_screen_ends_with_the_reminder_but_a_question_about_one_does_not(build):

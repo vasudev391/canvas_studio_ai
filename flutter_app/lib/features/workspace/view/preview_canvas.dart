@@ -18,6 +18,7 @@ import '../../collab/view/approval_button.dart';
 import '../../collab/view/comments_panel.dart';
 import '../../collab/view/share_dialog.dart';
 import '../../projects/view_model/projects_view_model.dart';
+import '../view_model/flutter_code_view_model.dart';
 import '../view_model/workspace_view_model.dart';
 
 /// Device size, zoom, undo, regenerate, revision picker and download.
@@ -113,13 +114,18 @@ class PreviewToolbar extends ConsumerWidget {
               HtmlPreview.printScreens(shown.html, device: settings.size, title: '${chat.title} · REV ${shown.id}');
               return showStudioSnack(context, 'The print window opens. Choose “Save as PDF” there.');
             }
+            final dart = ref.read(flutterCodeViewModelProvider(chatId).notifier).codeOf(shown);
             final ok = v == 'zip'
                 ? await files.saveChatZip(chat)
-                : await files.saveText(fileName: '${FileService.safeName(chat.title)}_rev_${shown.id}.html', text: shown.html, mime: 'text/html');
+                : v == 'dart' && dart != null
+                    ? await files.saveText(fileName: dart.fileName, text: dart.code, mime: 'text/x-dart')
+                    : await files.saveText(fileName: '${FileService.safeName(chat.title)}_rev_${shown.id}.html', text: shown.html, mime: 'text/html');
             if (ok && context.mounted) showStudioSnack(context, 'Saved');
           },
           itemBuilder: (_) => [
             PopupMenuItem(value: 'html', child: Text('This screen (REV ${shown.id}) · .html')),
+            if (ref.read(flutterCodeViewModelProvider(chatId).notifier).codeOf(shown) != null)
+              PopupMenuItem(value: 'dart', child: Text('Its Flutter code (REV ${shown.id}) · .dart')),
             if (HtmlPreview.live) const PopupMenuItem(value: 'pdf', child: Text('All screens · PDF')),
             PopupMenuItem(value: 'zip', child: Text('All ${chat.revisions.length} revisions · .zip')),
           ],

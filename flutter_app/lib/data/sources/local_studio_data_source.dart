@@ -6,6 +6,7 @@ import '../../core/config/dev_accounts.dart';
 import '../../core/network/api_client.dart' show ApiException;
 import '../../core/storage/tab_storage.dart';
 import '../../services/llm_client.dart';
+import '../../services/flutter_code.dart';
 import '../../services/project_scanner.dart';
 import '../../services/intake.dart';
 import '../../services/prompts.dart';
@@ -316,6 +317,49 @@ class LocalStudioDataSource implements StudioDataSource {
 
   @override
   Future<({String id, String reply})> checkRequirements(String chatId, LlmProvider provider) async => throw const ApiException('The requirement check needs the Studio server.');
+
+  @override
+  Future<FlutterCode> flutterCode({required Chat chat, required Revision revision, required LlmProvider provider}) async {
+    if (revision.html.isEmpty) throw ApiException('REV ${revision.id} has no HTML here to make Flutter code from.');
+    final me = await _me();
+    await accounts.checkLimit(me.id);
+    final key = await _key(provider.id);
+    final answers = math.min(2 * provider.maxOutputTokens, provider.contextWindow ~/ 2);
+    final room = math.max(6000, (provider.contextWindow - answers - 3000) * 3);
+    final messages = FlutterCodePrompt.messages(html: revision.html, revisionId: revision.id, room: room);
+    final started = DateTime.now();
+    double secs() => DateTime.now().difference(started).inMilliseconds / 1000;
+    String answer;
+    try {
+      // Not complete(): it trims, and the next part may start with indentation.
+      Future<String> ask(List<Map<String, dynamic>> m) async {
+        final b = StringBuffer();
+        await for (final p in llm.chat(provider: provider, apiKey: key, messages: m, temperature: provider.tempFlutter)) {
+          b.write(p);
+        }
+        return b.toString().replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), '').replaceAll(RegExp(r'^[\s\S]*?</think>', caseSensitive: false), '');
+      }
+
+      answer = await ask(messages);
+      for (var i = 0; i < 4 && dartCutOff(answer); i++) {
+        final more = await ask([
+          ...messages,
+          {'role': 'assistant', 'content': answer},
+          {'role': 'user', 'content': FlutterCodePrompt.goOn},
+        ]);
+        if (more.trim().isEmpty) break;
+        answer = joinParts(answer, more);
+      }
+    } catch (e) {
+      await accounts.recordUsage(me.id, kind: 'flutter', model: provider.model, success: false, error: e.toString(), seconds: secs(), chatId: chat.id);
+      rethrow;
+    }
+    final code = extractDart(answer);
+    final why = code != null ? '' : (dartCutOff(answer) ? FlutterCodePrompt.tooLong : FlutterCodePrompt.noCode);
+    await accounts.recordUsage(me.id, kind: 'flutter', model: provider.model, success: code != null, error: why, seconds: secs(), chatId: chat.id);
+    if (code == null) throw ApiException(why);
+    return FlutterCode(revisionId: revision.id, code: code, fileName: dartFileName(chat.title, revision.id), model: provider.model, seconds: secs(), htmlSize: revision.html.length, time: DateTime.now());
+  }
 
   @override
   Future<bool> stop(String chatId) async => false;

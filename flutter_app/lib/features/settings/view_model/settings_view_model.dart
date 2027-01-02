@@ -17,9 +17,21 @@ enum Appearance {
   final ThemeMode themeMode;
 }
 
+/// The language of the code in the Code tab. The screen on the canvas is
+/// always HTML; Flutter code is made from it.
+enum CodeLanguage {
+  html('HTML', '.html'),
+  flutter('Flutter', '.dart');
+
+  const CodeLanguage(this.label, this.extension);
+  final String label;
+  final String extension;
+}
+
 class SettingsState {
-  const SettingsState({this.appearance = Appearance.dark, this.askBeforeNewWidget = true, this.compact = false, this.chatListOpen = true, this.adminMenuOpen = true, this.browserNotice = true, this.sound = true});
+  const SettingsState({this.codeLanguage = CodeLanguage.html, this.appearance = Appearance.dark, this.askBeforeNewWidget = true, this.compact = false, this.chatListOpen = true, this.adminMenuOpen = true, this.browserNotice = true, this.sound = true});
   final Appearance appearance;
+  final CodeLanguage codeLanguage;
   ThemeMode get themeMode => appearance.themeMode;
   final bool askBeforeNewWidget;
   final bool compact;
@@ -28,8 +40,9 @@ class SettingsState {
   final bool browserNotice; // when the AI is done
   final bool sound;
 
-  SettingsState copyWith({Appearance? appearance, bool? askBeforeNewWidget, bool? compact, bool? chatListOpen, bool? adminMenuOpen, bool? browserNotice, bool? sound}) => SettingsState(
+  SettingsState copyWith({CodeLanguage? codeLanguage, Appearance? appearance, bool? askBeforeNewWidget, bool? compact, bool? chatListOpen, bool? adminMenuOpen, bool? browserNotice, bool? sound}) => SettingsState(
         appearance: appearance ?? this.appearance,
+        codeLanguage: codeLanguage ?? this.codeLanguage,
         askBeforeNewWidget: askBeforeNewWidget ?? this.askBeforeNewWidget,
         compact: compact ?? this.compact,
         chatListOpen: chatListOpen ?? this.chatListOpen,
@@ -50,6 +63,7 @@ class SettingsViewModel extends Notifier<SettingsState> {
       final j = jsonDecode(ref.read(deviceStorageProvider).read(_key) ?? '{}') as Map;
       return usual.copyWith(
         appearance: Appearance.values.asNameMap()[j['theme']],
+        codeLanguage: CodeLanguage.values.asNameMap()[j['code']],
         askBeforeNewWidget: j['ask'] as bool?,
         compact: j['compact'] as bool?,
         chatListOpen: j['chatList'] as bool?,
@@ -64,6 +78,7 @@ class SettingsViewModel extends Notifier<SettingsState> {
 
   void setTheme(ThemeMode m) => setAppearance(Appearance.values.byName(m.name));
   void setAppearance(Appearance a) => _set(state.copyWith(appearance: a));
+  void setCodeLanguage(CodeLanguage l) => _set(state.copyWith(codeLanguage: l));
   void toggleAskBeforeNewWidget() => _set(state.copyWith(askBeforeNewWidget: !state.askBeforeNewWidget));
   void toggleChatList() => _set(state.copyWith(chatListOpen: !state.chatListOpen));
   void toggleAdminMenu() => _set(state.copyWith(adminMenuOpen: !state.adminMenuOpen));
@@ -78,6 +93,7 @@ class SettingsViewModel extends Notifier<SettingsState> {
             _key,
             jsonEncode({
               'theme': s.appearance.name,
+              'code': s.codeLanguage.name,
               'ask': s.askBeforeNewWidget,
               'compact': s.compact,
               'chatList': s.chatListOpen,

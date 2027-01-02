@@ -662,6 +662,32 @@ class Revision {
       );
 }
 
+/// The Flutter code of one screen, made from its HTML. Kept on this device.
+class FlutterCode {
+  const FlutterCode({required this.revisionId, required this.code, required this.fileName, this.model = '', this.seconds, this.htmlSize = 0, required this.time});
+  final String revisionId;
+  final String code; // one Dart file
+  final String fileName;
+  final String model; // which model wrote it
+  final double? seconds;
+  final int htmlSize; // of the screen it was made from; another size = another screen
+  final DateTime time;
+
+  FlutterCode withHtmlSize(int size) => FlutterCode(revisionId: revisionId, code: code, fileName: fileName, model: model, seconds: seconds, htmlSize: size, time: time);
+
+  Map<String, dynamic> toJson() => {'revision': revisionId, 'code': code, 'file_name': fileName, 'model': model, if (seconds != null) 'seconds': seconds, 'html_size': htmlSize, 'at': time.toIso8601String()};
+
+  factory FlutterCode.fromJson(Map<String, dynamic> j) => FlutterCode(
+        revisionId: j['revision'].toString(),
+        code: j['code'] as String? ?? '',
+        fileName: j['file_name'] as String? ?? 'screen.dart',
+        model: j['model'] as String? ?? '',
+        seconds: (j['seconds'] as num?)?.toDouble(),
+        htmlSize: (j['html_size'] as num?)?.toInt() ?? 0,
+        time: DateTime.tryParse(j['at']?.toString() ?? '') ?? DateTime.now(),
+      );
+}
+
 class Chat {
   const Chat({
     required this.id,

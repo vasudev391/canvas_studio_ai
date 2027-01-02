@@ -22,6 +22,8 @@ import '../../chat/view_model/chats_view_model.dart';
 import '../../collab/view/comments_panel.dart';
 import '../../collab/view_model/collab_view_models.dart';
 import '../../projects/view/reference_picker.dart';
+import '../../settings/view_model/settings_view_model.dart';
+import '../view_model/flutter_code_view_model.dart';
 import '../view_model/notices_view_model.dart';
 import '../view_model/workspace_view_model.dart';
 import '../../../services/copy_text.dart';
@@ -504,6 +506,8 @@ class _HowItEnded extends ConsumerWidget {
 
 // ---------------------------------------------------------------- Code tab
 
+/// The code of the screen on the canvas, in the chosen language. The screen
+/// itself is HTML; its Flutter code is made from it when asked.
 class _CodeTab extends ConsumerWidget {
   const _CodeTab({super.key, required this.chatId});
   final String chatId;
@@ -516,32 +520,78 @@ class _CodeTab extends ConsumerWidget {
     if (chat == null || rev == null) {
       return Center(child: Text('No code yet.', style: TextStyle(color: c.text3)));
     }
-    final name = '${FileService.safeName(chat.title)}_rev_${rev.id}.html';
+    final language = ref.watch(settingsViewModelProvider.select((s) => s.codeLanguage));
+    final picker = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 0),
+      child: Row(children: [
+        Text('Language', style: TextStyle(fontSize: 12, color: c.text3)),
+        const SizedBox(width: 10),
+        Segmented<CodeLanguage>(
+          key: const Key('code-language-tabs'),
+          values: CodeLanguage.values,
+          selected: language,
+          label: (l) => l.label,
+          onChanged: ref.read(settingsViewModelProvider.notifier).setCodeLanguage,
+        ),
+      ]),
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      picker,
+      Expanded(
+        child: switch (language) {
+          CodeLanguage.html => _CodeView(name: '${FileService.safeName(chat.title)}_rev_${rev.id}.html', code: rev.html, mime: 'text/html', what: 'HTML'),
+          CodeLanguage.flutter => _FlutterCode(chatId: chatId, revision: rev),
+        },
+      ),
+    ]);
+  }
+}
+
+/// A file name with Copy and Download, and the code under it.
+class _CodeView extends ConsumerWidget {
+  const _CodeView({required this.name, required this.code, required this.mime, required this.what, this.actions = const [], this.about});
+  final String name;
+  final String code;
+  final String mime;
+  final String what; // HTML, Flutter code
+  final List<Widget> actions;
+  final String? about; // a line under the name
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = StudioColors.of(context);
+    final ext = name.substring(name.lastIndexOf('.'));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 12, 0),
+        padding: const EdgeInsets.fromLTRB(16, 8, 12, 0),
         child: Row(children: [
           Expanded(child: Text(name, style: mono(context, color: c.text), overflow: TextOverflow.ellipsis)),
+          ...actions,
           StudioIconButton(
             icon: Icons.copy,
             tooltip: 'Copy',
             size: 30,
             onPressed: () {
-              copyText(rev.html);
-              showStudioSnack(context, 'HTML copied');
+              copyText(code);
+              showStudioSnack(context, '$what copied');
             },
           ),
           StudioIconButton(
             icon: Icons.download_outlined,
-            tooltip: 'Download .html',
+            tooltip: 'Download $ext',
             size: 30,
             onPressed: () async {
-              final ok = await ref.read(fileServiceProvider).saveText(fileName: name, text: rev.html, mime: 'text/html');
+              final ok = await ref.read(fileServiceProvider).saveText(fileName: name, text: code, mime: mime);
               if (ok && context.mounted) showStudioSnack(context, 'Saved $name');
             },
           ),
         ]),
       ),
+      if (about != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 12, 0),
+          child: Text(about!, style: TextStyle(fontSize: 12, height: 1.4, color: c.text3)),
+        ),
       Expanded(
         child: Container(
           margin: const EdgeInsets.all(12),
@@ -550,11 +600,85 @@ class _CodeTab extends ConsumerWidget {
           child: SingleChildScrollView(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: SelectableText(rev.html, style: mono(context, size: 12, color: c.text2).copyWith(height: 1.6)),
+              child: SelectableText(code, style: mono(context, size: 12, color: c.text2).copyWith(height: 1.6)),
             ),
           ),
         ),
       ),
+    ]);
+  }
+}
+
+/// The Flutter code of the screen on the canvas: made once when asked, then
+/// shown like the HTML.
+class _FlutterCode extends ConsumerWidget {
+  const _FlutterCode({required this.chatId, required this.revision});
+  final String chatId;
+  final Revision revision;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = StudioColors.of(context);
+    final st = ref.watch(flutterCodeViewModelProvider(chatId));
+    final vm = ref.read(flutterCodeViewModelProvider(chatId).notifier);
+    final busy = ref.watch(workspaceViewModelProvider(chatId).select((s) => s.generating));
+    final local = ref.watch(dataSourceProvider).isLocal;
+    final code = vm.codeOf(revision);
+    final making = st.making == revision.id;
+    final error = st.errors[revision.id];
+
+    if (code != null && !making) {
+      return _CodeView(
+        name: code.fileName,
+        code: code.code,
+        mime: 'text/x-dart',
+        what: 'Flutter code',
+        about: 'Made from the HTML of REV ${revision.id}${code.model.isEmpty ? '' : ' by ${code.model}'}. Check it in your project: the preview shows the HTML.',
+        actions: [
+          StudioIconButton(
+            key: const Key('flutter-again'),
+            icon: Icons.refresh,
+            tooltip: 'Make the Flutter code again',
+            size: 30,
+            onPressed: busy || st.making != null ? null : () => vm.make(revision),
+          ),
+        ],
+      );
+    }
+
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Text('Flutter code of REV ${revision.id}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 6),
+      Text(
+        'The AI writes one Dart file with the same texts, colours and layout as this screen, with a main() so it runs on its own. '
+        'The preview keeps showing the HTML; run the file in your Flutter project to see it.',
+        style: TextStyle(fontSize: 12, height: 1.5, color: c.text2),
+      ),
+      const SizedBox(height: 14),
+      if (making) ...[
+        Row(children: [
+          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 10),
+          Expanded(child: Text('Writing the Flutter code of REV ${revision.id}…', style: TextStyle(fontSize: 13, color: c.text2))),
+          if (!local) StudioButton(label: 'Stop', icon: Icons.stop, dense: true, kind: BtnKind.ghost, onPressed: vm.stop),
+        ]),
+      ] else
+        Align(
+          alignment: Alignment.centerLeft,
+          child: StudioButton(
+            key: const Key('make-flutter'),
+            label: error == null ? 'Make Flutter code' : 'Try again',
+            icon: Icons.flutter_dash,
+            kind: BtnKind.primary,
+            dense: true,
+            tooltip: busy ? 'Wait until the answer in the chat is finished' : null,
+            onPressed: busy || st.making != null ? null : () => vm.make(revision),
+          ),
+        ),
+      if (error != null && !making) ...[
+        const SizedBox(height: 12),
+        Semantics(liveRegion: true, child: Text(error, style: TextStyle(fontSize: 12, height: 1.5, color: c.warning))),
+      ],
     ]);
   }
 }
