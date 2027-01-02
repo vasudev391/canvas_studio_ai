@@ -15,6 +15,7 @@ class DevAccounts {
     this.userEmail = 'catdeo@gmail.com',
     this.userPassword = '',
     this.model = const DevModel(),
+    this.firstAccountAdmin = false,
   });
 
   final String adminEmail;
@@ -22,6 +23,14 @@ class DevAccounts {
   final String userEmail;
   final String userPassword;
   final DevModel model;
+
+  /// FIRST_ACCOUNT_ADMIN=true (the hosted test build): with no account in this
+  /// browser yet, the first one created is an active super admin. No password
+  /// has to be built into the public files.
+  final bool firstAccountAdmin;
+
+  /// The same, read at build time, for the sign-in and sign-up wording.
+  static const firstAccountAdminBuild = bool.fromEnvironment('FIRST_ACCOUNT_ADMIN');
 
   bool get any => adminPassword.isNotEmpty || userPassword.isNotEmpty;
 
@@ -31,6 +40,7 @@ class DevAccounts {
         userEmail: String.fromEnvironment('USER_EMAIL', defaultValue: 'catdeo@gmail.com'),
         userPassword: String.fromEnvironment('USER_PASSWORD'),
         model: DevModel.env,
+        firstAccountAdmin: firstAccountAdminBuild,
       );
 }
 

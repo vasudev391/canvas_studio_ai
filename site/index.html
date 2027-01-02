@@ -12,6 +12,7 @@
   body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 "IBM Plex Sans", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; border-top: 4px solid var(--red); }
   .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
   header { display: flex; align-items: center; gap: 10px; font-weight: 600; padding: 20px 0; border-bottom: 1px solid var(--line); }
+  header a { margin-left: auto; font-weight: 400; font-size: 15px; color: var(--accent); }
   main { padding: 64px 0; }
   .lock { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 56px; align-items: center; }
   h1 { font-size: clamp(34px, 5vw, 48px); line-height: 1.15; letter-spacing: -.01em; margin: 0 0 16px; font-weight: 500; color: var(--accent); text-wrap: balance; }
@@ -71,6 +72,7 @@
   <header>
     <svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="#1268c0" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="M10 0v20M0 10h20"/></svg>
     NJ Canvas AI
+    <a id="webapp" href="app/">Try it in the browser</a>
   </header>
 
   <main id="locked" class="lock">
@@ -108,6 +110,7 @@
 // password. Without it there is nothing to find in this file. Made by ci/protect.py.
 const LOCK = /*LOCK*/null/*LOCK*/;
 const $ = id => document.getElementById(id);
+if (location.protocol === 'file:') $('webapp').hidden = true; // the web app is on the site, not in this file
 const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 
 const open = (key, box, data, name) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(box.iv), additionalData: new TextEncoder().encode(name) }, key, data);

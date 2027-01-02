@@ -2,6 +2,13 @@
 
 Newest first. Shown on the download page after the password is entered.
 
+## 2 January 2027, the web app online
+
+- **NJ Canvas AI now also runs straight from the download site**, with no install: open **Try it in the browser** at the top of the download page, or add `app/` to its address, and enter the same password. Each build puts its own web app there.
+- **It keeps everything in the browser**: accounts, chats, projects and model settings. There is no server behind it, so nothing is shared between browsers or people. The first account made in a browser is its admin.
+- **To make screens, add a model under Admin, AI models.** A model on the same computer works, for example Ollama at `http://localhost:11434` when it is started with `OLLAMA_ORIGINS` set to the site's address. A model at another computer's `http://` address can't be reached from the `https://` site.
+- The browser keeps the unlocked app, so it opens at once next time; `app/?lock` removes it. The download, the backend and the database are unchanged.
+
 ## 2 January 2027, the download page in NJ Theme
 
 - **The download page now has the NJ Theme look**: white, with the blue of njgroup.in for headings and buttons, its light grey band behind "How to start it", and the NJ logo red for the lock and the line at the top. Solid colours only.

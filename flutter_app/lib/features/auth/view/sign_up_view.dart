@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/config/dev_accounts.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
@@ -75,12 +76,22 @@ class _SignUpViewState extends ConsumerState<SignUpView> {
       body: SafeArea(
         child: PageBody(maxWidth: 420, children: _sent
             ? [
-                PageHeading(kicker: 'Account', title: 'Request sent', description: '${_email.text.trim()} is waiting for an admin. You can sign in with your password once it is approved.'),
+                DevAccounts.firstAccountAdminBuild
+                    ? const PageHeading(
+                        kicker: 'Account',
+                        title: 'Account created',
+                        description: 'If it is the first account in this browser, it is the admin and you can sign in now. Otherwise an admin approves it first.')
+                    : PageHeading(kicker: 'Account', title: 'Request sent', description: '${_email.text.trim()} is waiting for an admin. You can sign in with your password once it is approved.'),
                 const SizedBox(height: 20),
                 back,
               ]
             : [
-                const PageHeading(kicker: 'Account', title: 'Create an account', description: 'An admin approves new accounts before the first sign-in.'),
+                const PageHeading(
+                    kicker: 'Account',
+                    title: 'Create an account',
+                    description: DevAccounts.firstAccountAdminBuild
+                        ? 'Accounts in this test build are kept in this browser. The first one made here is the admin.'
+                        : 'An admin approves new accounts before the first sign-in.'),
                 const SizedBox(height: 24),
                 AutofillGroup(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

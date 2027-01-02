@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/config/dev_accounts.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/studio_colors.dart';
 import '../../../core/widgets/common.dart';
@@ -196,7 +197,9 @@ class _SignInPanelState extends ConsumerState<_SignInPanel> with SingleTickerPro
                               const MonoLabel('New here?'),
                               const SizedBox(height: 6),
                               Text(
-                                local
+                                local && DevAccounts.firstAccountAdminBuild
+                                    ? 'Test build: accounts live in this browser. The first account you create here is the admin.'
+                                    : local
                                     ? 'Demo mode: accounts live in this browser. Start the app with your dev_accounts.json to get the default admin and user.'
                                     : canSignUp
                                         ? 'Create an account and an admin will approve it, or ask an admin to add you.'

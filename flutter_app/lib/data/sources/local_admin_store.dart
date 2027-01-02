@@ -142,6 +142,15 @@ class LocalAdminStore implements AdminDataSource {
   }
 
   Future<void> signUp({required String name, required String email, required String password, String department = '', String reason = ''}) async {
+    if (_seed.firstAccountAdmin && (await _users()).isEmpty) {
+      await _newAccount(
+        name: name,
+        email: email,
+        password: password,
+        fields: {'role': Role.superAdmin.json, 'status': 'active', 'department': department.trim(), 'reason': reason.trim(), 'must_change_password': false},
+      );
+      return;
+    }
     final s = await settings();
     if (!s.signupOpen) throw const ApiException('Sign-up is closed. Ask an admin for an account.', statusCode: 403);
     await _newAccount(

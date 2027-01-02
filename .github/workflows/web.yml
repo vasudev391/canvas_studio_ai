@@ -1,8 +1,9 @@
 # Tests every change, builds the web app, and puts it on the download page.
 #
-# The download is locked with the repository secret DOWNLOAD_PASSWORD (Settings >
-# Secrets and variables > Actions). Only locked files ever leave the build job:
-# anyone can read this repository's releases and workflow artifacts.
+# The download, and the web app at <page>/app/, are locked with the repository
+# secret DOWNLOAD_PASSWORD (Settings > Secrets and variables > Actions). Only
+# locked files ever leave the build job: anyone can read this repository's
+# releases and workflow artifacts.
 name: Web build
 
 on:
@@ -71,6 +72,10 @@ jobs:
         working-directory: flutter_app
       - run: bash build-web.sh
       - run: bash ci/package.sh dist
+      # The web app that runs from the download site, in the browser alone: <page>/app/
+      - run: bash ci/build-hosted.sh /tmp/hosted
+        env:
+          BASE_HREF: /${{ github.event.repository.name }}/app/
       - name: Lock the download with the password
         id: lock
         if: github.event_name == 'push'
@@ -86,6 +91,7 @@ jobs:
           mkdir -p /tmp/page
           if git fetch -q --depth 1 origin gh-pages; then git archive FETCH_HEAD | tar -x -C /tmp/page; fi
           /tmp/lock/bin/python ci/protect.py dist locked --history /tmp/page
+          /tmp/lock/bin/python ci/lock_app.py /tmp/hosted locked/page/app --version "$BUILD_VERSION"
           echo "locked=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: steps.lock.outputs.locked == 'true'
