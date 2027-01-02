@@ -104,7 +104,8 @@ jobs:
     name: Update the download
     needs: [backend, app]
     # Put [no deploy] in the commit message to test and build without publishing.
-    if: needs.app.outputs.locked == 'true' && !contains(github.event.head_commit.message, '[no deploy]')
+    # Since 2 January 2027 only flutter-studio-web-v3 publishes; this branch is tested and built only.
+    if: needs.app.outputs.locked == 'true' && github.ref_name == 'flutter-studio-web-v3' && !contains(github.event.head_commit.message, '[no deploy]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency: web-release
